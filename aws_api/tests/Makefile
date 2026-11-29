@@ -20,12 +20,12 @@ test: FORCE build
 	python3 -m pytest ${CURRENT_DIR}/ -v
 
 bootstrap:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --bootstrap --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py &&\
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py bootstrap --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py &&\
 	source ${VENV_BIN_DIR}/activate &&\
 	pip install pytest
 
 build_ng:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --install horey.aws_api --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py install horey.aws_api --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
 
 
 wip_%: FORCE build_ng

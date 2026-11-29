@@ -3,4 +3,9 @@ Horey Azure API
 """
 
 
-__version__ = "1.0.0"
+from importlib.metadata import PackageNotFoundError, version as _package_version
+
+try:
+    __version__ = _package_version("horey.influxdb_api")
+except PackageNotFoundError:  # running from source tree without installation
+    __version__ = "0.0.0"

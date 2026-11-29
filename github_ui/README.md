@@ -38,7 +38,7 @@ python -m horey.github_ui.server      # listens on 0.0.0.0:8080
 
 ## Docker
 
-The required horey packages are resolved from the `requirements.txt` files and installed with `pip_api_make.py`.
+The required horey packages are resolved from the `pyproject.toml` files and installed with `h_packager`.
 Build from the horey repository root:
 
 ```bash

@@ -41,8 +41,6 @@ wip: FORCE build
 	source ${VENV_BIN_DIR}/activate &&\
 	python3 -m pytest -m wip --full-trace ${CURRENT_DIR}/ -v -s
 
-test_pip_api_make: FORCE
-	python3 -m pytest -m wip --full-trace ${CURRENT_DIR}/test_pip_api_make.py -v -s
 
 
 

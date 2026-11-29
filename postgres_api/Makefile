@@ -12,7 +12,7 @@ PROJECT_BUILD_DIR := ${BUILD_TMP_DIR}/postgres_api
 prepare_build_dir:
 	rm -rf ${PROJECT_BUILD_DIR} &&\
 	mkdir -p ${PROJECT_BUILD_DIR}
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --copy_horey_dependencies --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py --dst_dir_path ${PROJECT_BUILD_DIR} --package_name postgres_api
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py copy_horey_dependencies --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py --dst_dir_path ${PROJECT_BUILD_DIR} --package_name postgres_api
 
 POSTGRES_CONTAINER_NAME := horey-postgres
 POSTGRES_IMAGE := postgres:17

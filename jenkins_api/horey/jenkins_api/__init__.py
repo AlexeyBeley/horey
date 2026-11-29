@@ -3,4 +3,9 @@ Jenkins Manager
 """
 
 
-__version__ = "1.0.6"
+from importlib.metadata import PackageNotFoundError, version as _package_version
+
+try:
+    __version__ = _package_version("horey.jenkins_api")
+except PackageNotFoundError:  # running from source tree without installation
+    __version__ = "0.0.0"

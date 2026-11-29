@@ -12,7 +12,7 @@ FRS_CONFIG_FILE_PATH := ${HOREY_DIR_PATH}/../"ignore"/"frs_api_docker_configurat
 .PHONY: build_ng
 
 build_ng:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --install horey.free_stuff_api --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py install horey.free_stuff_api --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
 
 
 update_component: build_ng

@@ -1,5 +1,5 @@
 # Horey MCP server image. Same layout as github_ui/docker/Dockerfile: the required horey packages are resolved
-# recursively from the requirements.txt files and installed with pip_api_make.py.
+# recursively from the pyproject.toml files and installed with h_packager.
 #
 # HOREY_MCP_PACKAGES - the horey packages whose tools the server exposes (installed together with horey.mcp).
 # Only installed packages having horey/<package_name>/mcp_tools.py are loaded.
@@ -24,12 +24,11 @@ FROM horey_base AS horey_dependencies
 ARG HOREY_MCP_PACKAGES=""
 
 COPY . /horey
-RUN test -f /horey/pip_api/horey/pip_api/pip_api_make.py \
+RUN test -f /horey/h_packager/horey/h_packager/h_packager.py \
     || { echo "ERROR: build context must be the horey repository root: docker build -f mcp/docker/Dockerfile -t horey-mcp <horey repo root>"; exit 1; }
 RUN mkdir -p /horey_required \
     && for package_name in mcp ${HOREY_MCP_PACKAGES}; do \
-        python /horey/pip_api/horey/pip_api/pip_api_make.py \
-            --copy_horey_dependencies \
+        python /horey/h_packager/horey/h_packager/h_packager.py copy_horey_dependencies \
             --package_name ${package_name} \
             --dst_dir_path /horey_required \
             --pip_api_configuration /horey/pip_api_docker_configuration.py || exit 1; \
@@ -44,7 +43,7 @@ COPY --from=horey_dependencies /horey_required/horey /horey
 #HOREY_REPOS_END
 
 RUN for package_name in mcp ${HOREY_MCP_PACKAGES}; do \
-        python /horey/pip_api/horey/pip_api/pip_api_make.py --install horey.${package_name} \
+        python /horey/h_packager/horey/h_packager/h_packager.py install horey.${package_name} \
             --pip_api_configuration /horey/pip_api_docker_configuration.py || exit 1; \
     done
 

@@ -118,7 +118,7 @@ class Provisioner(SystemFunctionCommon):
             raise NotImplementedError("git clone horey")
 
         for package_name in self.package_names:
-            install_command = f"python pip_api/horey/pip_api/pip_api_make.py --install horey.{package_name} --force_reinstall --pip_api_configuration ./pip_api_configuration.py"
+            install_command = f"python h_packager/horey/h_packager/h_packager.py install horey.{package_name} --force_reinstall --pip_api_configuration ./pip_api_configuration.py"
             remoter.execute(f"cd {remote_horey_repo_path} && {install_command}")
 
         return True
