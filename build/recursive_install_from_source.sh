@@ -53,7 +53,7 @@ while read LINE; do
    "${CURRENT_SCRIPT_FULL_PATH}/create_wheel.sh" "${LINE}"
    echo "After create_wheel.sh ${LINE}"
 
-   python -m pip install --force-reinstall --ignore-installed $(find "${CURRENT_SCRIPT_FULL_PATH}/_build/${LINE}/dist" -name "*.whl")
+   python -m pip install --force-reinstall --ignore-installed --no-deps $(find "${CURRENT_SCRIPT_FULL_PATH}/_build/${LINE}/dist" -name "*.whl")
    echo "After python -m pip install ${LINE}"
 
 done <"${CURRENT_SCRIPT_FULL_PATH}/_build/required_horey_packages.txt"

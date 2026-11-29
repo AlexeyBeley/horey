@@ -9,7 +9,7 @@ VENV_BIN_DIR := $(realpath ${BUILD_TMP_DIR}/_venv/bin)
 
 
 build:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --install horey.aws_access_manager --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py install horey.aws_access_manager --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
 
 
 build_aws_api:

@@ -213,7 +213,7 @@ class BuildAPI:
 
         self.add_docker_instruction_copy(dockerfile_path, "horey", before_comment="HOREY_REPOS_END")
         self.add_docker_instruction_run(dockerfile_path,
-                                        f"python /horey/pip_api/horey/pip_api/pip_api_make.py --install horey.{package_raw_name} --pip_api_configuration /horey/pip_api_docker_configuration.py",
+                                        f"python /horey/h_packager/horey/h_packager/h_packager.py install horey.{package_raw_name} --pip_api_configuration /horey/pip_api_docker_configuration.py",
                                         before_comment = "HOREY_REPOS_END"
                                         )
 

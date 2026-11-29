@@ -26,7 +26,7 @@ RUN mkdir -p /opt/hfrs/
 RUN mv hfrs.sqlite /opt/hfrs/hfrs.sqlite
 
 COPY ${HOREY_FOLDER_NAME} /app/horey
-RUN python /app/horey/pip_api/horey/pip_api/pip_api_make.py --install horey.free_stuff_api --pip_api_configuration /app/horey/pip_api_docker_configuration.py
+RUN python /app/horey/h_packager/horey/h_packager/h_packager.py install horey.free_stuff_api --pip_api_configuration /app/horey/pip_api_docker_configuration.py
 
 COPY ./horey/free_stuff_api/horey/free_stuff_api/free_stuff_api_actor.py /app/free_stuff_api_actor.py
 WORKDIR /app 

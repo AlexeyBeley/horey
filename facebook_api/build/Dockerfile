@@ -12,7 +12,7 @@ RUN rm get-pip.py
 
 COPY ${HOREY_FOLDER_NAME} ${LAMBDA_TASK_ROOT}/horey
 # RUN cd ${LAMBDA_TASK_ROOT}/horey && make recursive_install_from_source-alert_system
-RUN python ${LAMBDA_TASK_ROOT}/horey/pip_api/horey/pip_api/pip_api_make.py --install horey.facebook_api --pip_api_configuration ${LAMBDA_TASK_ROOT}/horey/pip_api_docker_configuration.py
+RUN python ${LAMBDA_TASK_ROOT}/horey/h_packager/horey/h_packager/h_packager.py install horey.facebook_api --pip_api_configuration ${LAMBDA_TASK_ROOT}/horey/pip_api_docker_configuration.py
 
 RUN cp ${LAMBDA_TASK_ROOT}/horey/facebook_api/horey/facebook_api/lambda_package/lambda_handler.py ${LAMBDA_TASK_ROOT}/
 

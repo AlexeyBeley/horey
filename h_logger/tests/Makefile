@@ -11,12 +11,12 @@ echo:
 	echo ${VENV_BIN_DIR}/activate
 
 bootstrap:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --bootstrap --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py &&\
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py bootstrap --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py &&\
 	source ${VENV_BIN_DIR}/activate &&\
 	pip install pytest
 
 build_ng:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --install horey.h_logger --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py install horey.h_logger --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
 
 
 wip: FORCE build_ng

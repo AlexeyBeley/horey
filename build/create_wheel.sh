@@ -16,8 +16,8 @@ echo "Copying source code from ${ROOT_DIR}/${PACKAGE_NAME} ${BUILD_TMP_DIR}"
 cp -R "${ROOT_DIR}/${PACKAGE_NAME}/horey/${PACKAGE_NAME}/." "${PACKAGE_SRC_DIR_FULL_PATH}/"
 
 cp "${ROOT_DIR}/${PACKAGE_NAME}/README.md" "${PACKAGE_TMP_DIR_FULL_PATH}/"
-cp "${ROOT_DIR}/${PACKAGE_NAME}/requirements.txt" "${PACKAGE_TMP_DIR_FULL_PATH}/"
-cp "${ROOT_DIR}/${PACKAGE_NAME}/setup.py" "${PACKAGE_TMP_DIR_FULL_PATH}/"
+cp "${ROOT_DIR}/${PACKAGE_NAME}/LICENSE" "${PACKAGE_TMP_DIR_FULL_PATH}/"
+cp "${ROOT_DIR}/${PACKAGE_NAME}/pyproject.toml" "${PACKAGE_TMP_DIR_FULL_PATH}/"
 
 echo "PACKAGE_TMP_DIR_FULL_PATH: ${PACKAGE_TMP_DIR_FULL_PATH}"
 cd "${PACKAGE_TMP_DIR_FULL_PATH}"
@@ -32,7 +32,7 @@ fi
 ret=0
 which python || export ret=1
 if [[ $ret == '0' ]]; then
-  python setup.py sdist bdist_wheel
+  python -m pip wheel --no-deps --wheel-dir dist .
  else
-  python3 setup.py sdist bdist_wheel
+  python3 -m pip wheel --no-deps --wheel-dir dist .
 fi
