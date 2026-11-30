@@ -15,5 +15,5 @@ def register_mcp_tools(registry: MCPToolsRegistry) -> None:
 
     @registry.tool(read_only=True)
     def list_packages() -> dict[str, list[str]]:
-        """List the horey packages loaded into this MCP server and the tools each one exposes."""
+        """List the horey packages and external plugins loaded into this MCP server and the tools each one exposes."""
         return dict(registry.loaded_packages)

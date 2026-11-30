@@ -2582,7 +2582,7 @@ class EnvironmentAPI:
         :return:
         """
 
-        tags = self.configuration.tags
+        tags = [dict(tag) for tag in self.configuration.tags]
 
         for tag in tags:
             if tag["Key"] != "Name":

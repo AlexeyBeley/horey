@@ -1,0 +1,20 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.elasticsearch_api"
+version = "1.0.0"
+description = "Horey elasticsearch_api package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.common_utils>=1.0.0",
+    "horey.h_logger>=1.0.0",
+    "elasticsearch>=7.0.0,<8.0.0",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.elasticsearch_api"
+module-root = ""

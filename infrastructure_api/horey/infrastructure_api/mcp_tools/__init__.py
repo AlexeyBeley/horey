@@ -12,7 +12,8 @@ The tools are grouped by the API class they use, one module per class:
 * secrets_api_mcp_tools.SecretsAPIMCPTools - Secrets Manager secrets
 * cloudwatch_api_mcp_tools.CloudwatchAPIMCPTools - CloudWatch Logs
 * ec2_api_mcp_tools.EC2APIMCPTools - EC2 instances and security groups
-* cicd_api_mcp_tools.CICDAPIMCPTools - provision_constructor system functions run on EC2 instances
+* cicd_api_mcp_tools.CICDAPIMCPTools - provision_constructor system functions run on EC2 instances,
+  Jenkins job and GitHub workflow run parameters
 
 A new module is added to MCP_TOOLS_CLASSES explicitly: the classes are imported statically.
 """

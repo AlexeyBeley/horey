@@ -41,12 +41,7 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     def get_job_info(job_name: str, configuration_name: str | None = None) -> dict[str, Any]:
         """Get a Jenkins job: buildable, in queue, last/last successful/last failed build numbers and parameters."""
         info = jenkins_api(configuration_name).get_job_info(job_name)
-        parameters = []
-        for job_property in info.get("property", []):
-            for definition in job_property.get("parameterDefinitions", []):
-                parameters.append({"name": definition.get("name"), "type": definition.get("type"),
-                                   "default": (definition.get("defaultParameterValue") or {}).get("value"),
-                                   "description": definition.get("description")})
+        parameters = JenkinsAPI.parse_job_parameter_definitions(info)
         return {"name": info.get("fullName") or info.get("name"), "url": info.get("url"),
                 "buildable": info.get("buildable"), "in_queue": info.get("inQueue"), "color": info.get("color"),
                 "last_build": _build_number(info.get("lastBuild")),

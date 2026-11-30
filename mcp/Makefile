@@ -15,6 +15,10 @@ MCP_CONTAINER_NAME := horey-mcp
 MCP_PORT ?= 8090
 # Packages' configuration files: <package_name>_configuration.py|json
 MCP_CONFIGURATIONS_DIR_PATH ?= /opt/horey/mcp/configurations/
+# Directory of *.sh scripts installing external MCP plugins into the image, see docker/Dockerfile
+MCP_PLUGIN_SCRIPTS_DIR_PATH ?=
+# External MCP plugins installed with uv on local server start, e.g. "/path/to/plugin-horey git+https://..."
+HOREY_MCP_PLUGIN_SOURCES ?=
 
 
 prepare_build_dir:
@@ -24,7 +28,8 @@ prepare_build_dir:
 
 build:
 	cd .. &&\
-	docker build -f mcp/docker/Dockerfile -t ${MCP_IMAGE} --build-arg HOREY_MCP_PACKAGES="${HOREY_MCP_PACKAGES}" .
+	docker build -f mcp/docker/Dockerfile -t ${MCP_IMAGE} --build-arg HOREY_MCP_PACKAGES="${HOREY_MCP_PACKAGES}" \
+		$(if ${MCP_PLUGIN_SCRIPTS_DIR_PATH},--build-context plugin_scripts=$(realpath ${MCP_PLUGIN_SCRIPTS_DIR_PATH})) .
 
 # AWS credentials passed through from the calling shell; the ones not set there stay unset in the container.
 MCP_AWS_ENV_VARS := AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
@@ -53,4 +58,5 @@ claude_add:
 run_local:
 	source ${VENV_DIR}/bin/activate &&\
 	HOREY_MCP_PORT=${MCP_PORT} HOREY_MCP_CONFIGURATIONS_DIR_PATH=${MCP_CONFIGURATIONS_DIR_PATH} HOREY_MCP_PACKAGES="${HOREY_MCP_PACKAGES}" \
+	HOREY_MCP_PLUGIN_SOURCES="$(shell echo ${HOREY_MCP_PLUGIN_SOURCES} | tr ' ' ',')" \
 	python -m horey.mcp.mcp_server

@@ -339,6 +339,60 @@ class JenkinsAPI:
 
         return job_info
 
+    @staticmethod
+    def parse_job_parameter_definitions(job_info):
+        """
+        Parameter definitions of a job, from get_job_info: the ParametersDefinitionProperty in "property"
+        (or in "actions" on older Jenkins versions).
+
+        :param job_info:
+        :return: [{"name", "type", "default", "description", "choices"}]. choices - ChoiceParameterDefinition only.
+        """
+
+        ret = []
+        names = set()
+        for item in (job_info.get("property") or []) + (job_info.get("actions") or []):
+            for definition in (item or {}).get("parameterDefinitions") or []:
+                if definition.get("name") in names:
+                    continue
+                names.add(definition.get("name"))
+                default_value = definition.get("defaultParameterValue") or {}
+                ret.append({"name": definition.get("name"), "type": definition.get("type"),
+                            "default": None if "Password" in (default_value.get("_class") or "")
+                            else default_value.get("value"),
+                            "description": definition.get("description") or None,
+                            "choices": definition.get("choices")})
+        return ret
+
+    def get_job_parameters(self, job_name):
+        """
+        Parameter definitions of a job: what it accepts when triggered.
+
+        :param job_name: full name, e.g. "folder-horey/job-horey"
+        :return: see parse_job_parameter_definitions
+        """
+
+        return self.parse_job_parameter_definitions(self.get_job_info(job_name))
+
+    def get_build_parameters(self, job_name, build_number):
+        """
+        Parameter values a build ran with. Password values are not returned by Jenkins - None.
+
+        :param job_name:
+        :param build_number:
+        :return: {name: value}
+        """
+
+        build_info = self.server.get_build_info(job_name, build_number)
+        ret = {}
+        for action in build_info.get("actions") or []:
+            if not action or not (action.get("_class") or "").endswith("ParametersAction"):
+                continue
+            for parameter in action.get("parameters") or []:
+                ret[parameter.get("name")] = None if "Password" in (parameter.get("_class") or "") \
+                    else parameter.get("value")
+        return ret
+
     def get_next_build_number(self, job_name):
         """
         Get the next build number for a specific job.
