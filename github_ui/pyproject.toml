@@ -1,0 +1,27 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.github_ui"
+version = "1.0.0"
+description = "Horey github_ui package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.aws_api>=1.0.0",
+    "horey.configuration_policy>=1.0.0",
+    "horey.github_api>=1.0.0",
+    "horey.h_logger>=1.0.0",
+    "horey.infrastructure_api>=1.0.0",
+    "horey.postgres_api>=1.0.0",
+    "SQLAlchemy>=2.0",
+    "fastapi",
+    "uvicorn",
+    "alembic",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.github_ui"
+module-root = ""

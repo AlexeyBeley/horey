@@ -1,0 +1,18 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.bot_server"
+version = "1.0.3"
+description = "Horey bot_server package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "flask>=3.0.3",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.bot_server"
+module-root = ""

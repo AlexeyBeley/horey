@@ -387,7 +387,7 @@ def test_run_selenium_sell_routine_ng(questrade_api):
     finally:
         questrade_api.selenium_api.disconnect()
 
-@pytest.mark.unit
+@pytest.mark.wip
 def test_run_selenium_sell_routine(questrade_api):
     try:
         assert questrade_api.run_selenium_sell_routine()

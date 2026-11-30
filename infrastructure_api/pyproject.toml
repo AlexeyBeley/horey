@@ -1,0 +1,29 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.infrastructure_api"
+version = "1.0.23"
+description = "Horey infrastructure_api package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.h_logger>=1.0.0",
+    "horey.aws_api>=1.0.0",
+    "horey.deployer>=1.0.0",
+    "horey.alert_system>=1.0.0",
+    "horey.aws_cleaner>=1.0.0",
+    "horey.docker_api>=1.0.0",
+    "horey.git_api>=1.0.0",
+    "horey.provision_constructor>=1.0.0",
+    "horey.async_orchestrator>=1.0.0",
+    "horey.pip_api>=1.0.0",
+    "horey.github_api>=1.0.0",
+    "horey.jenkins_api>=1.0.0",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.infrastructure_api"
+module-root = ""
