@@ -1,0 +1,704 @@
+"""
+Testing horey.infrastructure_api MCP secrets, CloudWatch Logs and EC2 tools, AWS mocked.
+"""
+
+import asyncio
+import datetime
+import json
+import stat
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult
+
+from horey.aws_api.aws_api import AWSAPI
+from horey.aws_api.aws_clients.cloud_watch_logs_client import CloudWatchLogsClient
+from horey.aws_api.aws_clients.ec2_client import EC2Client
+from horey.aws_api.aws_clients.ssm_client import SSMClient
+from horey.aws_api.aws_services_entities.ec2_instance import EC2Instance
+from horey.aws_api.aws_services_entities.ec2_security_group import EC2SecurityGroup
+from horey.aws_api.base_entities.region import Region
+from horey.deployer.remote_deployer import RemoteDeployer
+from horey.infrastructure_api.cicd_api import S3StorageService
+from horey.infrastructure_api.cicd_api_configuration_policy import CICDAPIConfigurationPolicy
+from horey.infrastructure_api.environment_api import EnvironmentAPI
+from horey.infrastructure_api.mcp_tools import MCP_TOOLS_CLASSES, register_mcp_tools
+from horey.infrastructure_api.mcp_tools.cloudwatch_api_mcp_tools import parse_time
+from horey.infrastructure_api.mcp_tools.secrets_api_mcp_tools import write_private_file
+from horey.mcp.mcp_tools_registry import MCPToolsRegistry
+from horey.provision_constructor.provision_constructor import ProvisionConstructor
+
+# pylint: disable= missing-function-docstring
+
+SECRETS = {"secret-horey": "value-horey\n", "app-horey/db": '{"password": "password-horey"}'}
+
+
+@pytest.fixture(name="secret_requests")
+def fixture_secret_requests(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    requests: list[tuple[str, str]] = []
+
+    def get_secret_value(_self: AWSAPI, secret_name: str, region: Any = None, ignore_missing: bool = False) -> str:
+        assert not ignore_missing
+        requests.append((secret_name, region.region_mark))
+        if secret_name not in SECRETS:
+            raise RuntimeError(f"ResourceNotFoundException: {secret_name}")
+        return SECRETS[secret_name]
+
+    monkeypatch.setattr(AWSAPI, "get_secret_value", get_secret_value)
+    return requests
+
+
+@pytest.fixture(name="mcp_server")
+def fixture_mcp_server(tmp_path: Path, secret_requests: list[tuple[str, str]]) -> MCPServer:
+    assert secret_requests == []
+    configurations_dir_path = tmp_path / "configurations"
+    configurations_dir_path.mkdir()
+    for name, configuration in {"dev_horey": {"region": "us-west-2"},
+                                "production_horey": {"region": "eu-west-1", "secrets_manager_region": "us-east-1"}
+                                }.items():
+        configuration["data_directory_path"] = str(tmp_path / "data" / name)
+        (configurations_dir_path / f"infrastructure_api_configuration_{name}.json").write_text(json.dumps(configuration))
+
+    mcp_server = MCPServer("horey")
+    register_mcp_tools(MCPToolsRegistry(mcp_server, "infrastructure_api", configurations_dir_path))
+    return mcp_server
+
+
+def call(mcp_server: MCPServer, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = asyncio.run(mcp_server.call_tool(f"infrastructure_api_{tool_name}", arguments))
+    assert isinstance(result, CallToolResult)
+    assert not result.is_error
+    assert result.structured_content is not None
+    return result.structured_content
+
+
+DEV = "infrastructure_api_configuration_dev_horey.json"
+PRODUCTION = "infrastructure_api_configuration_production_horey.json"
+
+
+@pytest.mark.unit
+def test_get_secret_per_configuration_region(mcp_server: MCPServer, secret_requests: list[tuple[str, str]]) -> None:
+    assert call(mcp_server, "get_secret", {"secret_name": "secret-horey", "configuration_name": DEV}) == {
+        "secret_name": "secret-horey", "region": "us-west-2", "value": "value-horey\n"}
+    assert call(mcp_server, "get_secret", {"secret_name": "secret-horey", "configuration_name": PRODUCTION}
+                )["region"] == "us-east-1"
+    assert call(mcp_server, "get_secret", {"secret_name": "secret-horey", "configuration_name": DEV,
+                                           "region": "eu-central-1"})["region"] == "eu-central-1"
+    assert secret_requests == [("secret-horey", "us-west-2"), ("secret-horey", "us-east-1"),
+                               ("secret-horey", "eu-central-1")]
+
+
+@pytest.mark.unit
+def test_get_secret_missing(mcp_server: MCPServer) -> None:
+    with pytest.raises(ToolError, match="ResourceNotFoundException"):
+        asyncio.run(mcp_server.call_tool("infrastructure_api_get_secret",
+                                         {"secret_name": "missing-horey", "configuration_name": DEV}))
+
+
+@pytest.mark.unit
+def test_download_secret_file(mcp_server: MCPServer, tmp_path: Path) -> None:
+    file_path = tmp_path / "secrets" / "nested" / "db.json"
+    ret = call(mcp_server, "download_secret_file", {"secret_name": "app-horey/db", "file_path": str(file_path),
+                                                    "configuration_name": DEV})
+    assert "value" not in ret
+    assert ret == {"secret_name": "app-horey/db", "region": "us-west-2", "file_path": str(file_path),
+                   "size_bytes": len(SECRETS["app-horey/db"])}
+    assert file_path.read_text() == SECRETS["app-horey/db"]
+    assert stat.S_IMODE(file_path.stat().st_mode) == 0o600
+    assert list(file_path.parent.iterdir()) == [file_path]
+
+
+@pytest.mark.unit
+def test_download_secret_file_does_not_overwrite(mcp_server: MCPServer, tmp_path: Path,
+                                                 secret_requests: list[tuple[str, str]]) -> None:
+    file_path = tmp_path / "existing_horey"
+    file_path.write_text("existing")
+    arguments: dict[str, Any] = {"secret_name": "secret-horey", "file_path": str(file_path), "configuration_name": DEV}
+    with pytest.raises(ToolError, match="exists, pass overwrite=True"):
+        asyncio.run(mcp_server.call_tool("infrastructure_api_download_secret_file", arguments))
+    assert file_path.read_text() == "existing"
+    assert not secret_requests
+
+    call(mcp_server, "download_secret_file", {**arguments, "overwrite": True})
+    assert file_path.read_text() == "value-horey\n"
+    assert stat.S_IMODE(file_path.stat().st_mode) == 0o600
+
+
+@pytest.mark.unit
+def test_download_secret_file_relative_path(mcp_server: MCPServer, secret_requests: list[tuple[str, str]]) -> None:
+    with pytest.raises(ToolError, match="Absolute file path expected"):
+        asyncio.run(mcp_server.call_tool("infrastructure_api_download_secret_file", {
+            "secret_name": "secret-horey", "file_path": "relative_horey", "configuration_name": DEV}))
+    assert not secret_requests
+
+
+@pytest.mark.unit
+def test_secret_tools_annotations(mcp_server: MCPServer) -> None:
+    tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
+    assert tools["infrastructure_api_get_secret"].annotations.read_only_hint is True
+    download_annotations = tools["infrastructure_api_download_secret_file"].annotations
+    assert download_annotations.read_only_hint is False
+    assert download_annotations.destructive_hint is True
+
+
+@pytest.mark.unit
+def test_write_private_file_cleans_up_on_failure(tmp_path: Path) -> None:
+    with pytest.raises(TypeError):
+        write_private_file(tmp_path / "file_horey", None)  # type: ignore[arg-type]
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(IsADirectoryError):
+        write_private_file(tmp_path, "value-horey", overwrite=True)
+
+
+class FakeLogsClient:
+    """
+    boto3 logs client replacement: two pages for every paginated call.
+    """
+
+    def __init__(self, region_mark: str) -> None:
+        self.region_mark = region_mark
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.query_polls = 0
+
+    def _page(self, name: str, request: dict[str, Any], key: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+        self.calls.append((name, dict(request)))
+        if "nextToken" not in request:
+            return {key: items[:1], "nextToken": "token-horey"}
+        return {key: items[1:]}
+
+    def describe_log_groups(self, **request: Any) -> dict[str, Any]:
+        return self._page("describe_log_groups", request, "logGroups", [
+            {"logGroupName": "/ecs/horey-1", "storedBytes": 10, "retentionInDays": 7, "creationTime": 0},
+            {"logGroupName": "/ecs/horey-2", "storedBytes": 20}])
+
+    def describe_log_streams(self, **request: Any) -> dict[str, Any]:
+        return self._page("describe_log_streams", request, "logStreams", [
+            {"logStreamName": "stream-horey-1", "lastEventTimestamp": 1767225600000},
+            {"logStreamName": "stream-horey-2"}])
+
+    def filter_log_events(self, **request: Any) -> dict[str, Any]:
+        if request["logGroupName"] == "missing-horey":
+            raise RuntimeError("ResourceNotFoundException: The specified log group does not exist.")
+        return self._page("filter_log_events", request, "events", [
+            {"timestamp": 1767225600000, "message": "ERROR horey one\n", "logStreamName": "stream-horey-1"},
+            {"timestamp": 1767225601000, "message": "ERROR " + "x" * 50, "logStreamName": "stream-horey-2"}])
+
+    def get_log_events(self, **request: Any) -> dict[str, Any]:
+        self.calls.append(("get_log_events", request))
+        return {"events": [{"timestamp": 1767225600000, "message": "line horey"}]}
+
+    def start_query(self, **request: Any) -> dict[str, Any]:
+        self.calls.append(("start_query", request))
+        return {"queryId": "query-horey"}
+
+    def get_query_results(self, **request: Any) -> dict[str, Any]:
+        self.calls.append(("get_query_results", request))
+        self.query_polls += 1
+        status = "Running" if self.query_polls == 1 else "Complete"
+        return {"status": status, "statistics": {"recordsScanned": 2.0},
+                "results": [[{"field": "@timestamp", "value": "2026-01-01 00:00:00.000"},
+                             {"field": "@message", "value": "ERROR horey"},
+                             {"field": "@ptr", "value": "ptr-horey"}]]}
+
+
+@pytest.fixture(name="logs_client")
+def fixture_logs_client(monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeLogsClient]:
+    clients: dict[str, FakeLogsClient] = {}
+
+    def get_session_client(_self: Any, region: Any = None) -> FakeLogsClient:
+        return clients.setdefault(region.region_mark, FakeLogsClient(region.region_mark))
+
+    monkeypatch.setattr(CloudWatchLogsClient, "get_session_client", get_session_client)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    return clients
+
+
+@pytest.mark.unit
+def test_parse_time() -> None:
+    now = datetime.datetime(2026, 1, 31, 12, 0, tzinfo=datetime.timezone.utc)
+    assert parse_time("", now) == now
+    assert parse_time("now", now) == now
+    assert parse_time("15m", now) == now - datetime.timedelta(minutes=15)
+    assert parse_time("2h", now) == now - datetime.timedelta(hours=2)
+    assert parse_time("1w", now) == now - datetime.timedelta(days=7)
+    assert parse_time("2026-01-30T10:00:00Z", now) == datetime.datetime(2026, 1, 30, 10, tzinfo=datetime.timezone.utc)
+    assert parse_time("2026-01-30T12:00:00+02:00", now) == datetime.datetime(2026, 1, 30, 10,
+                                                                             tzinfo=datetime.timezone.utc)
+    assert parse_time("2026-01-30", now) == datetime.datetime(2026, 1, 30, tzinfo=datetime.timezone.utc)
+    with pytest.raises(ValueError, match="duration"):
+        parse_time("yesterday-horey", now)
+
+
+@pytest.mark.unit
+def test_list_log_groups_paginates_and_uses_region(mcp_server: MCPServer,
+                                                   logs_client: dict[str, FakeLogsClient]) -> None:
+    groups = call(mcp_server, "list_log_groups", {"name_prefix": "/ecs/", "configuration_name": PRODUCTION})["result"]
+    assert [group["name"] for group in groups] == ["/ecs/horey-1", "/ecs/horey-2"]
+    assert groups[0]["creation_time"] == "1970-01-01T00:00:00+00:00"
+    # The environment region, not the secrets region.
+    assert list(logs_client) == ["eu-west-1"]
+    assert logs_client["eu-west-1"].calls[0] == ("describe_log_groups", {"limit": 50, "logGroupNamePrefix": "/ecs/"})
+
+    assert len(call(mcp_server, "list_log_groups", {"limit": 1, "configuration_name": DEV,
+                                                    "region": "us-east-2"})["result"]) == 1
+    assert len(logs_client["us-east-2"].calls) == 1
+
+
+@pytest.mark.unit
+def test_list_log_streams_order(mcp_server: MCPServer, logs_client: dict[str, FakeLogsClient]) -> None:
+    streams = call(mcp_server, "list_log_streams", {"log_group_name": "/ecs/horey-1",
+                                                    "configuration_name": DEV})["result"]
+    assert streams[0] == {"name": "stream-horey-1", "first_event_time": None,
+                          "last_event_time": "2026-01-01T00:00:00+00:00", "last_ingestion_time": None}
+    _, request = logs_client["us-west-2"].calls[0]
+    assert request["orderBy"] == "LastEventTime" and request["descending"] is True
+
+    call(mcp_server, "list_log_streams", {"log_group_name": "/ecs/horey-1", "name_prefix": "stream-",
+                                          "configuration_name": DEV})
+    _, request = logs_client["us-west-2"].calls[-2]
+    assert request["orderBy"] == "LogStreamName" and "descending" not in request
+
+
+@pytest.mark.unit
+def test_filter_log_events(mcp_server: MCPServer, logs_client: dict[str, FakeLogsClient]) -> None:
+    ret = call(mcp_server, "filter_log_events", {
+        "log_group_name": "/ecs/horey-1", "filter_pattern": "ERROR", "start_time": "2026-01-01T00:00:00Z",
+        "end_time": "2026-01-01T01:00:00Z", "max_message_chars": 20, "configuration_name": DEV})
+    assert ret["complete"] is True
+    assert ret["start_time"] == "2026-01-01T00:00:00+00:00"
+    assert ret["events"][0] == {"timestamp": "2026-01-01T00:00:00+00:00", "message": "ERROR horey one",
+                                "log_stream_name": "stream-horey-1"}
+    assert ret["events"][1]["truncated"] is True
+    assert len(ret["events"][1]["message"]) == 20
+    _, request = logs_client["us-west-2"].calls[0]
+    assert request == {"logGroupName": "/ecs/horey-1", "startTime": 1767225600000, "endTime": 1767229200000,
+                       "limit": 100, "filterPattern": "ERROR"}
+
+    limited = call(mcp_server, "filter_log_events", {"log_group_name": "/ecs/horey-1", "limit": 1,
+                                                     "configuration_name": DEV})
+    assert len(limited["events"]) == 1
+    assert limited["complete"] is False
+
+
+@pytest.mark.unit
+def test_filter_log_events_errors(mcp_server: MCPServer, logs_client: dict[str, FakeLogsClient]) -> None:
+    assert not logs_client
+    for arguments, message in [
+        ({"log_group_name": "missing-horey"}, "ResourceNotFoundException"),
+        ({"log_group_name": "/ecs/horey-1", "start_time": "1h", "end_time": "2h"}, "must be before"),
+        ({"log_group_name": "/ecs/horey-1", "log_stream_names": ["a"], "log_stream_name_prefix": "b"}, "not both"),
+        ({"log_group_name": "/ecs/horey-1", "limit": 0}, "limit must be between"),
+    ]:
+        with pytest.raises(ToolError, match=message):
+            asyncio.run(mcp_server.call_tool("infrastructure_api_filter_log_events",
+                                             {**arguments, "configuration_name": DEV}))
+
+
+@pytest.mark.unit
+def test_get_log_stream_events_tail(mcp_server: MCPServer, logs_client: dict[str, FakeLogsClient]) -> None:
+    events = call(mcp_server, "get_log_stream_events", {"log_group_name": "/ecs/horey-1",
+                                                        "log_stream_name": "stream-horey-1", "limit": 5,
+                                                        "configuration_name": DEV})["result"]
+    assert events == [{"timestamp": "2026-01-01T00:00:00+00:00", "message": "line horey"}]
+    assert logs_client["us-west-2"].calls[0] == ("get_log_events", {
+        "logGroupName": "/ecs/horey-1", "logStreamName": "stream-horey-1", "limit": 5, "startFromHead": False})
+
+
+@pytest.mark.unit
+def test_run_insights_query(mcp_server: MCPServer, logs_client: dict[str, FakeLogsClient]) -> None:
+    ret = call(mcp_server, "run_insights_query", {
+        "log_group_names": ["/ecs/horey-1"], "query": "fields @timestamp, @message",
+        "start_time": "2026-01-01T00:00:00Z", "end_time": "2026-01-01T01:00:00Z", "configuration_name": DEV})
+    assert ret == {"query_id": "query-horey", "status": "Complete", "statistics": {"recordsScanned": 2.0},
+                   "results": [{"@timestamp": "2026-01-01 00:00:00.000", "@message": "ERROR horey"}]}
+    _, start_request = logs_client["us-west-2"].calls[0]
+    assert start_request == {"logGroupNames": ["/ecs/horey-1"], "queryString": "fields @timestamp, @message",
+                             "startTime": 1767225600, "endTime": 1767229200, "limit": 100}
+    assert logs_client["us-west-2"].query_polls == 2
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("logs_client")
+def test_run_insights_query_no_wait(mcp_server: MCPServer) -> None:
+    ret = call(mcp_server, "run_insights_query", {"log_group_names": ["/ecs/horey-1"], "query": "stats count(*)",
+                                                  "wait_seconds": 0, "configuration_name": DEV})
+    assert ret["status"] == "Running"
+    ret = call(mcp_server, "get_insights_query_results", {"query_id": ret["query_id"], "configuration_name": DEV})
+    assert ret["status"] == "Complete"
+    with pytest.raises(ToolError, match="wait_seconds"):
+        asyncio.run(mcp_server.call_tool("infrastructure_api_run_insights_query", {
+            "log_group_names": ["/ecs/horey-1"], "query": "stats count(*)", "wait_seconds": 61,
+            "configuration_name": DEV}))
+
+
+def make_instance(name: str, state: str = "running") -> EC2Instance:
+    instance = EC2Instance({"InstanceId": f"i-{name}", "State": {"Name": state}, "InstanceType": "t3a.small",
+                            "PrivateIpAddress": "10.0.0.10", "SubnetId": "subnet-horey",
+                            "Placement": {"AvailabilityZone": "us-west-2a"},
+                            "SecurityGroups": [{"GroupId": "sg-horey", "GroupName": "sg_horey"}],
+                            "Tags": [{"Key": "Name", "Value": name}]})
+    instance.region = Region.get_region("us-west-2")
+    return instance
+
+
+def make_security_group(name: str) -> EC2SecurityGroup:
+    security_group = EC2SecurityGroup({"GroupId": f"sg-{name}", "GroupName": name, "Description": "horey",
+                                       "VpcId": "vpc-horey", "IpPermissions": [
+                                           {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+                                            "UserIdGroupPairs": [{"GroupId": "sg-bastion-horey"}]}],
+                                       "IpPermissionsEgress": [{"IpProtocol": "-1",
+                                                                "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]})
+    security_group.region = Region.get_region("us-west-2")
+    return security_group
+
+
+class FakeEC2:
+    """
+    Records the aws_api calls EC2API makes.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.instances = [make_instance("instance-horey"), make_instance("runner-horey", "stopped")]
+
+
+@pytest.fixture(name="fake_ec2")
+def fixture_fake_ec2(monkeypatch: pytest.MonkeyPatch) -> FakeEC2:
+    fake = FakeEC2()
+
+    def get_region_instances(_self: Any, region: Any, filters: Any = None, update_info: bool = False) -> list[Any]:
+        del region, update_info
+        fake.calls.append(("get_region_instances", filters))
+        name_filters = [item["Values"] for item in filters["Filters"] if item["Name"] == "tag:Name"]
+        return [instance for instance in fake.instances
+                if not name_filters or instance.get_tagname() in name_filters[0]
+                or name_filters[0] == ["*-horey"]]
+
+    def provision_ec2_instance(_self: Any, ec2_instance: Any, wait_until_active: bool = False) -> None:
+        fake.calls.append(("provision_ec2_instance", {"wait_until_active": wait_until_active,
+                                                      "tags": ec2_instance.tags,
+                                                      "network_interfaces": ec2_instance.network_interfaces}))
+        ec2_instance.id = "i-new-horey"
+        ec2_instance.state = {"Name": "pending"}
+
+    def provision_security_group(_self: Any, security_group: Any, provision_rules: bool = True) -> None:
+        fake.calls.append(("provision_security_group", {"tags": security_group.tags,
+                                                        "provision_rules": provision_rules}))
+
+    monkeypatch.setattr(EnvironmentAPI, "vpc", property(lambda _self: SimpleNamespace(id="vpc-horey")))
+    monkeypatch.setattr(EnvironmentAPI, "private_subnets", property(lambda _self: [
+        SimpleNamespace(id="subnet-a-horey", availability_zone="us-west-2a", cidr_block="10.0.0.0/24"),
+        SimpleNamespace(id="subnet-b-horey", availability_zone="us-west-2b", cidr_block="10.0.1.0/24")]))
+    monkeypatch.setattr(EC2Client, "get_region_instances", get_region_instances)
+    monkeypatch.setattr(EC2Client, "get_region_security_groups",
+                        lambda _self, region, filters=None: [make_security_group(filters["Filters"][1]["Values"][0])])
+    monkeypatch.setattr(EC2Client, "describe_instance_type_offerings_raw",
+                        lambda _self, region, instance_type: [{"Location": "us-west-2b"}])
+    monkeypatch.setattr(EC2Client, "start_instances",
+                        lambda _self, instances: fake.calls.append(("start_instances", instances)))
+    monkeypatch.setattr(EC2Client, "stop_instance", lambda _self, instance, asynchronous=False: fake.calls.append(
+        ("stop_instance", asynchronous)))
+    monkeypatch.setattr(EC2Client, "dispose_instance",
+                        lambda _self, instance: fake.calls.append(("dispose_instance", instance.id)))
+    monkeypatch.setattr(SSMClient, "get_region_parameter",
+                        lambda _self, region, name: SimpleNamespace(value="ami-horey"))
+    monkeypatch.setattr(EC2Client, "get_region_amis", lambda _self, region, custom_filters=None: [
+        SimpleNamespace(id="ami-horey", name="ubuntu-horey", creation_date=None)])
+    monkeypatch.setattr(AWSAPI, "provision_ec2_instance", provision_ec2_instance)
+    monkeypatch.setattr(AWSAPI, "provision_security_group", provision_security_group)
+    return fake
+
+
+@pytest.fixture(name="tagged_mcp_server")
+def fixture_tagged_mcp_server(tmp_path: Path) -> MCPServer:
+    """
+    Single configuration with environment tags.
+    """
+
+    (tmp_path / "infrastructure_api_configuration_dev_horey.json").write_text(json.dumps(
+        {"region": "us-west-2", "data_directory_path": str(tmp_path / "data"),
+         "tags": [{"Key": "env", "Value": "dev-horey"}]}))
+    mcp_server = MCPServer("horey")
+    register_mcp_tools(MCPToolsRegistry(mcp_server, "infrastructure_api", tmp_path))
+    return mcp_server
+
+
+@pytest.mark.unit
+def test_ec2_tools_annotations(tagged_mcp_server: MCPServer) -> None:
+    tools = {tool.name.removeprefix("infrastructure_api_"): tool.annotations
+             for tool in asyncio.run(tagged_mcp_server.list_tools()) if "ec2_" in tool.name}
+    read_only = {name for name, annotations in tools.items() if annotations.read_only_hint}
+    destructive = {name for name, annotations in tools.items() if annotations.destructive_hint}
+    assert read_only == {"ec2_list_instances", "ec2_get_instance", "ec2_get_security_group",
+                         "ec2_get_ubuntu_24_04_image", "ec2_get_private_subnets_offering_instance_type"}
+    assert destructive == {"ec2_stop_instance", "ec2_dispose_instance"}
+    assert len(tools) == 13
+
+
+@pytest.mark.unit
+def test_ec2_list_and_get_instances(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> None:
+    instances = call(tagged_mcp_server, "ec2_list_instances", {})["result"]
+    assert [instance["name"] for instance in instances] == ["instance-horey", "runner-horey"]
+    assert instances[0] == {"id": "i-instance-horey", "name": "instance-horey", "state": "running",
+                            "instance_type": "t3a.small", "private_ip_address": "10.0.0.10",
+                            "public_ip_address": None, "private_dns_name": None, "subnet_id": "subnet-horey",
+                            "availability_zone": "us-west-2a", "image_id": None, "key_name": None,
+                            "security_groups": [{"id": "sg-horey", "name": "sg_horey"}], "launch_time": None}
+    assert fake_ec2.calls[0] == ("get_region_instances", {"Filters": [{"Name": "vpc-id", "Values": ["vpc-horey"]}]})
+
+    stopped = call(tagged_mcp_server, "ec2_list_instances", {"states": ["stopped"]})["result"]
+    assert [instance["name"] for instance in stopped] == ["runner-horey"]
+    assert call(tagged_mcp_server, "ec2_get_instance", {"name": "instance-horey"})["id"] == "i-instance-horey"
+
+    fake_ec2.instances.append(make_instance("instance-horey", "terminated"))
+    with pytest.raises(ToolError, match="Expected to find single instance, found: 2"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_get_instance", {"name": "instance-horey"}))
+
+
+@pytest.mark.unit
+def test_ec2_get_security_group(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> None:
+    assert fake_ec2
+    group = call(tagged_mcp_server, "ec2_get_security_group", {"name": "sg_horey"})
+    assert group["id"] == "sg-sg_horey"
+    assert group["ingress"] == [{"protocol": "tcp", "from_port": 22, "to_port": 22, "cidrs": [], "prefix_lists": [],
+                                 "security_groups": [{"id": "sg-bastion-horey", "description": None}]}]
+    assert group["egress"][0]["protocol"] == "all"
+    assert group["egress"][0]["cidrs"] == [{"cidr": "0.0.0.0/0", "description": None}]
+    with pytest.raises(ToolError, match="Pass name or group_id"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_get_security_group", {}))
+
+
+@pytest.mark.unit
+def test_ec2_start_stop_dispose(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> None:
+    call(tagged_mcp_server, "ec2_start_instance", {"name": "instance-horey"})
+    assert "start_instances" not in [name for name, _ in fake_ec2.calls]  # running - no change
+    call(tagged_mcp_server, "ec2_start_instance", {"name": "runner-horey"})
+    assert [name for name, _ in fake_ec2.calls].count("start_instances") == 1
+
+    assert call(tagged_mcp_server, "ec2_stop_instance", {"name": "instance-horey"})["name"] == "instance-horey"
+    call(tagged_mcp_server, "ec2_stop_instance", {"name": "instance-horey", "wait": True})
+    assert [value for name, value in fake_ec2.calls if name == "stop_instance"] == [True, False]
+
+    call(tagged_mcp_server, "ec2_dispose_instance", {"name": "instance-horey"})
+    call(tagged_mcp_server, "ec2_dispose_instance", {"name": "missing-horey"})
+    assert [value for name, value in fake_ec2.calls if name == "dispose_instance"] == ["i-instance-horey"]
+    with pytest.raises(ToolError, match="found: 0"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_dispose_instance",
+                                                {"name": "missing-horey", "missing_ok": False}))
+
+
+@pytest.mark.unit
+def test_ec2_provision_does_not_accumulate_tags(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> None:
+    for name in ["sg_one_horey", "sg_two_horey"]:
+        call(tagged_mcp_server, "ec2_provision_security_group", {"name": name})
+    provisioned = [value for name, value in fake_ec2.calls if name == "provision_security_group"]
+    assert [value["tags"] for value in provisioned] == [
+        [{"Key": "env", "Value": "dev-horey"}, {"Key": "Name", "Value": "sg_one_horey"}],
+        [{"Key": "env", "Value": "dev-horey"}, {"Key": "Name", "Value": "sg_two_horey"}]]
+    assert all(value["provision_rules"] is False for value in provisioned)
+
+
+@pytest.mark.unit
+def test_ec2_provision_ubuntu_instance(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> None:
+    for wait in [False, True]:
+        instance = call(tagged_mcp_server, "ec2_provision_ubuntu_24_04_instance", {
+            "name": "runner-new-horey", "security_group_names": ["sg_horey"], "key_name": "key-horey",
+            "instance_type": "t3a.small", "wait": wait})
+        assert instance["id"] == "i-new-horey"
+        assert instance["state"] == "pending"
+
+    provisioned = [value for name, value in fake_ec2.calls if name == "provision_ec2_instance"]
+    assert [value["wait_until_active"] for value in provisioned] == [False, True]
+    assert provisioned[1]["tags"] == [{"Key": "env", "Value": "dev-horey"}, {"Key": "Name", "Value": "runner-new-horey"}]
+    interface = provisioned[0]["network_interfaces"][0]
+    assert interface["Groups"] == ["sg-sg_horey"]
+    assert interface["SubnetId"] == "subnet-b-horey"  # the subnet whose zone offers the type
+    assert interface["AssociatePublicIpAddress"] is False
+
+
+@pytest.mark.unit
+def test_ec2_read_helpers(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> None:
+    assert fake_ec2
+    assert call(tagged_mcp_server, "ec2_get_ubuntu_24_04_image", {})["id"] == "ami-horey"
+    assert call(tagged_mcp_server, "ec2_get_private_subnets_offering_instance_type",
+                {"instance_type": "t3a.small"})["result"] == [
+        {"id": "subnet-b-horey", "availability_zone": "us-west-2b", "cidr_block": "10.0.1.0/24"}]
+
+
+@pytest.mark.unit
+def test_mcp_tools_classes(tmp_path: Path) -> None:
+    """
+    Every API class registers its own tools; all of them are wired into register_mcp_tools.
+    """
+
+    def tool_names(mcp_tools_class: Any) -> list[str]:
+        registry = MCPToolsRegistry(MCPServer("horey"), "infrastructure_api", tmp_path)
+        mcp_tools_class(registry, lambda configuration_name: None).register()
+        return [name.removeprefix("infrastructure_api_") for name in registry.tool_names
+                if name != "infrastructure_api_list_configurations"]
+
+    by_class = {mcp_tools_class.__name__: tool_names(mcp_tools_class) for mcp_tools_class in MCP_TOOLS_CLASSES}
+    assert by_class["EnvironmentAPIMCPTools"] == ["get_environment", "get_ecs_cluster", "get_load_balancer",
+                                                  "get_load_balancer_target_groups", "list_cloudwatch_alarms",
+                                                  "get_rds_cluster"]
+    assert by_class["SecretsAPIMCPTools"] == ["get_secret", "download_secret_file"]
+    assert by_class["CloudwatchAPIMCPTools"][0] == "get_cloudwatch_log_group"
+    assert len(by_class["CloudwatchAPIMCPTools"]) == 7
+    assert all(name.startswith("ec2_") for name in by_class["EC2APIMCPTools"])
+    assert len(by_class["EC2APIMCPTools"]) == 13
+    assert by_class["CICDAPIMCPTools"] == ["cicd_run_remote_provision_constructor"]
+
+    registry = MCPToolsRegistry(MCPServer("horey"), "infrastructure_api", tmp_path)
+    register_mcp_tools(registry)
+    assert len(registry.tool_names) == len(set(registry.tool_names)) == 1 + sum(map(len, by_class.values()))
+
+
+@pytest.fixture(name="remote_provisions")
+def fixture_remote_provisions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dict[str, Any]]:
+    """
+    Records the targets and the system function calls instead of SSH.
+    The SSH key secrets are written to tmp_path / "deployment".
+    """
+
+    provisions: list[dict[str, Any]] = []
+    deployment_dir_path = tmp_path / "deployment"
+    deployment_dir_path.mkdir()
+
+    def get_remoter(_self: Any, target: Any, windows: bool = False, default_timeout: int = 0) -> Any:
+        return SimpleNamespace(target=target, windows=windows, timeout=default_timeout)
+
+    def provision_system_function_remote(_self: Any, remoter: Any, system_function_name: str, **kwargs: Any) -> bool:
+        provisions.append({"remoter": remoter, "system_function_name": system_function_name, **kwargs})
+        if kwargs.get("command") == "fail":
+            raise RuntimeError("provisioning failed")
+        return True
+
+    def get_secret_file(_self: Any, secret_name: str, dir_path: Path, region: Any = None) -> None:
+        provisions.append({"secret_file": secret_name, "region": region.region_mark})
+        (dir_path / secret_name).write_text("key")
+
+    monkeypatch.setattr(CICDAPIConfigurationPolicy, "deployment_directory", property(lambda _self: deployment_dir_path))
+    monkeypatch.setattr(AWSAPI, "get_secret_file", get_secret_file)
+    monkeypatch.setattr(RemoteDeployer, "get_remoter", get_remoter)
+    monkeypatch.setattr(ProvisionConstructor, "provision_system_function_remote", provision_system_function_remote)
+    return provisions
+
+
+@pytest.mark.unit
+def test_run_remote_provision_constructor_storage_service(mcp_server: MCPServer, fake_ec2: FakeEC2,
+                                                          remote_provisions: list[dict[str, Any]]) -> None:
+    fake_ec2.instances.append(make_instance("bastion-horey"))
+    fake_ec2.instances[-1].public_ip_address = "1.2.3.4"
+    fake_ec2.instances[-1].key_name = "bastion-key-horey"
+    fake_ec2.instances[0].key_name = "key-horey"
+
+    assert call(mcp_server, "cicd_run_remote_provision_constructor", {
+        "instance_name": "instance-horey", "system_function_name": "crowdstrike",
+        "parameters": {"action": "install_falcon_sensor"}, "bucket_name": "bucket-horey",
+        "bucket_path_prefix": "/deployments/horey/", "bastion_names": ["bastion-horey"], "timeout_seconds": 60,
+        "configuration_name": DEV}) == {"instance_name": "instance-horey", "address": "10.0.0.10",
+                                        "system_function_name": "crowdstrike",
+                                        "s3_deployment_uri": "s3://bucket-horey/deployments/horey",
+                                        "preserve_status": True, "result": True}
+
+    *secret_files, provision = remote_provisions
+    assert secret_files == [{"secret_file": "key-horey", "region": "us-west-2"},
+                            {"secret_file": "bastion-key-horey", "region": "us-west-2"}]
+    assert provision["system_function_name"] == "crowdstrike"
+    assert provision["action"] == "install_falcon_sensor"
+    assert "s3_deployment_uri" not in provision
+    storage_service = provision["storage_service"]
+    assert isinstance(storage_service, S3StorageService)
+    assert (storage_service.bucket.name, storage_service.base_path) == ("bucket-horey", "deployments/horey")
+    target = provision["remoter"].target
+    assert target.deployment_target_address == "10.0.0.10"
+    assert [link.address for link in target.bastion_chain] == ["1.2.3.4"]
+    assert provision["remoter"].timeout == 60
+
+
+@pytest.mark.unit
+def test_run_remote_provision_constructor_no_bucket(mcp_server: MCPServer, fake_ec2: FakeEC2,
+                                                    remote_provisions: list[dict[str, Any]]) -> None:
+    assert call(mcp_server, "cicd_run_remote_provision_constructor", {
+        "instance_name": "instance-horey", "system_function_name": "raw", "parameters": {"command": "ls"},
+        "ssh_key_secret_name": "key-horey", "configuration_name": DEV})["result"] is True
+    assert remote_provisions[-1]["storage_service"] is None
+    assert remote_provisions[-1]["command"] == "ls"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", ["ls", "fail"])
+def test_run_remote_provision_constructor_preserve_status(mcp_server: MCPServer, fake_ec2: FakeEC2,
+                                                          remote_provisions: list[dict[str, Any]], tmp_path: Path,
+                                                          command: str) -> None:
+    """
+    The stopped instance is started for the run and stopped after it; only the new key files are deleted.
+    Also when the system function fails.
+    """
+
+    fake_ec2.instances.append(make_instance("bastion-horey"))
+    fake_ec2.instances[-1].public_ip_address = "1.2.3.4"
+    fake_ec2.instances[-1].key_name = "bastion-key-horey"
+    existing_key_file_path = tmp_path / "deployment" / "bastion-key-horey"
+    existing_key_file_path.write_text("existing key")
+
+    arguments = {"instance_name": "runner-horey", "system_function_name": "raw", "parameters": {"command": command},
+                 "ssh_key_secret_name": "key-horey", "bastion_names": ["bastion-horey"], "configuration_name": DEV}
+    if command == "fail":
+        with pytest.raises(ToolError, match="provisioning failed"):
+            asyncio.run(mcp_server.call_tool("infrastructure_api_cicd_run_remote_provision_constructor", arguments))
+    else:
+        assert call(mcp_server, "cicd_run_remote_provision_constructor", arguments)["result"] is True
+
+    assert [name for name, _ in fake_ec2.calls if name.endswith("_instances") or name == "stop_instance"][-2:] == [
+        "start_instances", "stop_instance"]
+    assert ("stop_instance", False) in fake_ec2.calls
+    assert remote_provisions[-1]["command"] == command
+    assert not (tmp_path / "deployment" / "key-horey").exists()
+    assert existing_key_file_path.read_text() == "key"
+
+
+@pytest.mark.unit
+def test_run_remote_provision_constructor_running_instance(mcp_server: MCPServer, fake_ec2: FakeEC2,
+                                                           remote_provisions: list[dict[str, Any]],
+                                                           tmp_path: Path) -> None:
+    (tmp_path / "deployment" / "key-horey").write_text("existing key")
+    call(mcp_server, "cicd_run_remote_provision_constructor", {
+        "instance_name": "instance-horey", "system_function_name": "raw", "parameters": {"command": "ls"},
+        "ssh_key_secret_name": "key-horey", "configuration_name": DEV})
+    assert not [name for name, _ in fake_ec2.calls if name in ("start_instances", "stop_instance")]
+    assert remote_provisions[-1]["command"] == "ls"
+    assert (tmp_path / "deployment" / "key-horey").exists()
+
+
+@pytest.mark.unit
+def test_run_remote_provision_constructor_no_preserve_status(mcp_server: MCPServer, fake_ec2: FakeEC2,
+                                                             remote_provisions: list[dict[str, Any]],
+                                                             tmp_path: Path) -> None:
+    assert call(mcp_server, "cicd_run_remote_provision_constructor", {
+        "instance_name": "runner-horey", "system_function_name": "raw", "parameters": {"command": "ls"},
+        "ssh_key_secret_name": "key-horey", "preserve_status": False,
+        "configuration_name": DEV})["preserve_status"] is False
+    assert [name for name, _ in fake_ec2.calls if name in ("start_instances", "stop_instance")] == ["start_instances"]
+    assert remote_provisions[-1]["command"] == "ls"
+    assert (tmp_path / "deployment" / "key-horey").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("arguments, error", [
+    ({"parameters": {"s3_deployment_uri": "s3://bucket-horey/"}}, "not accepted in parameters"),
+    ({"bucket_name": "s3://bucket-horey"}, "bare bucket name"),
+    ({"bucket_path_prefix": "deployments"}, "needs bucket_name"),
+])
+def test_run_remote_provision_constructor_errors(mcp_server: MCPServer, remote_provisions: list[dict[str, Any]],
+                                                 arguments: dict[str, Any], error: str) -> None:
+    with pytest.raises(ToolError, match=error):
+        asyncio.run(mcp_server.call_tool("infrastructure_api_cicd_run_remote_provision_constructor", {
+            "instance_name": "instance-horey", "system_function_name": "crowdstrike",
+            "configuration_name": DEV, **arguments}))
+    assert remote_provisions == []
