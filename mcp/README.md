@@ -4,7 +4,8 @@ MCP server (streamable HTTP) exposing the tools of the installed horey packages 
 or any other MCP client.
 
 The server has no tools of its own, except `mcp_list_packages`. On start it scans the installed `horey.*`
-packages and loads the tools of every package having a `horey/<package_name>/mcp_tools.py` module.
+packages and loads the tools of every package having a `horey/<package_name>/mcp_tools.py` module,
+then the tools of every installed [external plugin](#external-plugins).
 
 A package can serve several configurations (environments) at once, e.g. dev, staging and production Jenkins
 servers, or AWS environments in different regions. See [Multiple configurations](#multiple-configurations).
@@ -84,6 +85,63 @@ Registry helpers:
 | `registry.get_configuration_file_path(file_name=None)` | Path of another file (e.g. an SSH key) in the configurations directory, a file name, not a path. Default: the only package configuration |
 | `registry.to_jsonable(obj)` | horey objects to JSON: `dict_src` if the object has it, otherwise the public attributes |
 
+## External plugins
+
+Any Python package outside horey can add tools to the server. It declares an entry point in the
+`horey.mcp.plugins` group of its `pyproject.toml`, pointing at a `register_mcp_tools(registry)` function
+with the same contract as a horey package's `mcp_tools.py`:
+
+```toml
+[project]
+name = "plugin-horey"
+version = "1.0.0"
+dependencies = ["requests>=2"]
+
+[project.entry-points."horey.mcp.plugins"]
+plugin_horey = "plugin_horey.mcp_tools:register_mcp_tools"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+```
+
+* The entry point name (`plugin_horey`) is the plugin name: the tools are `plugin_horey_<function name>`, the
+  configuration files `plugin_horey_configuration[_<suffix>].py|json`, as for horey packages.
+* The name must be snake_case, must not be a horey package name and must be declared by a single installed
+  distribution. Otherwise the plugin fails to load (logged and skipped, like a failing package).
+* Every installed plugin is loaded, `HOREY_MCP_PACKAGES` filters horey packages only.
+* The plugin does not depend on `horey.mcp`: import `MCPToolsRegistry` under `TYPE_CHECKING` only.
+* Plugins run in the server process, with access to every configured credential, and share its environment:
+  a plugin dependency can replace the version a horey package needs. Install trusted plugins only.
+
+Installing plugins:
+
+* Locally: `plugin_sources` (`HOREY_MCP_PLUGIN_SOURCES`) - anything `uv pip install` accepts: a directory with
+  `pyproject.toml`, a git URL, a requirement. Installed with `uv pip install --python <server interpreter>` on
+  server start, a failing source is logged and skipped. `uv` must be in `PATH`.
+
+  ```bash
+  make run_local HOREY_MCP_PLUGIN_SOURCES="/path/to/plugin-horey git+https://horey.com/org-horey/repo-horey.git"
+  ```
+
+* Docker: scripts, run during the image build. Pass a directory of `*.sh` scripts as the `plugin_scripts`
+  build context. Every `*.sh` at its top runs in name order (`bash -euo pipefail`, a failure fails the build),
+  with `uv` in `PATH` and `HOREY_MCP_PYTHON` set to the server interpreter. The whole directory is copied
+  into the image, so a script can install plugin sources kept next to it:
+
+  ```bash
+  # /path/to/plugin_scripts/10_plugin_horey.sh
+  uv pip install --python "${HOREY_MCP_PYTHON}" "$(dirname "$0")/plugin-horey"
+  uv pip install --python "${HOREY_MCP_PYTHON}" "git+https://horey.com/org-horey/repo-horey.git"
+  ```
+
+  ```bash
+  make run MCP_PLUGIN_SCRIPTS_DIR_PATH=/path/to/plugin_scripts
+  # or: docker build -f mcp/docker/Dockerfile --build-context plugin_scripts=/path/to/plugin_scripts ...
+  ```
+
+  Without it, the empty [docker/plugin_scripts](docker/plugin_scripts) directory is used and no plugin is installed.
+
 ## Packages exposing tools
 
 `github_api`, `jenkins_api`, `infrastructure_api`, `provision_constructor`, `azure_api`, `chronograf_api`, `deployer`,
@@ -117,6 +175,7 @@ Tools which change data or run commands are marked destructive, e.g. `postgres_a
 | `streamable_http_path`    | `HOREY_MCP_STREAMABLE_HTTP_PATH`    | `/mcp`                           |
 | `configurations_dir_path` | `HOREY_MCP_CONFIGURATIONS_DIR_PATH` | `/opt/horey/mcp/configurations`  |
 | `packages`                | `HOREY_MCP_PACKAGES`                | all, e.g. `jenkins_api,github_api` |
+| `plugin_sources`          | `HOREY_MCP_PLUGIN_SOURCES`          | none, e.g. `/path/to/plugin-horey,git+https://...` |
 | `allowed_hosts`           | `HOREY_MCP_ALLOWED_HOSTS`           | `127.0.0.1:*,localhost:*,[::1]:*` |
 
 Package configurations are files in `configurations_dir_path` named `<package_name>_configuration.py`

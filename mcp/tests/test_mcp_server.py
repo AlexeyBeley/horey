@@ -5,6 +5,9 @@ Testing horey MCP server
 import asyncio
 import datetime
 import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +17,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
 
 from horey.configuration_policy.configuration_policy import ConfigurationPolicy
+from horey.mcp.mcp_plugins_installer import MCPPluginsInstaller
 from horey.mcp.mcp_server import HoreyMCPServer
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
 from horey.mcp.mcp_tools_loader import MCPToolsLoader
@@ -366,3 +370,130 @@ def test_to_jsonable() -> None:
         "path": "/opt/horey", "children": [{"dict_src_horey": 1}]}
     assert MCPToolsRegistry.to_jsonable(HoreyApiObject()) == {"id": "id-horey"}
     assert MCPToolsRegistry.to_jsonable({"nested": {"deeper": 1}}, max_depth=1) == {"nested": "{'deeper': 1}"}
+
+
+FAKE_PLUGIN_MCP_TOOLS = '''
+def register_mcp_tools(registry) -> None:
+    @registry.tool(read_only=True)
+    def get_plugin_status(name: str) -> dict:
+        """Get the plugin status."""
+        return {"name": name}
+'''
+
+
+def write_fake_plugin(root_dir_path: Path, distribution_name: str, plugin_name: str,
+                      module_name: str = "plugin_horey") -> None:
+    """
+    An installed distribution declaring a horey.mcp.plugins entry point, found by importlib.metadata on sys.path.
+    """
+
+    module_dir_path = root_dir_path / module_name
+    module_dir_path.mkdir(exist_ok=True)
+    (module_dir_path / "__init__.py").write_text("")
+    (module_dir_path / "mcp_tools.py").write_text(FAKE_PLUGIN_MCP_TOOLS)
+
+    # Wheel naming: "-" in the distribution name becomes "_", "-" separates the version.
+    dist_info_dir_path = root_dir_path / f"{distribution_name.replace('-', '_')}-1.0.0.dist-info"
+    dist_info_dir_path.mkdir()
+    (dist_info_dir_path / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {distribution_name}\nVersion: 1.0.0\n")
+    (dist_info_dir_path / "entry_points.txt").write_text(
+        f"[{MCPToolsLoader.PLUGINS_ENTRY_POINT_GROUP}]\n{plugin_name} = {module_name}.mcp_tools:register_mcp_tools\n")
+
+
+@pytest.fixture(name="fake_plugin")
+def fixture_fake_plugin(fake_package: Path) -> Path:
+    """
+    External plugin plugin_horey, installed next to horey.horey_fake_api.
+    """
+
+    write_fake_plugin(fake_package.parent, "plugin-horey", "plugin_horey")
+    return fake_package
+
+
+@pytest.mark.unit
+def test_discover_plugins(fake_plugin: Path) -> None:
+    assert fake_plugin
+    plugins = MCPToolsLoader.discover_plugins()
+    assert [entry_point.value for entry_point in plugins["plugin_horey"]] == [
+        "plugin_horey.mcp_tools:register_mcp_tools"]
+
+
+@pytest.mark.unit
+def test_load_plugin_tools(fake_plugin: Path) -> None:
+    server = make_server(fake_plugin, packages="horey_fake_api")
+    loaded = server.load_tools()
+    assert loaded["horey_fake_api"] == ["horey_fake_api_get_status"]
+    assert loaded["plugin_horey"] == ["plugin_horey_get_plugin_status"]
+
+    result = asyncio.run(server.mcp_server.call_tool("plugin_horey_get_plugin_status", {"name": "repo-horey"}))
+    assert isinstance(result, CallToolResult)
+    content = result.content[0]
+    assert isinstance(content, TextContent)
+    assert json.loads(content.text) == {"name": "repo-horey"}
+
+
+@pytest.mark.unit
+def test_plugin_name_collides_with_horey_package(fake_package: Path) -> None:
+    write_fake_plugin(fake_package.parent, "plugin-horey", "horey_fake_api")
+    server = make_server(fake_package, packages="mcp")
+    loaded = server.load_tools()
+    assert "horey_fake_api" not in loaded
+    assert "collides" in server.loader.failed_packages["horey_fake_api"]
+
+
+@pytest.mark.unit
+def test_duplicate_plugin_name(fake_package: Path) -> None:
+    write_fake_plugin(fake_package.parent, "plugin-horey", "plugin_horey")
+    write_fake_plugin(fake_package.parent, "plugin-horey-copy", "plugin_horey", module_name="plugin_horey_copy")
+    server = make_server(fake_package, packages="mcp")
+    loaded = server.load_tools()
+    assert "plugin_horey" not in loaded
+    assert "several distributions" in server.loader.failed_packages["plugin_horey"]
+
+
+@pytest.mark.unit
+def test_invalid_plugin_name(fake_package: Path) -> None:
+    write_fake_plugin(fake_package.parent, "plugin-horey", "Plugin-Horey")
+    server = make_server(fake_package, packages="mcp")
+    server.load_tools()
+    assert "snake_case" in server.loader.failed_packages["Plugin-Horey"]
+
+
+@pytest.mark.unit
+def test_plugin_sources_from_string() -> None:
+    configuration = MCPServerConfigurationPolicy()
+    configuration.plugin_sources = "/opt/horey/plugin-horey, git+https://horey.com/org-horey/repo-horey.git"
+    assert configuration.plugin_sources == ["/opt/horey/plugin-horey",
+                                            "git+https://horey.com/org-horey/repo-horey.git"]
+    configuration.plugin_sources = ""
+    assert configuration.plugin_sources is None
+
+
+@pytest.mark.unit
+def test_plugins_installer_no_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    assert MCPPluginsInstaller(None).install() == []
+
+
+@pytest.mark.unit
+def test_plugins_installer_requires_uv(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    with pytest.raises(FileNotFoundError, match="uv"):
+        MCPPluginsInstaller(["/opt/horey/plugin-horey"]).install()
+
+
+@pytest.mark.unit
+def test_plugins_installer_failed_source_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return_code = 1 if command[-1] == "broken-horey" else 0
+        return subprocess.CompletedProcess(command, return_code, stdout="", stderr="repo-horey not found")
+
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/uv")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    installer = MCPPluginsInstaller(["broken-horey", "/opt/horey/plugin-horey"])
+    assert installer.install() == ["/opt/horey/plugin-horey"]
+    assert installer.failed_sources == {"broken-horey": "repo-horey not found"}
+    assert commands[1] == ["/usr/bin/uv", "pip", "install", "--python", sys.executable, "/opt/horey/plugin-horey"]

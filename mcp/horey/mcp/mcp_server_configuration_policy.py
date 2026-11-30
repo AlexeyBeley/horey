@@ -25,6 +25,7 @@ class MCPServerConfigurationPolicy(ConfigurationPolicy):
         self._streamable_http_path: str = "/mcp"
         self._configurations_dir_path: str = "/opt/horey/mcp/configurations"
         self._packages: list[str] | None = None
+        self._plugin_sources: list[str] | None = None
         self._allowed_hosts: list[str] = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
 
     @property
@@ -89,6 +90,22 @@ class MCPServerConfigurationPolicy(ConfigurationPolicy):
     def packages(self, value: list[str] | str | None) -> None:
         # Empty (e.g. HOREY_MCP_PACKAGES="") means all packages.
         self._packages = self._to_list(value) or None
+
+    @property
+    def plugin_sources(self) -> list[str] | None:
+        """
+        External MCP plugins installed with uv on server start: anything "uv pip install" accepts,
+        e.g. ["/opt/horey/mcp/plugins/plugin-horey", "git+https://horey.com/org-horey/repo-horey.git"].
+        None - nothing is installed. Plugins already installed in the environment are loaded anyway.
+
+        :return:
+        """
+
+        return self._plugin_sources
+
+    @plugin_sources.setter
+    def plugin_sources(self, value: list[str] | str | None) -> None:
+        self._plugin_sources = self._to_list(value) or None
 
     @property
     def allowed_hosts(self) -> list[str]:

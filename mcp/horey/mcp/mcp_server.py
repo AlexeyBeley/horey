@@ -1,5 +1,5 @@
 """
-Horey MCP server: streamable HTTP MCP server exposing the tools of the installed horey packages.
+Horey MCP server: streamable HTTP MCP server exposing the tools of the installed horey packages and external plugins.
 """
 
 import argparse
@@ -9,6 +9,7 @@ from mcp.server.mcpserver.server import TransportSecuritySettings
 
 from horey.h_logger import get_logger
 from horey.mcp import __version__
+from horey.mcp.mcp_plugins_installer import MCPPluginsInstaller
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
 from horey.mcp.mcp_tools_loader import MCPToolsLoader
 
@@ -34,10 +35,20 @@ class HoreyMCPServer:
                                                 instructions=INSTRUCTIONS)
         self.loader: MCPToolsLoader = MCPToolsLoader(self.mcp_server, self.configuration.configurations_dir_path,
                                                      packages=self.configuration.packages)
+        self.plugins_installer: MCPPluginsInstaller = MCPPluginsInstaller(self.configuration.plugin_sources)
+
+    def install_plugins(self) -> list[str]:
+        """
+        Install the external plugins of plugin_sources with uv.
+
+        :return: installed sources.
+        """
+
+        return self.plugins_installer.install()
 
     def load_tools(self) -> dict[str, list[str]]:
         """
-        Load the tools of the horey packages.
+        Load the tools of the horey packages and the external plugins.
 
         :return:
         """
@@ -62,11 +73,12 @@ class HoreyMCPServer:
 
     def run(self) -> None:
         """
-        Load the tools and serve streamable HTTP.
+        Install the plugins, load the tools and serve streamable HTTP.
 
         :return:
         """
 
+        self.install_plugins()
         self.load_tools()
         logger.info(f"Serving MCP on http://{self.configuration.host}:{self.configuration.port}"
                     f"{self.configuration.streamable_http_path}")
