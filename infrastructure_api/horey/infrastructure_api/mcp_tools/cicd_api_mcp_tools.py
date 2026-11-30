@@ -1,6 +1,8 @@
 """
 MCP tools of horey.infrastructure_api CICDAPI: provision_constructor system functions run on the environment
 EC2 instances over SSH (horey.deployer). The SSH keys are the Secrets Manager secrets named as the instances' key pairs.
+Jenkins job and GitHub Actions workflow run parameters: the Jenkins and GitHub credentials are Secrets Manager
+secrets holding the JenkinsAPIConfigurationPolicy / GithubAPIConfigurationPolicy values as JSON.
 """
 
 import contextlib
@@ -92,3 +94,38 @@ class CICDAPIMCPTools(BaseMCPTools):
             return {"instance_name": instance_name, "address": target.deployment_target_address,
                     "system_function_name": system_function_name, "s3_deployment_uri": s3_deployment_uri,
                     "preserve_status": preserve_status, "result": self.registry.to_jsonable(result)}
+
+        @self.registry.tool(read_only=True)
+        def cicd_get_jenkins_job_parameters(job_name: str, build_number: int = 0, jenkins_secret_name: str = "",
+                                            configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Get the parameters a Jenkins job accepts: name, type (e.g. StringParameterDefinition), default,
+            description, choices (choice parameters). build_number: also the values that build ran with
+            (password values are not returned). job_name: full name, e.g. "folder/job".
+            jenkins_secret_name: Secrets Manager secret (environment secrets_manager_region) with the Jenkins
+            configuration JSON {"host", "username", "token"}, default "jenkins_api_configuration".
+            """
+            api = self.cicd_api(configuration_name)
+            ret: dict[str, Any] = {"job_name": job_name, "parameters": api.get_jenkins_job_parameters(
+                job_name, secret_name=jenkins_secret_name or None)}
+            if build_number:
+                ret["build_number"] = build_number
+                ret["build_parameters"] = self.registry.to_jsonable(api.get_jenkins_build_parameters(
+                    job_name, build_number, secret_name=jenkins_secret_name or None))
+            return ret
+
+        @self.registry.tool(read_only=True)
+        def cicd_get_github_workflow_run_parameters(repo_name: str, run_id: int, job_name: str = "",
+                                                    step_name: str = "", github_secret_name: str = "",
+                                                    configuration_name: str | None = None) -> list[dict[str, Any]]:
+            """
+            Get the input values ("with:") the steps of a GitHub Actions workflow run were executed with, parsed
+            from the step logs: job, step and its parameters. Skipped steps and steps without inputs are omitted.
+            One log request per step: narrow with job_name / step_name (exact names, as shown in the run).
+            repo_name: repository of the configured organisation. github_secret_name: Secrets Manager secret
+            (environment secrets_manager_region) with the GitHub configuration JSON {"owner", "pat"},
+            default "github_api_configuration".
+            """
+            return self.cicd_api(configuration_name).get_github_workflow_run_parameters(
+                repo_name, run_id, job_name=job_name or None, step_name=step_name or None,
+                secret_name=github_secret_name or None)

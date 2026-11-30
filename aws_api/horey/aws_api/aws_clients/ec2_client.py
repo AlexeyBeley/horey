@@ -32,6 +32,7 @@ from horey.aws_api.aws_services_entities.vpc_peering import VPCPeering
 from horey.aws_api.aws_services_entities.route_table import RouteTable
 from horey.aws_api.aws_services_entities.elastic_address import ElasticAddress
 from horey.aws_api.aws_services_entities.nat_gateway import NatGateway
+from horey.aws_api.aws_services_entities.vpc_flow_log import VPCFlowLog
 
 from horey.aws_api.aws_clients.boto3_client import Boto3Client
 from horey.aws_api.base_entities.aws_account import AWSAccount
@@ -1235,10 +1236,11 @@ class EC2Client(Boto3Client):
 
     def provision_managed_prefix_list(self, managed_prefix_list, declarative=False):
         """
-        Provisioning managed prefix list.
+        Provisioning managed prefix list: create, or grow MaxEntries and add (declarative: also remove) entries.
+        Waits for the change to complete.
 
         @param managed_prefix_list:
-        @param declarative:
+        @param declarative: Remove the entries missing in managed_prefix_list.
         @return:
         """
 
@@ -1254,9 +1256,18 @@ class EC2Client(Boto3Client):
                                                            managed_prefix_list.generate_create_request()
                                                            )
             self.clear_cache(ManagedPrefixList)
-            return managed_prefix_list.update_from_raw_create(response)
+            managed_prefix_list.update_from_raw_create(response)
+            self.wait_for_managed_prefix_list_state(managed_prefix_list, ["create-complete"])
+            return None
 
         region_object = ManagedPrefixList(raw_region_pl)
+        region_object.region = managed_prefix_list.region
+
+        if managed_prefix_list.max_entries is not None and managed_prefix_list.max_entries > region_object.max_entries:
+            self.raw_modify_managed_prefix_list(managed_prefix_list.region,
+                                                region_object.generate_resize_request(managed_prefix_list.max_entries))
+            self.wait_for_managed_prefix_list_state(region_object, ["modify-complete"])
+
         self.update_managed_prefix_list_full_information(region_object)
 
         request = region_object.get_entries_modify_request(
@@ -1264,12 +1275,84 @@ class EC2Client(Boto3Client):
         )
         if request is not None:
             self.raw_modify_managed_prefix_list(managed_prefix_list.region, request)
-            raw_region_pl = self.raw_describe_managed_prefix_list(
-                managed_prefix_list.region, prefix_list_name=managed_prefix_list.name
-            )
+            self.wait_for_managed_prefix_list_state(region_object, ["modify-complete"])
             self.clear_cache(ManagedPrefixList)
 
-        managed_prefix_list.update_from_raw_create(raw_region_pl)
+        managed_prefix_list.update_from_raw_create(region_object.dict_src)
+        return None
+
+    def update_managed_prefix_list_information(self, managed_prefix_list):
+        """
+        Refresh the prefix list attributes (state, version, max entries) by id.
+
+        @param managed_prefix_list:
+        @return: False if it does not exist.
+        """
+
+        filters_req = {"Filters": [{"Name": "prefix-list-id", "Values": [managed_prefix_list.id]}]}
+        for response in self.execute(
+                self.get_session_client(region=managed_prefix_list.region).describe_managed_prefix_lists,
+                "PrefixLists",
+                filters_req=filters_req,
+        ):
+            managed_prefix_list.dict_src = response
+            managed_prefix_list.update_from_raw_create(response)
+            return True
+        return False
+
+    def wait_for_managed_prefix_list_state(self, managed_prefix_list, desired_states, timeout=300):
+        """
+        Wait for create/modify/delete to complete. A deleted prefix list may disappear from describe - counts as
+        delete-complete.
+
+        @param managed_prefix_list:
+        @param desired_states: e.g. ["modify-complete"]
+        @param timeout:
+        @return:
+        """
+
+        def _update(prefix_list):
+            if self.update_managed_prefix_list_information(prefix_list):
+                return True
+            if "delete-complete" in desired_states:
+                return False
+            raise RuntimeError(f"Prefix list {prefix_list.id} disappeared while waiting for {desired_states}")
+
+        self.wait_for_status(managed_prefix_list, _update, desired_states, None,
+                             ["create-failed", "modify-failed", "restore-failed", "delete-failed"], timeout=timeout)
+
+    def dispose_managed_prefix_list(self, managed_prefix_list, wait=True):
+        """
+        Delete a customer managed prefix list. AWS refuses while security groups or route tables reference it.
+
+        @param managed_prefix_list:
+        @param wait: until delete-complete.
+        @return:
+        """
+
+        logger.info(f"Deleting managed prefix list {managed_prefix_list.id} ({managed_prefix_list.name})")
+        response = self.raw_delete_managed_prefix_list(managed_prefix_list.region,
+                                                       managed_prefix_list.generate_dispose_request())
+        if response:
+            managed_prefix_list.update_from_raw_create(response)
+        if wait:
+            self.wait_for_managed_prefix_list_state(managed_prefix_list, ["delete-complete"])
+        return response
+
+    def raw_delete_managed_prefix_list(self, region, request):
+        """
+        Standard
+
+        @param region:
+        @param request: {"PrefixListId": ...}
+        @return:
+        """
+
+        for response in self.execute(
+                self.get_session_client(region=region).delete_managed_prefix_list, "PrefixList", filters_req=request
+        ):
+            self.clear_cache(ManagedPrefixList)
+            return response
         return None
 
     def yield_amis(self, region=None, update_info=False, filters_req=None):
@@ -3211,3 +3294,200 @@ class EC2Client(Boto3Client):
             self.get_session_client(region=region).describe_instance_type_offerings, "InstanceTypeOfferings", filters_req=filters_req
         ))
 
+    def yield_flow_logs(self, region=None, update_info=False, filters_req=None):
+        """
+        Yield over all VPC flow logs.
+
+        :return:
+        """
+
+        regional_fetcher_generator = self.yield_flow_logs_raw
+        yield from self.regional_service_entities_generator(regional_fetcher_generator,
+                                                            VPCFlowLog,
+                                                            update_info=update_info,
+                                                            regions=[region] if region else None,
+                                                            filters_req=filters_req)
+
+    def yield_flow_logs_raw(self, region, filters_req=None):
+        """
+        Yield describe_flow_logs dictionaries.
+
+        :return:
+        """
+
+        yield from self.execute(
+            self.get_session_client(region=region).describe_flow_logs, "FlowLogs", filters_req=filters_req
+        )
+
+    def get_all_flow_logs(self, region=None, update_info=False, filters_req=None):
+        """
+        Standard
+
+        :param region:
+        :param update_info:
+        :param filters_req:
+        :return:
+        """
+
+        return list(self.yield_flow_logs(region=region, update_info=update_info, filters_req=filters_req))
+
+    def get_region_flow_logs(self, region, update_info=False, filters_req=None):
+        """
+        Standard
+
+        :param region:
+        :param update_info:
+        :param filters_req: e.g. {"Filters": [{"Name": "resource-id", "Values": ["vpc-horey"]}]}
+        :return:
+        """
+
+        return list(self.yield_flow_logs(region=region, update_info=update_info, filters_req=filters_req))
+
+    def update_flow_log_information(self, flow_log: VPCFlowLog):
+        """
+        Fetch the flow log by id, or, if id is not set, find the one with the same resource, traffic and destination.
+
+        :param flow_log:
+        :return: True if found.
+        """
+
+        if flow_log.id is not None:
+            filters_req = {"FlowLogIds": [flow_log.id]}
+        else:
+            filters_req = {"Filters": [{"Name": "resource-id", "Values": [flow_log.resource_id]}]}
+
+        for dict_src in self.yield_flow_logs_raw(flow_log.region, filters_req=filters_req):
+            region_flow_log = VPCFlowLog(dict_src)
+            if flow_log.id is not None or flow_log.is_same_configuration(region_flow_log):
+                flow_log.update_from_raw_response(dict_src)
+                return True
+
+        return False
+
+    def provision_flow_log(self, flow_log: VPCFlowLog):
+        """
+        Create the flow log unless one with the same resource, traffic and destination exists.
+
+        :param flow_log:
+        :return:
+        """
+
+        if self.update_flow_log_information(flow_log):
+            return
+
+        flow_log_ids = self.create_flow_logs_raw(flow_log.region, flow_log.generate_create_request())
+        flow_log.id = flow_log_ids[0]
+        if not self.update_flow_log_information(flow_log):
+            raise RuntimeError(f"Created flow log {flow_log.id} was not found")
+
+    def create_flow_logs_raw(self, region, request_dict):
+        """
+        create_flow_logs. AWS reports the resources it failed to create flow logs for in "Unsuccessful"
+        instead of raising, they are raised here.
+
+        :param region:
+        :param request_dict:
+        :return: created flow log ids.
+        """
+
+        logger.info(f"Creating VPC flow logs: {request_dict}")
+        for response in self.execute(
+                self.get_session_client(region=region).create_flow_logs, None, raw_data=True, filters_req=request_dict
+        ):
+            self.clear_cache(VPCFlowLog)
+            self.raise_on_unsuccessful_flow_logs("create_flow_logs", response)
+            return response["FlowLogIds"]
+
+        raise RuntimeError("create_flow_logs returned no response")
+
+    def dispose_flow_logs(self, flow_logs):
+        """
+        Delete the flow logs, one request per region.
+
+        :param flow_logs:
+        :return:
+        """
+
+        flow_log_ids_by_region = {}
+        for flow_log in flow_logs:
+            flow_log_ids_by_region.setdefault(flow_log.region, []).extend(
+                flow_log.generate_dispose_request()["FlowLogIds"])
+
+        for region, flow_log_ids in flow_log_ids_by_region.items():
+            self.delete_flow_logs_raw(region, {"FlowLogIds": flow_log_ids})
+
+    def delete_flow_logs_raw(self, region, request_dict):
+        """
+        delete_flow_logs. AWS reports the flow logs it failed to delete in "Unsuccessful"
+        instead of raising, they are raised here.
+
+        :param region:
+        :param request_dict:
+        :return:
+        """
+
+        logger.info(f"Deleting VPC flow logs: {request_dict}")
+        for response in self.execute(
+                self.get_session_client(region=region).delete_flow_logs, None, raw_data=True, filters_req=request_dict
+        ):
+            self.clear_cache(VPCFlowLog)
+            self.raise_on_unsuccessful_flow_logs("delete_flow_logs", response)
+            return response
+
+        raise RuntimeError("delete_flow_logs returned no response")
+
+    @staticmethod
+    def raise_on_unsuccessful_flow_logs(operation_name, response):
+        """
+        Raise if the create/delete flow logs response has Unsuccessful items.
+
+        :param operation_name:
+        :param response:
+        :return:
+        """
+
+        unsuccessful = response.get("Unsuccessful") or []
+        if unsuccessful:
+            errors = [f"{item.get('ResourceId')}: {item.get('Error', {}).get('Code')} "
+                      f"{item.get('Error', {}).get('Message')}" for item in unsuccessful]
+            raise RuntimeError(f"{operation_name} failed for: {errors}")
+
+    # pylint: disable= too-many-arguments
+    # pylint: disable= too-many-positional-arguments
+    def get_flow_logs_integration_template(self, flow_log: VPCFlowLog, config_delivery_s3_destination_arn,
+                                           integration_result_s3_destination_arn, partition_load_frequency="none",
+                                           partition_start_date=None, partition_end_date=None):
+        """
+        Generate a CloudFormation template integrating an S3 destination flow log with Amazon Athena.
+
+        :param flow_log:
+        :param config_delivery_s3_destination_arn: S3 location the template is written to.
+        :param integration_result_s3_destination_arn: S3 location of the Athena query results.
+        :param partition_load_frequency: none | daily | weekly | monthly
+        :param partition_start_date:
+        :param partition_end_date:
+        :return: presigned URL of the generated template.
+        """
+
+        request_dict = flow_log.generate_get_integration_template_request(
+            config_delivery_s3_destination_arn, integration_result_s3_destination_arn,
+            partition_load_frequency=partition_load_frequency, partition_start_date=partition_start_date,
+            partition_end_date=partition_end_date)
+        return self.get_flow_logs_integration_template_raw(flow_log.region, request_dict)
+
+    def get_flow_logs_integration_template_raw(self, region, request_dict):
+        """
+        get_flow_logs_integration_template.
+
+        :param region:
+        :param request_dict:
+        :return: presigned URL of the generated template.
+        """
+
+        for response in self.execute(
+                self.get_session_client(region=region).get_flow_logs_integration_template, "Result",
+                filters_req=request_dict
+        ):
+            return response
+
+        raise RuntimeError("get_flow_logs_integration_template returned no response")

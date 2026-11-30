@@ -1,0 +1,21 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.influxdb_api"
+version = "1.0.0"
+description = "Horey influxdb_api package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.configuration_policy>=1.0.0",
+    "horey.h_logger>=1.0.0",
+    "horey.common_utils>=1.0.0",
+    "requests==2.31.0",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.influxdb_api"
+module-root = ""

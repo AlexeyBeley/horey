@@ -14,7 +14,8 @@ from typing import List
 from horey.aws_api.aws_services_entities.ec2_instance import EC2Instance
 from horey.common_utils.storage_service import StorageService
 from horey.aws_api.aws_services_entities.s3_bucket import S3Bucket
-from horey.github_api.github_api import GithubAPI
+from horey.aws_api.base_entities.region import Region
+from horey.github_api.github_api import GithubAPI, GithubAPIConfigurationPolicy
 from horey.infrastructure_api.aws_iam_api import AWSIAMAPI, AWSIAMAPIConfigurationPolicy
 from horey.infrastructure_api.build_api import BuildAPI, BuildAPIConfigurationPolicy
 from horey.infrastructure_api.cloudwatch_api_configuration_policy import CloudwatchAPIConfigurationPolicy
@@ -112,6 +113,7 @@ class CICDAPI:
         self._iam_api = None
         self._build_api = None
         self._jenkins_api = None
+        self._apis_by_configuration_secret = {}
 
     @property
     def remote_deployer(self):
@@ -137,6 +139,111 @@ class CICDAPI:
             config = JenkinsAPIConfigurationPolicy()
             self._jenkins_api = JenkinsAPI(config)
         return self._jenkins_api
+
+    DEFAULT_JENKINS_API_CONFIGURATION_SECRET_NAME = "jenkins_api_configuration"
+    DEFAULT_GITHUB_API_CONFIGURATION_SECRET_NAME = "github_api_configuration"
+
+    def get_configuration_from_secret(self, configuration_class, secret_name):
+        """
+        Init a configuration policy from a Secrets Manager secret (environment secrets_manager_region) holding
+        its values as a JSON object. The secret value is never logged or put into errors.
+
+        :param configuration_class: e.g. JenkinsAPIConfigurationPolicy
+        :param secret_name:
+        :return:
+        """
+
+        value = self.environment_api.aws_api.get_secret_value(
+            secret_name, region=Region.get_region(self.environment_api.configuration.secrets_manager_region))
+        try:
+            dict_src = json.loads(value)
+        except (TypeError, json.JSONDecodeError):
+            dict_src = None
+        if not isinstance(dict_src, dict):
+            raise ValueError(f"Secret {secret_name} must be a JSON object of {configuration_class.__name__} values")
+
+        configuration = configuration_class()
+        configuration.init_from_dictionary(dict_src, custom_source_log=f"Init attribute '{{}}' from secret "
+                                                                       f"'{secret_name}'")
+        return configuration
+
+    def get_api_from_secret(self, api_class, configuration_class, secret_name):
+        """
+        API client configured from a secret, cached per secret name.
+
+        :param api_class: e.g. JenkinsAPI
+        :param configuration_class: e.g. JenkinsAPIConfigurationPolicy
+        :param secret_name:
+        :return:
+        """
+
+        key = (api_class.__name__, secret_name)
+        if key not in self._apis_by_configuration_secret:
+            self._apis_by_configuration_secret[key] = api_class(
+                self.get_configuration_from_secret(configuration_class, secret_name))
+        return self._apis_by_configuration_secret[key]
+
+    def get_jenkins_api_from_secret(self, secret_name=None):
+        """
+        JenkinsAPI configured from a secret: {"host": "https://jenkins.horey.com", "username": ..., "token": ...}
+
+        :param secret_name: default DEFAULT_JENKINS_API_CONFIGURATION_SECRET_NAME
+        :return:
+        """
+
+        return self.get_api_from_secret(JenkinsAPI, JenkinsAPIConfigurationPolicy,
+                                        secret_name or self.DEFAULT_JENKINS_API_CONFIGURATION_SECRET_NAME)
+
+    def get_github_api_from_secret(self, secret_name=None):
+        """
+        GithubAPI configured from a secret: {"owner": "org-horey", "pat": ...}
+
+        :param secret_name: default DEFAULT_GITHUB_API_CONFIGURATION_SECRET_NAME
+        :return:
+        """
+
+        return self.get_api_from_secret(GithubAPI, GithubAPIConfigurationPolicy,
+                                        secret_name or self.DEFAULT_GITHUB_API_CONFIGURATION_SECRET_NAME)
+
+    def get_jenkins_job_parameters(self, job_name, secret_name=None):
+        """
+        Parameter definitions of a Jenkins job.
+
+        :param job_name: full name, e.g. "folder-horey/job-horey"
+        :param secret_name: Jenkins configuration secret, see get_jenkins_api_from_secret
+        :return: [{"name", "type", "default", "description", "choices"}]
+        """
+
+        return self.get_jenkins_api_from_secret(secret_name).get_job_parameters(job_name)
+
+    def get_jenkins_build_parameters(self, job_name, build_number, secret_name=None):
+        """
+        Parameter values a Jenkins build ran with.
+
+        :param job_name:
+        :param build_number:
+        :param secret_name: Jenkins configuration secret, see get_jenkins_api_from_secret
+        :return: {name: value}
+        """
+
+        return self.get_jenkins_api_from_secret(secret_name).get_build_parameters(job_name, build_number)
+
+    # pylint: disable= too-many-arguments, too-many-positional-arguments
+    def get_github_workflow_run_parameters(self, repo_name, run_id, job_name=None, step_name=None, secret_name=None):
+        """
+        Input values the steps of a GitHub Actions workflow run were executed with, parsed by github_api
+        from the step logs.
+
+        :param repo_name: repository in the configured owner organisation.
+        :param run_id:
+        :param job_name: None - all the jobs.
+        :param step_name: None - all the steps.
+        :param secret_name: GitHub configuration secret, see get_github_api_from_secret
+        :return: [{"job_name", "job_id", "step_name", "step_number", "parameters"}]
+        """
+
+        return self.get_github_api_from_secret(secret_name).get_workflow_run_step_input_parameters(
+            repo_name, run_id, job_name=job_name, step_name=step_name)
 
     @property
     def cloudwatch_api(self):
@@ -222,6 +329,7 @@ class CICDAPI:
 
         :return:
         """
+
         self.provision_jenkins_master_infrastructure(public_dns_prefix=public_dns_prefix,
                                                      private_dns_prefix=private_dns_prefix)
         self.update_jenkins_master(public_dns_prefix=public_dns_prefix, private_dns_prefix=private_dns_prefix)
@@ -445,7 +553,7 @@ class CICDAPI:
 
         policy_ssm.name = "inline_ssm_messages"
         policy_ssm.description = "Allow task to access SSM service for remote connections"
-        policy_ssm.tags = self.environment_api.configuration.tags
+        policy_ssm.tags = [dict(tag) for tag in self.environment_api.configuration.tags]
         policy_ssm.tags.append({
             "Key": "Name",
             "Value": policy_ssm.name
@@ -519,7 +627,7 @@ class CICDAPI:
         }
         policy_ec2.name = "inline_ec2"
         policy_ec2.description = "Allow Jenkins master to control EC2 autoscaling"
-        policy_ec2.tags = self.environment_api.configuration.tags
+        policy_ec2.tags = [dict(tag) for tag in self.environment_api.configuration.tags]
         policy_ec2.tags.append({
             "Key": "Name",
             "Value": policy_ec2.name

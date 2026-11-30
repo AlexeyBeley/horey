@@ -4,7 +4,8 @@ MCP server (streamable HTTP) exposing the tools of the installed horey packages 
 or any other MCP client.
 
 The server has no tools of its own, except `mcp_list_packages`. On start it scans the installed `horey.*`
-packages and loads the tools of every package having a `horey/<package_name>/mcp_tools.py` module.
+packages and loads the tools of every package having a `horey/<package_name>/mcp_tools.py` module,
+then the tools of every installed [external plugin](#external-plugins).
 
 A package can serve several configurations (environments) at once, e.g. dev, staging and production Jenkins
 servers, or AWS environments in different regions. See [Multiple configurations](#multiple-configurations).
@@ -84,6 +85,63 @@ Registry helpers:
 | `registry.get_configuration_file_path(file_name=None)` | Path of another file (e.g. an SSH key) in the configurations directory, a file name, not a path. Default: the only package configuration |
 | `registry.to_jsonable(obj)` | horey objects to JSON: `dict_src` if the object has it, otherwise the public attributes |
 
+## External plugins
+
+Any Python package outside horey can add tools to the server. It declares an entry point in the
+`horey.mcp.plugins` group of its `pyproject.toml`, pointing at a `register_mcp_tools(registry)` function
+with the same contract as a horey package's `mcp_tools.py`:
+
+```toml
+[project]
+name = "plugin-horey"
+version = "1.0.0"
+dependencies = ["requests>=2"]
+
+[project.entry-points."horey.mcp.plugins"]
+plugin_horey = "plugin_horey.mcp_tools:register_mcp_tools"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+```
+
+* The entry point name (`plugin_horey`) is the plugin name: the tools are `plugin_horey_<function name>`, the
+  configuration files `plugin_horey_configuration[_<suffix>].py|json`, as for horey packages.
+* The name must be snake_case, must not be a horey package name and must be declared by a single installed
+  distribution. Otherwise the plugin fails to load (logged and skipped, like a failing package).
+* Every installed plugin is loaded, `HOREY_MCP_PACKAGES` filters horey packages only.
+* The plugin does not depend on `horey.mcp`: import `MCPToolsRegistry` under `TYPE_CHECKING` only.
+* Plugins run in the server process, with access to every configured credential, and share its environment:
+  a plugin dependency can replace the version a horey package needs. Install trusted plugins only.
+
+Installing plugins:
+
+* Locally: `plugin_sources` (`HOREY_MCP_PLUGIN_SOURCES`) - anything `uv pip install` accepts: a directory with
+  `pyproject.toml`, a git URL, a requirement. Installed with `uv pip install --python <server interpreter>` on
+  server start, a failing source is logged and skipped. `uv` must be in `PATH`.
+
+  ```bash
+  make run_local HOREY_MCP_PLUGIN_SOURCES="/path/to/plugin-horey git+https://horey.com/org-horey/repo-horey.git"
+  ```
+
+* Docker: scripts, run during the image build. Pass a directory of `*.sh` scripts as the `plugin_scripts`
+  build context. Every `*.sh` at its top runs in name order (`bash -euo pipefail`, a failure fails the build),
+  with `uv` in `PATH` and `HOREY_MCP_PYTHON` set to the server interpreter. The whole directory is copied
+  into the image, so a script can install plugin sources kept next to it:
+
+  ```bash
+  # /path/to/plugin_scripts/10_plugin_horey.sh
+  uv pip install --python "${HOREY_MCP_PYTHON}" "$(dirname "$0")/plugin-horey"
+  uv pip install --python "${HOREY_MCP_PYTHON}" "git+https://horey.com/org-horey/repo-horey.git"
+  ```
+
+  ```bash
+  make run MCP_PLUGIN_SCRIPTS_DIR_PATH=/path/to/plugin_scripts
+  # or: docker build -f mcp/docker/Dockerfile --build-context plugin_scripts=/path/to/plugin_scripts ...
+  ```
+
+  Without it, the empty [docker/plugin_scripts](docker/plugin_scripts) directory is used and no plugin is installed.
+
 ## Packages exposing tools
 
 `github_api`, `jenkins_api`, `infrastructure_api`, `provision_constructor`, `azure_api`, `chronograf_api`, `deployer`,
@@ -95,7 +153,7 @@ What some of them need where the server runs:
 
 | Package | Needs |
 |---------|-------|
-| `infrastructure_api` | AWS credentials in the container environment (`-e AWS_ACCESS_KEY_ID ...` or a role), `region` and `vpc_name` in its configuration. Secrets are read in `secrets_manager_region` (default: `region`): `infrastructure_api_get_secret` returns the value into the conversation, `infrastructure_api_download_secret_file` writes it to a 0600 file on the server host (in the container when run in docker) and does not return it. CloudWatch Logs: list log groups and streams, filter events by pattern and time range, tail a stream, run Logs Insights queries. Times are durations (`15m`, `2h`, `7d`) or ISO 8601. EC2 (`ec2_*`, in the environment VPC): list/get instances and security groups, start/stop/terminate instances, create security groups, rules, SSH keys and Ubuntu 24.04 instances. `infrastructure_api_cicd_run_remote_provision_constructor` runs a provision_constructor system function on an instance (by Name tag) over SSH, optionally via bastions; the SSH keys are read from secrets named as the key pairs, `bucket_name` (+ `bucket_path_prefix`) is the S3 directory the system function downloads its files from |
+| `infrastructure_api` | AWS credentials in the container environment (`-e AWS_ACCESS_KEY_ID ...` or a role), `region` and `vpc_name` in its configuration. Secrets are read in `secrets_manager_region` (default: `region`): `infrastructure_api_get_secret` returns the value into the conversation, `infrastructure_api_download_secret_file` writes it to a 0600 file on the server host (in the container when run in docker) and does not return it. CloudWatch Logs: list log groups and streams, filter events by pattern and time range, tail a stream, run Logs Insights queries. Times are durations (`15m`, `2h`, `7d`) or ISO 8601. EC2 (`ec2_*`, in the environment VPC): list/get instances and security groups, start/stop/terminate instances, create security groups, rules, SSH keys and Ubuntu 24.04 instances. VPC flow logs (`ec2_*flow_log*`) of the VPC, its subnets and network interfaces: list/get, create (CloudWatch Logs needs `deliver_logs_permission_arn`, S3 and Firehose take an ARN), delete, generate the Athena integration CloudFormation template. Managed prefix lists (`ec2_*prefix_list*`) of the environment region: list/get (entries and the referencing security groups/route tables), create or update the entries (add only, or `declarative` to also remove), delete unreferenced customer managed lists. `infrastructure_api_cicd_get_jenkins_job_parameters` (job parameter definitions, optionally a build's values) and `infrastructure_api_cicd_get_github_workflow_run_parameters` (the step inputs a workflow run used, parsed from the step logs) read the Jenkins/GitHub credentials from Secrets Manager secrets holding the `jenkins_api` / `github_api` configuration JSON (default names `jenkins_api_configuration`, `github_api_configuration`). `infrastructure_api_cicd_run_remote_provision_constructor` runs a provision_constructor system function on an instance (by Name tag) over SSH, optionally via bastions; the SSH keys are read from secrets named as the key pairs, `bucket_name` (+ `bucket_path_prefix`) is the S3 directory the system function downloads its files from |
 | `docker_api` | The Docker socket: `-v /var/run/docker.sock:/var/run/docker.sock`. No configuration file |
 | `deployer`, `provision_constructor` | SSH private keys as files in the configurations directory, passed by file name. `provision_constructor` also needs `deployer` in `HOREY_MCP_PACKAGES` |
 | `git_api` | Works on the single repository of its configuration, cloned inside the container |
@@ -117,10 +175,58 @@ Tools which change data or run commands are marked destructive, e.g. `postgres_a
 | `streamable_http_path`    | `HOREY_MCP_STREAMABLE_HTTP_PATH`    | `/mcp`                           |
 | `configurations_dir_path` | `HOREY_MCP_CONFIGURATIONS_DIR_PATH` | `/opt/horey/mcp/configurations`  |
 | `packages`                | `HOREY_MCP_PACKAGES`                | all, e.g. `jenkins_api,github_api` |
+| `plugin_sources`          | `HOREY_MCP_PLUGIN_SOURCES`          | none, e.g. `/path/to/plugin-horey,git+https://...` |
 | `allowed_hosts`           | `HOREY_MCP_ALLOWED_HOSTS`           | `127.0.0.1:*,localhost:*,[::1]:*` |
+| `public_url`              | `HOREY_MCP_PUBLIC_URL`              | none, e.g. `https://mcp.horey.com`. Required with Google OAuth |
+| `google_oauth_client_id`  | `HOREY_MCP_GOOGLE_OAUTH_CLIENT_ID`  | none - no authentication. See [Google OAuth](#google-oauth) |
+| `google_oauth_client_secret` | `HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET` | none |
+| `google_oauth_allowed_emails` | `HOREY_MCP_GOOGLE_OAUTH_ALLOWED_EMAILS` | none, e.g. `user-horey@horey.com` |
+| `google_oauth_allowed_domains` | `HOREY_MCP_GOOGLE_OAUTH_ALLOWED_DOMAINS` | none, e.g. `horey.com` |
+| `access_token_ttl_seconds` | `HOREY_MCP_ACCESS_TOKEN_TTL_SECONDS` | `3600` |
+| `refresh_token_ttl_seconds` | `HOREY_MCP_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) |
 
 Package configurations are files in `configurations_dir_path` named `<package_name>_configuration.py`
 or `<package_name>_configuration.json`, e.g. `jenkins_api_configuration.py`.
+
+## Google OAuth
+
+With `google_oauth_client_id` set, every MCP request needs a token: the clients log in with Google.
+Without it the server has no authentication.
+
+The server is the OAuth authorization server of its MCP clients (dynamic client registration, PKCE, its own
+tokens), Google only logs the user in:
+
+```
+MCP client -> /authorize -> Google login -> /oauth/google/callback -> MCP client redirect_uri?code=<horey code>
+MCP client -> /token -> horey access token -> /mcp
+```
+
+* After the login the server checks the Google ID token: issuer, audience, expiration, verified email.
+  The email must be in `google_oauth_allowed_emails`, or the Google Workspace domain of the account (`hd` claim)
+  in `google_oauth_allowed_domains`. At least one of them must be set, the server does not start otherwise.
+  A gmail.com account never passes a domain check.
+* `/health` and `/oauth/google/callback` do not need a token.
+* The tokens are kept in memory: after a restart the clients log in again (Claude Code asks).
+  A single server process only - several replicas need sticky sessions.
+* The tools still run with the configured credentials, every allowed user can call every tool.
+
+Google Cloud console, APIs & Services > Credentials > Create OAuth client ID:
+
+* Application type: Web application.
+* Authorized redirect URI: `<public_url>/oauth/google/callback`, e.g. `https://mcp.horey.com/oauth/google/callback`,
+  or `http://localhost:8090/oauth/google/callback` locally. Google accepts public top level domains and localhost only:
+  a private hosted zone works when its domain is a real one, `.internal` or `.local` do not.
+* OAuth consent screen: Internal (Google Workspace) limits the login to your domain.
+
+```bash
+make run_local HOREY_MCP_PUBLIC_URL=http://localhost:8090 \
+    HOREY_MCP_GOOGLE_OAUTH_CLIENT_ID=client-horey.apps.googleusercontent.com \
+    HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET=... \
+    HOREY_MCP_GOOGLE_OAUTH_ALLOWED_DOMAINS=horey.com
+claude mcp add --scope user --transport http horey http://localhost:8090/mcp
+```
+
+Then `/mcp` in Claude Code > horey > Authenticate opens the Google login in the browser.
 
 ## Multiple configurations
 
@@ -156,8 +262,8 @@ make claude_add
 
 * Only the packages in `HOREY_MCP_PACKAGES` (and their dependencies) are installed in the image.
 * `/opt/horey/mcp/configurations` on the host is mounted read-only into the container.
-* The server is published on `127.0.0.1:8090` only, it has no authentication.
-  Anything able to reach the port can call every tool with the configured credentials.
+* The server is published on `127.0.0.1:8090` only. Without [Google OAuth](#google-oauth) it has no authentication:
+  anything able to reach the port can call every tool with the configured credentials.
 
 `make claude_add` runs:
 
@@ -166,6 +272,34 @@ claude mcp add --scope user --transport http horey http://localhost:8090/mcp
 ```
 
 Check with `claude mcp list`, or `/mcp` inside Claude Code.
+
+## Run in AWS ECS
+
+`horey.infrastructure_api.ai_api.AIAPI.provision_ecs_mcp` provisions the server as a Fargate service, the way
+`CICDAPI.provision_jenkins_master` provisions Jenkins, in the same cluster:
+
+```python
+configuration = AIAPIConfigurationPolicy()
+configuration.mcp_packages = ["infrastructure_api", "github_api"]
+configuration.mcp_plugin_scripts_dir_path = "/path/to/plugin_scripts"  # optional, see External plugins
+ai_api = InfrastructureAPI.get_ai_api(configuration, environment_api)
+ai_api.provision_ecs_mcp("mcp", task_role_policies=[...])
+```
+
+* The image is built from the horey repository (`branch_name`), with `horey.mcp`, `mcp_packages` and the plugins
+  of the plugin scripts.
+* Private only: behind the environment private load balancer, `https://mcp.<private hosted zone>/mcp`.
+  Without Google OAuth the server has no authentication, anything reaching the address can call every tool.
+* [Google OAuth](#google-oauth): set `mcp_google_oauth_client_id`, `mcp_google_oauth_client_secret_name`
+  (a Secrets Manager secret in the environment region holding the client secret as a plain string, injected by ECS,
+  the execution role may read it) and `mcp_google_oauth_allowed_emails` and/or `mcp_google_oauth_allowed_domains`.
+  `public_url` is `https://mcp.<private hosted zone>`, the Google redirect URI
+  `https://mcp.<private hosted zone>/oauth/google/callback`.
+* `/opt/horey/mcp/configurations` is an EFS volume (`fs_<level>-<name>-mcp`): put the package configuration files
+  there, e.g. with `aws ecs execute-command`. Files added later are served without a restart.
+* The tools access AWS with the task role `role_<level>_mcp`: `task_role_policies` and
+  `task_role_managed_policies_arns`. Default - ECS exec only, AWS tools get AccessDenied.
+* The load balancer health check is `GET /health`.
 
 ## Run without docker
 

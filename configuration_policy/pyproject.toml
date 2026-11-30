@@ -1,0 +1,19 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.configuration_policy"
+version = "1.0.15"
+description = "Horey configuration_policy package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.h_logger>=1.0.0",
+    "horey.common_utils>=1.0.0",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.configuration_policy"
+module-root = ""

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.alert_system"
+version = "2.0.12"
+description = "Horey alert_system package"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.configuration_policy>=1.0.0",
+    "horey.h_logger>=1.0.0",
+    "horey.aws_api >=1.0.0",
+    "horey.slack_api>=1.0.0",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.alert_system"
+module-root = ""
