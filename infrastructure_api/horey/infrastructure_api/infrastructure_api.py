@@ -252,6 +252,23 @@ class InfrastructureAPI:
         return DBAPI(configuration, environment_api)
 
     @staticmethod
+    def get_ai_api(configuration, environment_api):
+        """
+        Get AI API
+
+        :param configuration:
+        :param environment_api:
+        :return:
+        """
+
+        from horey.infrastructure_api.ai_api import AIAPI
+        from horey.infrastructure_api.environment_api import EnvironmentAPI
+        if not isinstance(environment_api, EnvironmentAPI):
+            raise ValueError(f"{environment_api} not instance of EnvironmentAPI")
+
+        return AIAPI(configuration, environment_api)
+
+    @staticmethod
     def get_cicd_api(configuration, environment_api):
         """
         Get Cloudwatch API

@@ -222,6 +222,7 @@ class CICDAPI:
 
         :return:
         """
+
         self.provision_jenkins_master_infrastructure(public_dns_prefix=public_dns_prefix,
                                                      private_dns_prefix=private_dns_prefix)
         self.update_jenkins_master(public_dns_prefix=public_dns_prefix, private_dns_prefix=private_dns_prefix)
@@ -445,7 +446,7 @@ class CICDAPI:
 
         policy_ssm.name = "inline_ssm_messages"
         policy_ssm.description = "Allow task to access SSM service for remote connections"
-        policy_ssm.tags = self.environment_api.configuration.tags
+        policy_ssm.tags = [dict(tag) for tag in self.environment_api.configuration.tags]
         policy_ssm.tags.append({
             "Key": "Name",
             "Value": policy_ssm.name
@@ -519,7 +520,7 @@ class CICDAPI:
         }
         policy_ec2.name = "inline_ec2"
         policy_ec2.description = "Allow Jenkins master to control EC2 autoscaling"
-        policy_ec2.tags = self.environment_api.configuration.tags
+        policy_ec2.tags = [dict(tag) for tag in self.environment_api.configuration.tags]
         policy_ec2.tags.append({
             "Key": "Name",
             "Value": policy_ec2.name

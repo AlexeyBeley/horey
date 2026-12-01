@@ -22,6 +22,7 @@ from horey.aws_api.aws_clients.ec2_client import EC2Client
 from horey.aws_api.aws_clients.ssm_client import SSMClient
 from horey.aws_api.aws_services_entities.ec2_instance import EC2Instance
 from horey.aws_api.aws_services_entities.ec2_security_group import EC2SecurityGroup
+from horey.aws_api.aws_services_entities.vpc_flow_log import VPCFlowLog
 from horey.aws_api.base_entities.region import Region
 from horey.deployer.remote_deployer import RemoteDeployer
 from horey.infrastructure_api.cicd_api import S3StorageService
@@ -435,9 +436,10 @@ def test_ec2_tools_annotations(tagged_mcp_server: MCPServer) -> None:
     read_only = {name for name, annotations in tools.items() if annotations.read_only_hint}
     destructive = {name for name, annotations in tools.items() if annotations.destructive_hint}
     assert read_only == {"ec2_list_instances", "ec2_get_instance", "ec2_get_security_group",
-                         "ec2_get_ubuntu_24_04_image", "ec2_get_private_subnets_offering_instance_type"}
-    assert destructive == {"ec2_stop_instance", "ec2_dispose_instance"}
-    assert len(tools) == 13
+                         "ec2_get_ubuntu_24_04_image", "ec2_get_private_subnets_offering_instance_type",
+                         "ec2_list_flow_logs", "ec2_get_flow_log"}
+    assert destructive == {"ec2_stop_instance", "ec2_dispose_instance", "ec2_dispose_flow_log"}
+    assert len(tools) == 18
 
 
 @pytest.mark.unit
@@ -530,6 +532,183 @@ def test_ec2_read_helpers(tagged_mcp_server: MCPServer, fake_ec2: FakeEC2) -> No
         {"id": "subnet-b-horey", "availability_zone": "us-west-2b", "cidr_block": "10.0.1.0/24"}]
 
 
+def make_flow_log(flow_log_id: str, resource_id: str = "vpc-horey",
+                  log_destination_type: str = "cloud-watch-logs") -> VPCFlowLog:
+    flow_log = VPCFlowLog({"FlowLogId": flow_log_id, "ResourceId": resource_id, "TrafficType": "ALL",
+                           "LogDestinationType": log_destination_type, "LogGroupName": "log-group-horey",
+                           "FlowLogStatus": "ACTIVE", "DeliverLogsStatus": "SUCCESS",
+                           "MaxAggregationInterval": 600, "Tags": [{"Key": "Name", "Value": f"name-{flow_log_id}"}]})
+    flow_log.region = Region.get_region("us-west-2")
+    return flow_log
+
+
+class FakeFlowLogs:
+    """
+    Flow logs, subnets and interfaces of the fake EC2, and the flow log calls EC2API makes.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.flow_logs = [make_flow_log("fl-vpc-horey"), make_flow_log("fl-subnet-horey", "subnet-a-horey", "s3"),
+                          make_flow_log("fl-other-vpc-horey", "vpc-other-horey")]
+        self.vpc_subnet_ids = ["subnet-a-horey", "subnet-b-horey"]
+        self.vpc_interface_ids = ["eni-horey"]
+
+
+def filter_values(filters_req: dict[str, Any], name: str) -> list[str] | None:
+    for item in filters_req.get("Filters", []):
+        if item["Name"] == name:
+            return item["Values"]
+    return None
+
+
+@pytest.fixture(name="fake_flow_logs")
+def fixture_fake_flow_logs(monkeypatch: pytest.MonkeyPatch, fake_ec2: FakeEC2) -> FakeFlowLogs:
+    assert fake_ec2
+    fake = FakeFlowLogs()
+
+    def get_all_subnets(_self: Any, region: Any = None, filters_req: Any = None, update_info: bool = False) -> list:
+        del region, update_info
+        assert filter_values(filters_req, "vpc-id") == ["vpc-horey"]
+        subnet_ids = filter_values(filters_req, "subnet-id") or fake.vpc_subnet_ids
+        return [SimpleNamespace(id=subnet_id) for subnet_id in subnet_ids if subnet_id in fake.vpc_subnet_ids]
+
+    def yield_network_interfaces(_self: Any, region: Any = None, update_info: bool = False,
+                                 filters_req: Any = None) -> Any:
+        del region, update_info
+        assert filter_values(filters_req, "vpc-id") == ["vpc-horey"]
+        for interface_id in filter_values(filters_req, "network-interface-id") or []:
+            if interface_id in fake.vpc_interface_ids:
+                yield SimpleNamespace(id=interface_id)
+
+    def get_region_flow_logs(_self: Any, region: Any, update_info: bool = False, filters_req: Any = None) -> list:
+        del region
+        assert update_info
+        fake.calls.append(("get_region_flow_logs", filters_req))
+        if "FlowLogIds" in filters_req:
+            return [flow_log for flow_log in fake.flow_logs if flow_log.id in filters_req["FlowLogIds"]]
+        resource_ids = filter_values(filters_req, "resource-id")
+        return [flow_log for flow_log in fake.flow_logs if flow_log.resource_id in resource_ids]
+
+    def provision_flow_log(_self: Any, flow_log: VPCFlowLog) -> None:
+        fake.calls.append(("provision_flow_log", flow_log.generate_create_request()))
+        flow_log.id = "fl-new-horey"
+
+    monkeypatch.setattr(EC2Client, "get_all_subnets", get_all_subnets)
+    monkeypatch.setattr(EC2Client, "yield_network_interfaces", yield_network_interfaces)
+    monkeypatch.setattr(EC2Client, "get_region_flow_logs", get_region_flow_logs)
+    monkeypatch.setattr(EC2Client, "provision_flow_log", provision_flow_log)
+    monkeypatch.setattr(EC2Client, "dispose_flow_logs", lambda _self, flow_logs: fake.calls.append(
+        ("dispose_flow_logs", [flow_log.id for flow_log in flow_logs])))
+    monkeypatch.setattr(EC2Client, "get_flow_logs_integration_template", lambda _self, flow_log, *args, **kwargs:
+                        fake.calls.append(("get_flow_logs_integration_template", (flow_log.id, args, kwargs)))
+                        or "https://horey.com/template-horey")
+    return fake
+
+
+@pytest.mark.unit
+def test_ec2_list_and_get_flow_logs(tagged_mcp_server: MCPServer, fake_flow_logs: FakeFlowLogs) -> None:
+    flow_logs = call(tagged_mcp_server, "ec2_list_flow_logs", {})["result"]
+    assert [flow_log["id"] for flow_log in flow_logs] == ["fl-vpc-horey", "fl-subnet-horey"]
+    assert fake_flow_logs.calls[0] == ("get_region_flow_logs", {"Filters": [
+        {"Name": "resource-id", "Values": ["vpc-horey", "subnet-a-horey", "subnet-b-horey"]}]})
+    assert flow_logs[0] == {"id": "fl-vpc-horey", "name": "name-fl-vpc-horey", "resource_id": "vpc-horey",
+                            "traffic_type": "ALL", "log_destination_type": "cloud-watch-logs",
+                            "log_destination": None, "log_group_name": "log-group-horey",
+                            "deliver_logs_permission_arn": None, "flow_log_status": "ACTIVE",
+                            "deliver_logs_status": "SUCCESS", "deliver_logs_error_message": None,
+                            "log_format": None, "max_aggregation_interval": 600, "creation_time": None}
+
+    subnet_flow_logs = call(tagged_mcp_server, "ec2_list_flow_logs", {"resource_ids": ["subnet-a-horey"]})["result"]
+    assert [flow_log["id"] for flow_log in subnet_flow_logs] == ["fl-subnet-horey"]
+    with pytest.raises(ToolError, match="is not the environment VPC"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_list_flow_logs",
+                                                {"resource_ids": ["vpc-other-horey"]}))
+
+    assert call(tagged_mcp_server, "ec2_get_flow_log", {"flow_log_id": "fl-vpc-horey"})["resource_id"] == "vpc-horey"
+    with pytest.raises(ToolError, match="is not the environment VPC"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_get_flow_log",
+                                                {"flow_log_id": "fl-other-vpc-horey"}))
+    with pytest.raises(ToolError, match="found: 0"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_get_flow_log",
+                                                {"flow_log_id": "fl-missing-horey"}))
+
+
+@pytest.mark.unit
+def test_ec2_provision_flow_log(tagged_mcp_server: MCPServer, fake_flow_logs: FakeFlowLogs) -> None:
+    flow_log = call(tagged_mcp_server, "ec2_provision_flow_log", {
+        "log_destination": "log-group-horey",
+        "deliver_logs_permission_arn": "arn:aws:iam::123456789012:role/role-horey"})
+    assert flow_log["id"] == "fl-new-horey"
+    assert fake_flow_logs.calls[-1] == ("provision_flow_log", {
+        "ResourceIds": ["vpc-horey"], "ResourceType": "VPC", "TrafficType": "ALL",
+        "LogDestinationType": "cloud-watch-logs",
+        "DeliverLogsPermissionArn": "arn:aws:iam::123456789012:role/role-horey", "MaxAggregationInterval": 600,
+        "LogGroupName": "log-group-horey",
+        "TagSpecifications": [{"ResourceType": "vpc-flow-log", "Tags": [
+            {"Key": "env", "Value": "dev-horey"}, {"Key": "Name", "Value": "flow-log-vpc-horey-all"}]}]})
+
+    call(tagged_mcp_server, "ec2_provision_flow_log", {
+        "log_destination": "arn:aws:s3:::bucket-horey/flow-logs/", "log_destination_type": "s3",
+        "resource_id": "eni-horey", "traffic_type": "reject", "max_aggregation_interval": 60, "name": "eni-horey-log",
+        "log_format": "${srcaddr} ${dstaddr} ${action}"})
+    request = fake_flow_logs.calls[-1][1]
+    assert request["ResourceType"] == "NetworkInterface"
+    assert request["TrafficType"] == "REJECT"
+    assert request["LogDestination"] == "arn:aws:s3:::bucket-horey/flow-logs/"
+    assert request["LogFormat"] == "${srcaddr} ${dstaddr} ${action}"
+    assert request["TagSpecifications"][0]["Tags"][-1] == {"Key": "Name", "Value": "eni-horey-log"}
+
+    for arguments, error in [
+        ({"log_destination": "log-group-horey"}, "deliver_logs_permission_arn"),
+        ({"log_destination": "bucket-horey", "log_destination_type": "s3"}, "must be an ARN"),
+        ({"log_destination": "arn:aws:s3:::bucket-horey", "log_destination_type": "s3",
+          "resource_id": "subnet-other-horey"}, "is not the environment VPC"),
+        ({"log_destination": "arn:aws:s3:::bucket-horey", "log_destination_type": "s3",
+          "traffic_type": "SOME"}, "traffic_type"),
+        ({"log_destination": "arn:aws:s3:::bucket-horey", "log_destination_type": "s3",
+          "max_aggregation_interval": 300}, "max_aggregation_interval"),
+    ]:
+        with pytest.raises(ToolError, match=error):
+            asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_provision_flow_log", arguments))
+    assert [name for name, _ in fake_flow_logs.calls].count("provision_flow_log") == 2
+
+
+@pytest.mark.unit
+def test_ec2_dispose_flow_log(tagged_mcp_server: MCPServer, fake_flow_logs: FakeFlowLogs) -> None:
+    assert call(tagged_mcp_server, "ec2_dispose_flow_log", {"flow_log_id": "fl-vpc-horey"})["result"] == \
+        "Flow log fl-vpc-horey deleted"
+    assert call(tagged_mcp_server, "ec2_dispose_flow_log", {"flow_log_id": "fl-missing-horey"})["result"] == \
+        "Flow log fl-missing-horey did not exist"
+    with pytest.raises(ToolError, match="found: 0"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_dispose_flow_log",
+                                                {"flow_log_id": "fl-missing-horey", "missing_ok": False}))
+    with pytest.raises(ToolError, match="is not the environment VPC"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_dispose_flow_log",
+                                                {"flow_log_id": "fl-other-vpc-horey"}))
+    assert [value for name, value in fake_flow_logs.calls if name == "dispose_flow_logs"] == [["fl-vpc-horey"]]
+
+
+@pytest.mark.unit
+def test_ec2_get_flow_logs_integration_template(tagged_mcp_server: MCPServer, fake_flow_logs: FakeFlowLogs) -> None:
+    result = call(tagged_mcp_server, "ec2_get_flow_logs_integration_template", {
+        "flow_log_id": "fl-subnet-horey", "config_delivery_s3_destination_arn": "arn:aws:s3:::bucket-horey/cfn/",
+        "integration_result_s3_destination_arn": "arn:aws:s3:::bucket-horey/athena/",
+        "partition_load_frequency": "daily", "partition_start_date": "2026-01-01"})
+    assert result == {"flow_log_id": "fl-subnet-horey", "template_url": "https://horey.com/template-horey"}
+    flow_log_id, args, kwargs = fake_flow_logs.calls[-1][1]
+    assert flow_log_id == "fl-subnet-horey"
+    assert args == ("arn:aws:s3:::bucket-horey/cfn/", "arn:aws:s3:::bucket-horey/athena/")
+    assert kwargs["partition_load_frequency"] == "daily"
+    assert kwargs["partition_start_date"] == datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    assert kwargs["partition_end_date"] is None
+
+    with pytest.raises(ToolError, match="Athena integration needs s3"):
+        asyncio.run(tagged_mcp_server.call_tool("infrastructure_api_ec2_get_flow_logs_integration_template", {
+            "flow_log_id": "fl-vpc-horey", "config_delivery_s3_destination_arn": "arn:aws:s3:::bucket-horey/cfn/",
+            "integration_result_s3_destination_arn": "arn:aws:s3:::bucket-horey/athena/"}))
+
+
 @pytest.mark.unit
 def test_mcp_tools_classes(tmp_path: Path) -> None:
     """
@@ -550,7 +729,7 @@ def test_mcp_tools_classes(tmp_path: Path) -> None:
     assert by_class["CloudwatchAPIMCPTools"][0] == "get_cloudwatch_log_group"
     assert len(by_class["CloudwatchAPIMCPTools"]) == 7
     assert all(name.startswith("ec2_") for name in by_class["EC2APIMCPTools"])
-    assert len(by_class["EC2APIMCPTools"]) == 13
+    assert len(by_class["EC2APIMCPTools"]) == 18
     assert by_class["CICDAPIMCPTools"] == ["cicd_run_remote_provision_constructor"]
 
     registry = MCPToolsRegistry(MCPServer("horey"), "infrastructure_api", tmp_path)

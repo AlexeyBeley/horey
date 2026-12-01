@@ -9,6 +9,7 @@ from horey.h_logger import get_logger
 from horey.aws_api.aws_services_entities.ec2_security_group import EC2SecurityGroup
 from horey.infrastructure_api.ec2_api_configuration_policy import EC2APIConfigurationPolicy
 from horey.aws_api.aws_services_entities.ec2_instance import EC2Instance
+from horey.aws_api.aws_services_entities.vpc_flow_log import VPCFlowLog
 logger = get_logger()
 
 
@@ -380,3 +381,181 @@ class EC2API:
             return True
 
         return self.environment_api.aws_api.ec2_client.dispose_instance(ec2_instance)
+
+    FLOW_LOG_TRAFFIC_TYPES = ["ALL", "ACCEPT", "REJECT"]
+    FLOW_LOG_DESTINATION_TYPES = ["cloud-watch-logs", "s3", "kinesis-data-firehose"]
+    FLOW_LOG_AGGREGATION_INTERVALS = [60, 600]
+
+    def check_resource_in_vpc(self, resource_id):
+        """
+        Flow logs are managed for the environment VPC resources only: the VPC, its subnets and network interfaces.
+
+        :param resource_id: vpc-..., subnet-... or eni-...
+        :return:
+        """
+
+        vpc_id = self.environment_api.vpc.id
+        if resource_id == vpc_id:
+            return
+
+        ec2_client = self.environment_api.aws_api.ec2_client
+        region = self.environment_api.region
+        if resource_id.startswith("subnet-"):
+            filters_req = {"Filters": [{"Name": "vpc-id", "Values": [vpc_id]},
+                                       {"Name": "subnet-id", "Values": [resource_id]}]}
+            if ec2_client.get_all_subnets(region=region, filters_req=filters_req, update_info=True):
+                return
+        elif resource_id.startswith("eni-"):
+            filters_req = {"Filters": [{"Name": "vpc-id", "Values": [vpc_id]},
+                                       {"Name": "network-interface-id", "Values": [resource_id]}]}
+            if list(ec2_client.yield_network_interfaces(region=region, update_info=True, filters_req=filters_req)):
+                return
+
+        raise ValueError(f"Resource {resource_id} is not the environment VPC {vpc_id}, "
+                         f"nor its subnet or network interface")
+
+    def get_flow_logs(self, resource_ids=None):
+        """
+        Get the flow logs of the environment VPC resources.
+
+        :param resource_ids: VPC, subnet or network interface ids of the environment VPC.
+            None - the VPC and all its subnets.
+        :return:
+        """
+
+        if resource_ids:
+            for resource_id in resource_ids:
+                self.check_resource_in_vpc(resource_id)
+        else:
+            vpc_id = self.environment_api.vpc.id
+            subnets = self.environment_api.aws_api.ec2_client.get_all_subnets(
+                region=self.environment_api.region, update_info=True,
+                filters_req={"Filters": [{"Name": "vpc-id", "Values": [vpc_id]}]})
+            resource_ids = [vpc_id] + [subnet.id for subnet in subnets]
+
+        filters_req = {"Filters": [{"Name": "resource-id", "Values": list(resource_ids)}]}
+        return self.environment_api.aws_api.ec2_client.get_region_flow_logs(self.environment_api.region,
+                                                                            update_info=True,
+                                                                            filters_req=filters_req)
+
+    def get_flow_log(self, flow_log_id):
+        """
+        Get a flow log of the environment VPC resources by id.
+
+        :param flow_log_id: fl-...
+        :return:
+        """
+
+        flow_logs = self.environment_api.aws_api.ec2_client.get_region_flow_logs(
+            self.environment_api.region, update_info=True, filters_req={"FlowLogIds": [flow_log_id]})
+        if len(flow_logs) != 1:
+            raise RuntimeError(f"Expected to find single flow log {flow_log_id}, found: {len(flow_logs)}")
+
+        self.check_resource_in_vpc(flow_logs[0].resource_id)
+        return flow_logs[0]
+
+    # pylint: disable=too-many-positional-arguments, too-many-arguments
+    def provision_flow_log(self, log_destination, resource_id=None, log_destination_type="cloud-watch-logs",
+                           traffic_type="ALL", deliver_logs_permission_arn=None, log_format=None,
+                           max_aggregation_interval=600, name=None):
+        """
+        Create a flow log, unless one with the same resource, traffic type and destination exists.
+
+        :param log_destination: cloud-watch-logs: log group name or ARN, s3: bucket (folder) ARN,
+            kinesis-data-firehose: delivery stream ARN.
+        :param resource_id: the environment VPC (default), its subnet or network interface.
+        :param log_destination_type: cloud-watch-logs | s3 | kinesis-data-firehose
+        :param traffic_type: ALL | ACCEPT | REJECT
+        :param deliver_logs_permission_arn: IAM role allowed to publish to the log group. Required for cloud-watch-logs.
+        :param log_format: custom record format, e.g. "${srcaddr} ${dstaddr} ${action}". Default - AWS default format.
+        :param max_aggregation_interval: seconds, 60 or 600.
+        :param name: Name tag. Default: flow-log-<resource_id>-<traffic_type>.
+        :return:
+        """
+
+        resource_id = resource_id or self.environment_api.vpc.id
+        traffic_type = traffic_type.upper()
+        if traffic_type not in self.FLOW_LOG_TRAFFIC_TYPES:
+            raise ValueError(f"traffic_type must be one of {self.FLOW_LOG_TRAFFIC_TYPES}, received: {traffic_type}")
+        if log_destination_type not in self.FLOW_LOG_DESTINATION_TYPES:
+            raise ValueError(f"log_destination_type must be one of {self.FLOW_LOG_DESTINATION_TYPES}, "
+                             f"received: {log_destination_type}")
+        if max_aggregation_interval not in self.FLOW_LOG_AGGREGATION_INTERVALS:
+            raise ValueError(f"max_aggregation_interval must be one of {self.FLOW_LOG_AGGREGATION_INTERVALS}, "
+                             f"received: {max_aggregation_interval}")
+        if not log_destination:
+            raise ValueError("log_destination was not set")
+
+        self.check_resource_in_vpc(resource_id)
+
+        flow_log = VPCFlowLog({})
+        flow_log.region = self.environment_api.region
+        flow_log.resource_id = resource_id
+        flow_log.traffic_type = traffic_type
+        flow_log.log_destination_type = log_destination_type
+        flow_log.log_format = log_format
+        flow_log.max_aggregation_interval = max_aggregation_interval
+
+        if log_destination_type == "cloud-watch-logs":
+            if not deliver_logs_permission_arn:
+                raise ValueError("deliver_logs_permission_arn (IAM role) is required for cloud-watch-logs destination")
+            flow_log.deliver_logs_permission_arn = deliver_logs_permission_arn
+            if log_destination.startswith("arn:"):
+                flow_log.log_destination = log_destination
+            else:
+                flow_log.log_group_name = log_destination
+        else:
+            if not log_destination.startswith("arn:"):
+                raise ValueError(f"log_destination must be an ARN for {log_destination_type}, "
+                                 f"received: {log_destination}")
+            flow_log.log_destination = log_destination
+
+        flow_log.tags = [dict(tag) for tag in self.environment_api.configuration.tags if tag["Key"] != "Name"]
+        flow_log.tags.append({"Key": "Name", "Value": name or f"flow-log-{resource_id}-{traffic_type.lower()}"})
+
+        self.environment_api.aws_api.ec2_client.provision_flow_log(flow_log)
+        return flow_log
+
+    def dispose_flow_log(self, flow_log_id, missing_ok=True):
+        """
+        Delete a flow log of the environment VPC resources. The already delivered logs are kept.
+
+        :param flow_log_id: fl-...
+        :param missing_ok:
+        :return:
+        """
+
+        try:
+            flow_log = self.get_flow_log(flow_log_id)
+        except RuntimeError as inst_err:
+            if "found: 0" not in repr(inst_err) or not missing_ok:
+                raise
+            return False
+
+        self.environment_api.aws_api.ec2_client.dispose_flow_logs([flow_log])
+        return True
+
+    def get_flow_logs_integration_template(self, flow_log_id, config_delivery_s3_destination_arn,
+                                           integration_result_s3_destination_arn, partition_load_frequency="none",
+                                           partition_start_date=None, partition_end_date=None):
+        """
+        Generate a CloudFormation template integrating an S3 destination flow log with Amazon Athena.
+
+        :param flow_log_id: fl-..., a flow log with s3 destination.
+        :param config_delivery_s3_destination_arn: S3 location the template is written to.
+        :param integration_result_s3_destination_arn: S3 location of the Athena query results.
+        :param partition_load_frequency: none | daily | weekly | monthly
+        :param partition_start_date: datetime, with daily/weekly/monthly.
+        :param partition_end_date: datetime, with daily/weekly/monthly.
+        :return: presigned URL of the template.
+        """
+
+        flow_log = self.get_flow_log(flow_log_id)
+        if flow_log.log_destination_type != "s3":
+            raise ValueError(f"Flow log {flow_log_id} destination is {flow_log.log_destination_type}, "
+                             f"Athena integration needs s3")
+
+        return self.environment_api.aws_api.ec2_client.get_flow_logs_integration_template(
+            flow_log, config_delivery_s3_destination_arn, integration_result_s3_destination_arn,
+            partition_load_frequency=partition_load_frequency, partition_start_date=partition_start_date,
+            partition_end_date=partition_end_date)

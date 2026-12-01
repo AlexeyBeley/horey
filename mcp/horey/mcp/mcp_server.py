@@ -4,6 +4,8 @@ Horey MCP server: streamable HTTP MCP server exposing the tools of the installed
 
 import argparse
 
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.server import TransportSecuritySettings
 
@@ -29,6 +31,10 @@ class HoreyMCPServer:
 
     """
 
+    # Load balancer health checks: plain GET answered with 200. The MCP endpoint answers a GET without
+    # an MCP session with an error, and rejects the health checker's Host header (DNS rebinding protection).
+    HEALTH_CHECK_PATH: str = "/health"
+
     def __init__(self, configuration: MCPServerConfigurationPolicy | None = None) -> None:
         self.configuration: MCPServerConfigurationPolicy = configuration or MCPServerConfigurationPolicy()
         self.mcp_server: MCPServer = MCPServer(name=self.configuration.server_name, version=__version__,
@@ -36,6 +42,17 @@ class HoreyMCPServer:
         self.loader: MCPToolsLoader = MCPToolsLoader(self.mcp_server, self.configuration.configurations_dir_path,
                                                      packages=self.configuration.packages)
         self.plugins_installer: MCPPluginsInstaller = MCPPluginsInstaller(self.configuration.plugin_sources)
+        self.mcp_server.custom_route(self.HEALTH_CHECK_PATH, methods=["GET"], include_in_schema=False)(self.health)
+
+    async def health(self, _request: Request) -> JSONResponse:
+        """
+        Health check: the server is up and serving.
+
+        :param _request:
+        :return:
+        """
+
+        return JSONResponse({"status": "ok", "loaded_packages": sorted(self.loader.loaded_packages)})
 
     def install_plugins(self) -> list[str]:
         """

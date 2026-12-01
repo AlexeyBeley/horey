@@ -472,7 +472,7 @@ def test_plugin_sources_from_string() -> None:
 @pytest.mark.unit
 def test_plugins_installer_no_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda _: None)
-    assert MCPPluginsInstaller(None).install() == []
+    assert not MCPPluginsInstaller(None).install()
 
 
 @pytest.mark.unit
@@ -497,3 +497,15 @@ def test_plugins_installer_failed_source_is_skipped(monkeypatch: pytest.MonkeyPa
     assert installer.install() == ["/opt/horey/plugin-horey"]
     assert installer.failed_sources == {"broken-horey": "repo-horey not found"}
     assert commands[1] == ["/usr/bin/uv", "pip", "install", "--python", sys.executable, "/opt/horey/plugin-horey"]
+
+
+@pytest.mark.unit
+def test_health_route(fake_package: Path) -> None:
+    from starlette.testclient import TestClient  # pylint: disable=import-outside-toplevel
+
+    server = make_server(fake_package, packages="horey_fake_api")
+    server.load_tools()
+    with TestClient(server.mcp_server.streamable_http_app(), base_url="http://10.0.0.10:8080") as client:
+        response = client.get(HoreyMCPServer.HEALTH_CHECK_PATH)
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "loaded_packages": ["horey_fake_api"]}
