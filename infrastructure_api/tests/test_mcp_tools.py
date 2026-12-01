@@ -22,6 +22,7 @@ from horey.aws_api.aws_clients.ec2_client import EC2Client
 from horey.aws_api.aws_clients.ssm_client import SSMClient
 from horey.aws_api.aws_services_entities.ec2_instance import EC2Instance
 from horey.aws_api.aws_services_entities.ec2_security_group import EC2SecurityGroup
+from horey.aws_api.aws_services_entities.managed_prefix_list import ManagedPrefixList
 from horey.aws_api.aws_services_entities.vpc_flow_log import VPCFlowLog
 from horey.aws_api.base_entities.region import Region
 from horey.deployer.remote_deployer import RemoteDeployer
@@ -34,7 +35,7 @@ from horey.infrastructure_api.mcp_tools.secrets_api_mcp_tools import write_priva
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 from horey.provision_constructor.provision_constructor import ProvisionConstructor
 
-# pylint: disable= missing-function-docstring
+# pylint: disable= missing-function-docstring, too-many-lines
 
 SECRETS = {"secret-horey": "value-horey\n", "app-horey/db": '{"password": "password-horey"}'}
 
@@ -437,9 +438,10 @@ def test_ec2_tools_annotations(tagged_mcp_server: MCPServer) -> None:
     destructive = {name for name, annotations in tools.items() if annotations.destructive_hint}
     assert read_only == {"ec2_list_instances", "ec2_get_instance", "ec2_get_security_group",
                          "ec2_get_ubuntu_24_04_image", "ec2_get_private_subnets_offering_instance_type",
-                         "ec2_list_flow_logs", "ec2_get_flow_log"}
-    assert destructive == {"ec2_stop_instance", "ec2_dispose_instance", "ec2_dispose_flow_log"}
-    assert len(tools) == 18
+                         "ec2_list_flow_logs", "ec2_get_flow_log", "ec2_list_prefix_lists", "ec2_get_prefix_list"}
+    assert destructive == {"ec2_stop_instance", "ec2_dispose_instance", "ec2_dispose_flow_log",
+                           "ec2_provision_prefix_list", "ec2_dispose_prefix_list"}
+    assert len(tools) == 22
 
 
 @pytest.mark.unit
@@ -709,6 +711,210 @@ def test_ec2_get_flow_logs_integration_template(tagged_mcp_server: MCPServer, fa
             "integration_result_s3_destination_arn": "arn:aws:s3:::bucket-horey/athena/"}))
 
 
+# pylint: disable= too-many-arguments, too-many-positional-arguments
+def make_prefix_list(prefix_list_id: str, name: str, entries: list[tuple[str, str]], owner_id: str = "123456789012",
+                     state: str = "create-complete", max_entries: int = 10,
+                     associations: list[str] | None = None) -> ManagedPrefixList:
+    prefix_list = ManagedPrefixList({
+        "PrefixListId": prefix_list_id, "PrefixListName": name, "AddressFamily": "IPv4", "State": state,
+        "PrefixListArn": f"arn:aws:ec2:us-west-2:{owner_id}:prefix-list/{prefix_list_id}", "MaxEntries": max_entries,
+        "Version": 1, "OwnerId": owner_id})
+    prefix_list.entries = [ManagedPrefixList.Entry({"Cidr": cidr, "Description": description})
+                           for cidr, description in entries]
+    prefix_list.associations = [ManagedPrefixList.Association({"ResourceId": resource_id,
+                                                               "ResourceOwner": "123456789012"})
+                                for resource_id in associations or []]
+    return prefix_list
+
+
+class FakePrefixLists:
+    """
+    Prefix lists of the fake EC2 region and the prefix list calls EC2API makes.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.prefix_lists = [
+            make_prefix_list("pl-office-horey", "office-horey", [("10.0.0.0/16", "office-horey"),
+                                                                  ("10.1.0.0/16", "vpn-horey")], max_entries=2),
+            make_prefix_list("pl-used-horey", "used-horey", [("10.2.0.0/16", "used-horey")],
+                             associations=["sg-horey"]),
+            make_prefix_list("pl-s3-horey", "com.amazonaws.us-west-2.s3", [("52.0.0.0/8", "")], owner_id="AWS"),
+            make_prefix_list("pl-deleted-horey", "deleted-horey", [], state="delete-complete")]
+
+    def find(self, filters_req: dict[str, Any] | None) -> list[ManagedPrefixList]:
+        names = filter_values(filters_req or {}, "prefix-list-name")
+        ids = filter_values(filters_req or {}, "prefix-list-id")
+        return [prefix_list for prefix_list in self.prefix_lists
+                if (not names or prefix_list.name in names) and (not ids or prefix_list.id in ids)]
+
+
+@pytest.fixture(name="fake_prefix_lists")
+def fixture_fake_prefix_lists(monkeypatch: pytest.MonkeyPatch, fake_ec2: FakeEC2) -> FakePrefixLists:
+    assert fake_ec2
+    fake = FakePrefixLists()
+    stored_entries = {prefix_list.id: prefix_list.entries for prefix_list in fake.prefix_lists}
+    stored_associations = {prefix_list.id: prefix_list.associations for prefix_list in fake.prefix_lists}
+
+    def get_region_managed_prefix_lists(_self: Any, region: Any, full_information: bool = True,
+                                        custom_filters: Any = None) -> list:
+        assert region.region_mark == "us-west-2"
+        assert not full_information
+        fake.calls.append(("get_region_managed_prefix_lists", custom_filters))
+        return [ManagedPrefixList(prefix_list.dict_src) for prefix_list in fake.find(custom_filters)]
+
+    def update_managed_prefix_list_full_information(_self: Any, prefix_list: ManagedPrefixList) -> None:
+        prefix_list.entries = list(stored_entries[prefix_list.id])
+        prefix_list.associations = list(stored_associations[prefix_list.id])
+
+    def provision_managed_prefix_list(_self: Any, prefix_list: ManagedPrefixList, declarative: bool = False) -> None:
+        fake.calls.append(("provision_managed_prefix_list", (prefix_list.generate_create_request(), declarative)))
+        existing = fake.find({"Filters": [{"Name": "prefix-list-name", "Values": [prefix_list.name]}]})
+        if not existing:
+            created = make_prefix_list("pl-new-horey", prefix_list.name, [], max_entries=prefix_list.max_entries)
+            fake.prefix_lists.append(created)
+            stored_associations[created.id] = []
+            existing = [created]
+        prefix_list.id = existing[0].id
+        entries = {} if declarative else {entry.cidr: entry.description for entry in stored_entries.get(prefix_list.id,
+                                                                                                         [])}
+        entries.update({entry.cidr: entry.description for entry in prefix_list.entries})
+        stored_entries[prefix_list.id] = [ManagedPrefixList.Entry({"Cidr": cidr, "Description": description})
+                                          for cidr, description in entries.items()]
+
+    monkeypatch.setattr(EC2Client, "get_region_managed_prefix_lists", get_region_managed_prefix_lists)
+    monkeypatch.setattr(EC2Client, "update_managed_prefix_list_full_information",
+                        update_managed_prefix_list_full_information)
+    monkeypatch.setattr(EC2Client, "provision_managed_prefix_list", provision_managed_prefix_list)
+    monkeypatch.setattr(EC2Client, "dispose_managed_prefix_list", lambda _self, prefix_list: fake.calls.append(
+        ("dispose_managed_prefix_list", prefix_list.id)))
+    return fake
+
+
+def call_tool_error(mcp_server: MCPServer, tool_name: str, arguments: dict[str, Any], match: str) -> None:
+    with pytest.raises(ToolError, match=match):
+        asyncio.run(mcp_server.call_tool(f"infrastructure_api_{tool_name}", arguments))
+
+
+@pytest.mark.unit
+def test_ec2_list_prefix_lists(tagged_mcp_server: MCPServer, fake_prefix_lists: FakePrefixLists) -> None:
+    prefix_lists = call(tagged_mcp_server, "ec2_list_prefix_lists", {})["result"]
+    assert [prefix_list["id"] for prefix_list in prefix_lists] == ["pl-office-horey", "pl-used-horey", "pl-s3-horey"]
+    assert prefix_lists[0] == {"id": "pl-office-horey", "name": "office-horey",
+                               "arn": "arn:aws:ec2:us-west-2:123456789012:prefix-list/pl-office-horey",
+                               "owner_id": "123456789012", "aws_managed": False, "address_family": "IPv4",
+                               "max_entries": 2, "version": 1, "state": "create-complete", "state_message": None}
+    assert prefix_lists[2]["aws_managed"]
+
+    customer = call(tagged_mcp_server, "ec2_list_prefix_lists", {"include_aws_managed": False,
+                                                                 "include_entries": True})["result"]
+    assert [prefix_list["id"] for prefix_list in customer] == ["pl-office-horey", "pl-used-horey"]
+    assert customer[1]["entries"] == [{"cidr": "10.2.0.0/16", "description": "used-horey"}]
+    assert customer[1]["associations"] == [{"resource_id": "sg-horey", "resource_owner": "123456789012"}]
+
+    call(tagged_mcp_server, "ec2_list_prefix_lists", {"name": "office-*"})
+    assert fake_prefix_lists.calls[-1] == ("get_region_managed_prefix_lists",
+                                           {"Filters": [{"Name": "prefix-list-name", "Values": ["office-*"]}]})
+
+
+@pytest.mark.unit
+def test_ec2_get_prefix_list(tagged_mcp_server: MCPServer, fake_prefix_lists: FakePrefixLists) -> None:
+    by_name = call(tagged_mcp_server, "ec2_get_prefix_list", {"name": "office-horey"})
+    assert by_name["entries"] == [{"cidr": "10.0.0.0/16", "description": "office-horey"},
+                                  {"cidr": "10.1.0.0/16", "description": "vpn-horey"}]
+    assert by_name["associations"] == []
+    assert call(tagged_mcp_server, "ec2_get_prefix_list", {"prefix_list_id": "pl-used-horey"})["name"] == "used-horey"
+
+    call_tool_error(tagged_mcp_server, "ec2_get_prefix_list", {"name": "deleted-horey"}, "found: 0")
+    call_tool_error(tagged_mcp_server, "ec2_get_prefix_list", {}, "Set name or prefix_list_id")
+    call_tool_error(tagged_mcp_server, "ec2_get_prefix_list", {"name": "office-horey",
+                                                                "prefix_list_id": "pl-office-horey"},
+                    "Set name or prefix_list_id")
+    fake_prefix_lists.prefix_lists.append(make_prefix_list("pl-office-2-horey", "office-horey", []))
+    call_tool_error(tagged_mcp_server, "ec2_get_prefix_list", {"name": "office-horey"}, "found: 2")
+
+
+@pytest.mark.unit
+def test_ec2_provision_prefix_list_creates(tagged_mcp_server: MCPServer, fake_prefix_lists: FakePrefixLists) -> None:
+    prefix_list = call(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "new-horey", "entries": [{"cidr": "10.5.0.0/16", "description": "new-horey"},
+                                         {"cidr": "10.6.0.0/16"}]})
+    assert prefix_list["id"] == "pl-new-horey"
+    assert prefix_list["entries"] == [{"cidr": "10.5.0.0/16", "description": "new-horey"},
+                                      {"cidr": "10.6.0.0/16", "description": None}]
+    assert fake_prefix_lists.calls[-2] == ("provision_managed_prefix_list", ({
+        "PrefixListName": "new-horey", "MaxEntries": 10, "AddressFamily": "IPv4",
+        "Entries": [{"Cidr": "10.5.0.0/16", "Description": "new-horey"}, {"Cidr": "10.6.0.0/16"}],
+        "TagSpecifications": [{"ResourceType": "prefix-list", "Tags": [{"Key": "env", "Value": "dev-horey"},
+                                                                       {"Key": "Name", "Value": "new-horey"}]}]},
+        False))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("entries, address_family, match", [
+    ([{"cidr": "10.0.0.1/16"}], "IPv4", "Invalid CIDR"),
+    ([{"cidr": "2001:db8::/32"}], "IPv4", "is not IPv4"),
+    ([{"cidr": "10.0.0.0/16"}, {"cidr": "10.0.0.0/16"}], "IPv4", "Duplicate CIDR"),
+    ([{"cidr": "10.0.0.0/16", "comment": "horey"}], "IPv4", "optional 'description'"),
+    ([{"cidr": "10.0.0.0/16", "description": "h" * 256}], "IPv4", "longer than 255"),
+    ([{"cidr": "10.0.0.0/16"}], "IPv5", "address_family must be one of"),
+])
+def test_ec2_provision_prefix_list_invalid_entries(tagged_mcp_server: MCPServer, fake_prefix_lists: FakePrefixLists,
+                                                   entries: list[dict[str, str]], address_family: str,
+                                                   match: str) -> None:
+    call_tool_error(tagged_mcp_server, "ec2_provision_prefix_list",
+                    {"name": "new-horey", "entries": entries, "address_family": address_family}, match)
+    assert not [name for name, _ in fake_prefix_lists.calls if name == "provision_managed_prefix_list"]
+
+
+@pytest.mark.unit
+def test_ec2_provision_prefix_list_existing(tagged_mcp_server: MCPServer, fake_prefix_lists: FakePrefixLists) -> None:
+    # Additive: 2 existing + 1 new CIDR do not fit max_entries 2 - grown to 3.
+    prefix_list = call(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "office-horey", "entries": [{"cidr": "10.3.0.0/16", "description": "lab-horey"}]})
+    assert [entry["cidr"] for entry in prefix_list["entries"]] == ["10.0.0.0/16", "10.1.0.0/16", "10.3.0.0/16"]
+    request, declarative = [value for name, value in fake_prefix_lists.calls
+                            if name == "provision_managed_prefix_list"][-1]
+    assert (request["MaxEntries"], declarative) == (3, False)
+
+    # Declarative: max_entries is never shrunk.
+    prefix_list = call(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "office-horey", "entries": [{"cidr": "10.0.0.0/16", "description": "office-horey"}],
+        "declarative": True})
+    assert prefix_list["entries"] == [{"cidr": "10.0.0.0/16", "description": "office-horey"}]
+    request, declarative = [value for name, value in fake_prefix_lists.calls
+                            if name == "provision_managed_prefix_list"][-1]
+    assert (request["MaxEntries"], declarative) == (2, True)
+
+    call_tool_error(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "office-horey", "entries": [{"cidr": "10.0.0.0/16"}], "max_entries": 1},
+                    "shrinking is not supported")
+    call_tool_error(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "office-horey", "entries": [{"cidr": "10.7.0.0/16"}, {"cidr": "10.8.0.0/16"},
+                                            {"cidr": "10.9.0.0/16"}], "max_entries": 3},
+                    "less than the number of resulting entries 4")
+    call_tool_error(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "com.amazonaws.us-west-2.s3", "entries": [{"cidr": "10.0.0.0/16"}]}, "AWS-managed")
+    call_tool_error(tagged_mcp_server, "ec2_provision_prefix_list", {
+        "name": "office-horey", "entries": [{"cidr": "2001:db8::/32"}], "address_family": "IPv6"},
+                    "address family is IPv4")
+
+
+@pytest.mark.unit
+def test_ec2_dispose_prefix_list(tagged_mcp_server: MCPServer, fake_prefix_lists: FakePrefixLists) -> None:
+    assert call(tagged_mcp_server, "ec2_dispose_prefix_list", {"name": "office-horey"})["result"] == \
+        "Prefix list office-horey deleted"
+    assert call(tagged_mcp_server, "ec2_dispose_prefix_list", {"prefix_list_id": "pl-missing-horey"})["result"] == \
+        "Prefix list pl-missing-horey did not exist"
+    call_tool_error(tagged_mcp_server, "ec2_dispose_prefix_list", {"name": "missing-horey", "missing_ok": False},
+                    "found: 0")
+    call_tool_error(tagged_mcp_server, "ec2_dispose_prefix_list", {"name": "used-horey"},
+                    r"referenced by: \['sg-horey'\]")
+    call_tool_error(tagged_mcp_server, "ec2_dispose_prefix_list", {"prefix_list_id": "pl-s3-horey"}, "AWS-managed")
+    assert [value for name, value in fake_prefix_lists.calls
+            if name == "dispose_managed_prefix_list"] == ["pl-office-horey"]
+
+
 @pytest.mark.unit
 def test_mcp_tools_classes(tmp_path: Path) -> None:
     """
@@ -729,7 +935,7 @@ def test_mcp_tools_classes(tmp_path: Path) -> None:
     assert by_class["CloudwatchAPIMCPTools"][0] == "get_cloudwatch_log_group"
     assert len(by_class["CloudwatchAPIMCPTools"]) == 7
     assert all(name.startswith("ec2_") for name in by_class["EC2APIMCPTools"])
-    assert len(by_class["EC2APIMCPTools"]) == 18
+    assert len(by_class["EC2APIMCPTools"]) == 22
     assert by_class["CICDAPIMCPTools"] == ["cicd_run_remote_provision_constructor"]
 
     registry = MCPToolsRegistry(MCPServer("horey"), "infrastructure_api", tmp_path)

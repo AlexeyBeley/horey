@@ -1,6 +1,6 @@
 """
-MCP tools of horey.infrastructure_api EC2API: EC2 instances, security groups and flow logs of the environment VPC.
-The tools changing them are not read-only.
+MCP tools of horey.infrastructure_api EC2API: EC2 instances, security groups and flow logs of the environment VPC,
+managed prefix lists of the environment region. The tools changing them are not read-only.
 """
 
 import datetime
@@ -74,6 +74,24 @@ def flow_log_summary(flow_log: Any) -> dict[str, Any]:
             "log_format": flow_log.log_format, "max_aggregation_interval": flow_log.max_aggregation_interval,
             "creation_time": creation_time.isoformat() if isinstance(creation_time, datetime.datetime)
             else creation_time}
+
+
+def prefix_list_summary(prefix_list: Any, include_entries: bool = True) -> dict[str, Any]:
+    """
+    The fields of a ManagedPrefixList; with include_entries also its CIDRs and the resources referencing it.
+    """
+
+    ret = {"id": getattr(prefix_list, "id", None), "name": prefix_list.name, "arn": getattr(prefix_list, "arn", None),
+           "owner_id": prefix_list.owner_id, "aws_managed": prefix_list.aws_managed,
+           "address_family": prefix_list.address_family, "max_entries": prefix_list.max_entries,
+           "version": prefix_list.version, "state": prefix_list.state,
+           "state_message": getattr(prefix_list, "state_message", None)}
+    if include_entries:
+        ret["entries"] = [{"cidr": entry.cidr, "description": entry.description} for entry in prefix_list.entries]
+        ret["associations"] = [{"resource_id": association.resource_id,
+                                "resource_owner": getattr(association, "resource_owner", None)}
+                               for association in prefix_list.associations]
+    return ret
 
 
 class EC2APIMCPTools(BaseMCPTools):
@@ -309,3 +327,60 @@ class EC2APIMCPTools(BaseMCPTools):
                 partition_start_date=parse_time(partition_start_date) if partition_start_date else None,
                 partition_end_date=parse_time(partition_end_date) if partition_end_date else None)
             return {"flow_log_id": flow_log_id, "template_url": url}
+
+        @self.registry.tool(read_only=True)
+        def ec2_list_prefix_lists(name: str = "", include_aws_managed: bool = True, include_entries: bool = False,
+                                  configuration_name: str | None = None) -> list[dict[str, Any]]:
+            """
+            List the managed prefix lists of the environment region: id, name, owner, address family, max entries,
+            version, state. name: "*" wildcards allowed. include_aws_managed: also AWS-managed lists
+            (e.g. com.amazonaws.<region>.s3), usable in security group rules but not changeable.
+            include_entries: also the CIDRs and the referencing security groups/route tables (slower).
+            Security group rules show prefix lists by id, see ec2_get_security_group.
+            """
+            prefix_lists = self.ec2_api(configuration_name).get_prefix_lists(
+                name=name or None, include_aws_managed=include_aws_managed, full_information=include_entries)
+            return [prefix_list_summary(prefix_list, include_entries=include_entries) for prefix_list in prefix_lists]
+
+        @self.registry.tool(read_only=True)
+        def ec2_get_prefix_list(name: str = "", prefix_list_id: str = "",
+                                configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Get a managed prefix list of the environment region by exact name or id ("pl-..."): its CIDR entries
+            with descriptions and the security groups/route tables referencing it.
+            """
+            return prefix_list_summary(self.ec2_api(configuration_name).get_prefix_list(
+                name=name or None, prefix_list_id=prefix_list_id or None))
+
+        @self.registry.tool(destructive=True, idempotent=True)
+        def ec2_provision_prefix_list(name: str, entries: list[dict[str, str]], max_entries: int = 0,
+                                      address_family: str = "IPv4", declarative: bool = False,
+                                      configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Create a customer managed prefix list in the environment region, tagged with the environment tags,
+            or update the entries of the existing one with this name. Waits for the change to complete.
+            entries: [{"cidr": "10.0.0.0/16", "description": "office-horey"}], description optional.
+            declarative: also remove the existing CIDRs not in entries (destructive: security group rules and routes
+            referencing the list change at once). Default - only add CIDRs and update descriptions.
+            max_entries: each security group rule referencing the list counts as max_entries rules against the quota.
+            0 - new list: max(len(entries), 10); existing: kept, grown if the entries do not fit. Never shrunk.
+            address_family: IPv4 | IPv6. AWS-managed lists can not be changed.
+            """
+            prefix_list = self.ec2_api(configuration_name).provision_prefix_list(
+                name, entries, max_entries=max_entries or None, address_family=address_family,
+                declarative=declarative)
+            return prefix_list_summary(prefix_list)
+
+        @self.registry.tool(destructive=True, idempotent=True)
+        def ec2_dispose_prefix_list(name: str = "", prefix_list_id: str = "", missing_ok: bool = True,
+                                    configuration_name: str | None = None) -> str:
+            """
+            Delete a customer managed prefix list of the environment region by exact name or id ("pl-...").
+            Refused while security groups or route tables reference it (see ec2_get_prefix_list associations).
+            missing_ok: no prefix list - success.
+            """
+            if self.ec2_api(configuration_name).dispose_prefix_list(name=name or None,
+                                                                    prefix_list_id=prefix_list_id or None,
+                                                                    missing_ok=missing_ok):
+                return f"Prefix list {name or prefix_list_id} deleted"
+            return f"Prefix list {name or prefix_list_id} did not exist"

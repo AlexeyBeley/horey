@@ -2,9 +2,11 @@
 Standard EC2 maintainer.
 
 """
+import ipaddress
 from typing import Union
 
 from horey.aws_api.aws_services_entities.key_pair import KeyPair
+from horey.aws_api.aws_services_entities.managed_prefix_list import ManagedPrefixList
 from horey.h_logger import get_logger
 from horey.aws_api.aws_services_entities.ec2_security_group import EC2SecurityGroup
 from horey.infrastructure_api.ec2_api_configuration_policy import EC2APIConfigurationPolicy
@@ -559,3 +561,178 @@ class EC2API:
             flow_log, config_delivery_s3_destination_arn, integration_result_s3_destination_arn,
             partition_load_frequency=partition_load_frequency, partition_start_date=partition_start_date,
             partition_end_date=partition_end_date)
+
+    PREFIX_LIST_ADDRESS_FAMILIES = {"IPv4": 4, "IPv6": 6}
+    PREFIX_LIST_DEFAULT_MAX_ENTRIES = 10
+    PREFIX_LIST_DESCRIPTION_MAX_LENGTH = 255
+    PREFIX_LIST_DELETED_STATES = ["delete-in-progress", "delete-complete"]
+
+    def get_prefix_lists(self, name=None, include_aws_managed=True, full_information=False):
+        """
+        Get the managed prefix lists of the environment region. Deleted ones are skipped.
+
+        :param name: prefix list name, "*" wildcards allowed. None - all.
+        :param include_aws_managed: also the AWS-managed lists, e.g. com.amazonaws.<region>.s3.
+        :param full_information: also fetch the entries and associations (2 more requests per list).
+        :return:
+        """
+
+        custom_filters = {"Filters": [{"Name": "prefix-list-name", "Values": [name]}]} if name else None
+        prefix_lists = self.environment_api.aws_api.ec2_client.get_region_managed_prefix_lists(
+            self.environment_api.region, full_information=False, custom_filters=custom_filters)
+        prefix_lists = [prefix_list for prefix_list in prefix_lists
+                        if prefix_list.state not in self.PREFIX_LIST_DELETED_STATES
+                        and (include_aws_managed or not prefix_list.aws_managed)]
+        for prefix_list in prefix_lists:
+            prefix_list.region = self.environment_api.region
+            if full_information:
+                self.environment_api.aws_api.ec2_client.update_managed_prefix_list_full_information(prefix_list)
+        return prefix_lists
+
+    def get_prefix_list(self, name=None, prefix_list_id=None):
+        """
+        Get a managed prefix list of the environment region with its entries and associations.
+
+        :param name: exact name. Names are not unique in AWS: several lists - error.
+        :param prefix_list_id: pl-...
+        :return:
+        """
+
+        if bool(name) == bool(prefix_list_id):
+            raise ValueError("Set name or prefix_list_id")
+
+        filter_name, value = ("prefix-list-name", name) if name else ("prefix-list-id", prefix_list_id)
+        prefix_lists = self.environment_api.aws_api.ec2_client.get_region_managed_prefix_lists(
+            self.environment_api.region, full_information=False,
+            custom_filters={"Filters": [{"Name": filter_name, "Values": [value]}]})
+        prefix_lists = [prefix_list for prefix_list in prefix_lists
+                        if prefix_list.state not in self.PREFIX_LIST_DELETED_STATES]
+        if len(prefix_lists) != 1:
+            raise RuntimeError(f"Expected to find single prefix list {value}, found: {len(prefix_lists)}")
+
+        prefix_list = prefix_lists[0]
+        prefix_list.region = self.environment_api.region
+        self.environment_api.aws_api.ec2_client.update_managed_prefix_list_full_information(prefix_list)
+        return prefix_list
+
+    def generate_prefix_list_entries(self, entries, address_family):
+        """
+        Validate and normalize the entries.
+
+        :param entries: [{"cidr": "10.0.0.0/16", "description": "..."}], description optional.
+        :param address_family: IPv4 | IPv6
+        :return: list of ManagedPrefixList.Entry
+        """
+
+        if address_family not in self.PREFIX_LIST_ADDRESS_FAMILIES:
+            raise ValueError(f"address_family must be one of {list(self.PREFIX_LIST_ADDRESS_FAMILIES)}, "
+                             f"received: {address_family}")
+
+        ret = []
+        cidrs = set()
+        for entry in entries:
+            unknown_keys = set(entry) - {"cidr", "description"}
+            if unknown_keys or "cidr" not in entry:
+                raise ValueError(f"Prefix list entry must have 'cidr' and optional 'description', received: {entry}")
+            try:
+                network = ipaddress.ip_network(entry["cidr"], strict=True)
+            except ValueError as inst_error:
+                raise ValueError(f"Invalid CIDR '{entry['cidr']}': {inst_error}") from inst_error
+            if network.version != self.PREFIX_LIST_ADDRESS_FAMILIES[address_family]:
+                raise ValueError(f"CIDR {entry['cidr']} is not {address_family}")
+            cidr = str(network)
+            if cidr in cidrs:
+                raise ValueError(f"Duplicate CIDR {cidr}")
+            cidrs.add(cidr)
+
+            description = entry.get("description") or None
+            if description is not None and len(description) > self.PREFIX_LIST_DESCRIPTION_MAX_LENGTH:
+                raise ValueError(f"CIDR {cidr} description is longer than {self.PREFIX_LIST_DESCRIPTION_MAX_LENGTH}")
+            ret.append(ManagedPrefixList.Entry({"Cidr": cidr, "Description": description}
+                                               if description is not None else {"Cidr": cidr}))
+        return ret
+
+    # pylint: disable=too-many-positional-arguments, too-many-arguments
+    def provision_prefix_list(self, name, entries, max_entries=None, address_family="IPv4", declarative=False):
+        """
+        Create a customer managed prefix list in the environment region, tagged with the environment tags,
+        or update the entries of the existing one with this name.
+
+        :param name:
+        :param entries: [{"cidr": "10.0.0.0/16", "description": "..."}], description optional.
+        :param max_entries: Each security group rule referencing the list counts as max_entries rules.
+            Default: new list - max(len(entries), 10); existing - kept, grown if the entries do not fit.
+            Never shrunk.
+        :param address_family: IPv4 | IPv6, of a new list.
+        :param declarative: remove the existing entries not in entries. Default - only add/update descriptions.
+        :return: the prefix list with its entries.
+        """
+
+        desired_entries = self.generate_prefix_list_entries(entries, address_family)
+
+        try:
+            existing = self.get_prefix_list(name=name)
+        except RuntimeError as inst_err:
+            if "found: 0" not in repr(inst_err):
+                raise
+            existing = None
+
+        if existing is None:
+            required_entries = len(desired_entries)
+            current_max_entries = None
+        else:
+            if existing.aws_managed:
+                raise ValueError(f"Prefix list {name} ({existing.id}) is AWS-managed, can not be changed")
+            if existing.address_family != address_family:
+                raise ValueError(f"Prefix list {name} ({existing.id}) address family is {existing.address_family}, "
+                                 f"received: {address_family}")
+            desired_cidrs = {entry.cidr for entry in desired_entries}
+            required_entries = len(desired_entries) if declarative else \
+                len(desired_cidrs | {entry.cidr for entry in existing.entries})
+            current_max_entries = existing.max_entries
+
+        if max_entries is None:
+            max_entries = max(required_entries, current_max_entries or self.PREFIX_LIST_DEFAULT_MAX_ENTRIES)
+        if max_entries < required_entries:
+            raise ValueError(f"max_entries {max_entries} is less than the number of resulting entries "
+                             f"{required_entries}")
+        if current_max_entries is not None and max_entries < current_max_entries:
+            raise ValueError(f"Prefix list {name} max_entries is {current_max_entries}, shrinking is not supported")
+
+        prefix_list = ManagedPrefixList({})
+        prefix_list.region = self.environment_api.region
+        prefix_list.name = name
+        prefix_list.address_family = address_family
+        prefix_list.max_entries = max_entries
+        prefix_list.entries = desired_entries
+        prefix_list.tags = self.environment_api.get_tags_with_name(name)
+
+        self.environment_api.aws_api.ec2_client.provision_managed_prefix_list(prefix_list, declarative=declarative)
+        return self.get_prefix_list(prefix_list_id=prefix_list.id)
+
+    def dispose_prefix_list(self, name=None, prefix_list_id=None, missing_ok=True):
+        """
+        Delete a customer managed prefix list of the environment region. Refused while security groups or
+        route tables reference it.
+
+        :param name:
+        :param prefix_list_id: pl-...
+        :param missing_ok:
+        :return: False if it did not exist.
+        """
+
+        try:
+            prefix_list = self.get_prefix_list(name=name, prefix_list_id=prefix_list_id)
+        except RuntimeError as inst_err:
+            if "found: 0" not in repr(inst_err) or not missing_ok:
+                raise
+            return False
+
+        if prefix_list.aws_managed:
+            raise ValueError(f"Prefix list {prefix_list.name} ({prefix_list.id}) is AWS-managed, can not be deleted")
+        if prefix_list.associations:
+            raise ValueError(f"Prefix list {prefix_list.name} ({prefix_list.id}) is referenced by: "
+                             f"{[association.resource_id for association in prefix_list.associations]}")
+
+        self.environment_api.aws_api.ec2_client.dispose_managed_prefix_list(prefix_list)
+        return True

@@ -1236,10 +1236,11 @@ class EC2Client(Boto3Client):
 
     def provision_managed_prefix_list(self, managed_prefix_list, declarative=False):
         """
-        Provisioning managed prefix list.
+        Provisioning managed prefix list: create, or grow MaxEntries and add (declarative: also remove) entries.
+        Waits for the change to complete.
 
         @param managed_prefix_list:
-        @param declarative:
+        @param declarative: Remove the entries missing in managed_prefix_list.
         @return:
         """
 
@@ -1255,9 +1256,18 @@ class EC2Client(Boto3Client):
                                                            managed_prefix_list.generate_create_request()
                                                            )
             self.clear_cache(ManagedPrefixList)
-            return managed_prefix_list.update_from_raw_create(response)
+            managed_prefix_list.update_from_raw_create(response)
+            self.wait_for_managed_prefix_list_state(managed_prefix_list, ["create-complete"])
+            return None
 
         region_object = ManagedPrefixList(raw_region_pl)
+        region_object.region = managed_prefix_list.region
+
+        if managed_prefix_list.max_entries is not None and managed_prefix_list.max_entries > region_object.max_entries:
+            self.raw_modify_managed_prefix_list(managed_prefix_list.region,
+                                                region_object.generate_resize_request(managed_prefix_list.max_entries))
+            self.wait_for_managed_prefix_list_state(region_object, ["modify-complete"])
+
         self.update_managed_prefix_list_full_information(region_object)
 
         request = region_object.get_entries_modify_request(
@@ -1265,12 +1275,84 @@ class EC2Client(Boto3Client):
         )
         if request is not None:
             self.raw_modify_managed_prefix_list(managed_prefix_list.region, request)
-            raw_region_pl = self.raw_describe_managed_prefix_list(
-                managed_prefix_list.region, prefix_list_name=managed_prefix_list.name
-            )
+            self.wait_for_managed_prefix_list_state(region_object, ["modify-complete"])
             self.clear_cache(ManagedPrefixList)
 
-        managed_prefix_list.update_from_raw_create(raw_region_pl)
+        managed_prefix_list.update_from_raw_create(region_object.dict_src)
+        return None
+
+    def update_managed_prefix_list_information(self, managed_prefix_list):
+        """
+        Refresh the prefix list attributes (state, version, max entries) by id.
+
+        @param managed_prefix_list:
+        @return: False if it does not exist.
+        """
+
+        filters_req = {"Filters": [{"Name": "prefix-list-id", "Values": [managed_prefix_list.id]}]}
+        for response in self.execute(
+                self.get_session_client(region=managed_prefix_list.region).describe_managed_prefix_lists,
+                "PrefixLists",
+                filters_req=filters_req,
+        ):
+            managed_prefix_list.dict_src = response
+            managed_prefix_list.update_from_raw_create(response)
+            return True
+        return False
+
+    def wait_for_managed_prefix_list_state(self, managed_prefix_list, desired_states, timeout=300):
+        """
+        Wait for create/modify/delete to complete. A deleted prefix list may disappear from describe - counts as
+        delete-complete.
+
+        @param managed_prefix_list:
+        @param desired_states: e.g. ["modify-complete"]
+        @param timeout:
+        @return:
+        """
+
+        def _update(prefix_list):
+            if self.update_managed_prefix_list_information(prefix_list):
+                return True
+            if "delete-complete" in desired_states:
+                return False
+            raise RuntimeError(f"Prefix list {prefix_list.id} disappeared while waiting for {desired_states}")
+
+        self.wait_for_status(managed_prefix_list, _update, desired_states, None,
+                             ["create-failed", "modify-failed", "restore-failed", "delete-failed"], timeout=timeout)
+
+    def dispose_managed_prefix_list(self, managed_prefix_list, wait=True):
+        """
+        Delete a customer managed prefix list. AWS refuses while security groups or route tables reference it.
+
+        @param managed_prefix_list:
+        @param wait: until delete-complete.
+        @return:
+        """
+
+        logger.info(f"Deleting managed prefix list {managed_prefix_list.id} ({managed_prefix_list.name})")
+        response = self.raw_delete_managed_prefix_list(managed_prefix_list.region,
+                                                       managed_prefix_list.generate_dispose_request())
+        if response:
+            managed_prefix_list.update_from_raw_create(response)
+        if wait:
+            self.wait_for_managed_prefix_list_state(managed_prefix_list, ["delete-complete"])
+        return response
+
+    def raw_delete_managed_prefix_list(self, region, request):
+        """
+        Standard
+
+        @param region:
+        @param request: {"PrefixListId": ...}
+        @return:
+        """
+
+        for response in self.execute(
+                self.get_session_client(region=region).delete_managed_prefix_list, "PrefixList", filters_req=request
+        ):
+            self.clear_cache(ManagedPrefixList)
+            return response
         return None
 
     def yield_amis(self, region=None, update_info=False, filters_req=None):
