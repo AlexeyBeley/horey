@@ -26,12 +26,14 @@ from horey.aws_api.aws_services_entities.managed_prefix_list import ManagedPrefi
 from horey.aws_api.aws_services_entities.vpc_flow_log import VPCFlowLog
 from horey.aws_api.base_entities.region import Region
 from horey.deployer.remote_deployer import RemoteDeployer
+from horey.github_api.github_api import GithubAPI
 from horey.infrastructure_api.cicd_api import S3StorageService
 from horey.infrastructure_api.cicd_api_configuration_policy import CICDAPIConfigurationPolicy
 from horey.infrastructure_api.environment_api import EnvironmentAPI
 from horey.infrastructure_api.mcp_tools import MCP_TOOLS_CLASSES, register_mcp_tools
 from horey.infrastructure_api.mcp_tools.cloudwatch_api_mcp_tools import parse_time
 from horey.infrastructure_api.mcp_tools.secrets_api_mcp_tools import write_private_file
+from horey.jenkins_api.jenkins_api import JenkinsAPI
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 from horey.provision_constructor.provision_constructor import ProvisionConstructor
 
@@ -936,7 +938,8 @@ def test_mcp_tools_classes(tmp_path: Path) -> None:
     assert len(by_class["CloudwatchAPIMCPTools"]) == 7
     assert all(name.startswith("ec2_") for name in by_class["EC2APIMCPTools"])
     assert len(by_class["EC2APIMCPTools"]) == 22
-    assert by_class["CICDAPIMCPTools"] == ["cicd_run_remote_provision_constructor"]
+    assert by_class["CICDAPIMCPTools"] == ["cicd_run_remote_provision_constructor", "cicd_get_jenkins_job_parameters",
+                                           "cicd_get_github_workflow_run_parameters"]
 
     registry = MCPToolsRegistry(MCPServer("horey"), "infrastructure_api", tmp_path)
     register_mcp_tools(registry)
@@ -1087,3 +1090,92 @@ def test_run_remote_provision_constructor_errors(mcp_server: MCPServer, remote_p
             "instance_name": "instance-horey", "system_function_name": "crowdstrike",
             "configuration_name": DEV, **arguments}))
     assert remote_provisions == []
+
+
+CI_SECRETS = {
+    "jenkins_api_configuration": json.dumps({"host": "https://jenkins.horey.com", "username": "user-horey",
+                                             "token": "token-horey"}),
+    "jenkins-other-horey": json.dumps({"host": "https://jenkins-other.horey.com", "username": "user-horey",
+                                       "token": "token-horey"}),
+    "github_api_configuration": json.dumps({"owner": "org-horey", "pat": "pat-horey"}),
+    "not-json-horey": "token-horey",
+    "unknown-key-horey": json.dumps({"hostname": "https://jenkins.horey.com"}),
+}
+
+
+@pytest.fixture(name="ci_requests")
+def fixture_ci_requests(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """
+    Secrets Manager and Jenkins / GitHub calls: (name, details).
+    """
+
+    requests: list[tuple[str, Any]] = []
+
+    def get_secret_value(_self: AWSAPI, secret_name: str, region: Any = None, ignore_missing: bool = False) -> str:
+        del ignore_missing
+        requests.append(("secret", (secret_name, region.region_mark)))
+        return CI_SECRETS[secret_name]
+
+    def get_job_info(self: JenkinsAPI, job_name: str) -> dict[str, Any]:
+        requests.append(("get_job_info", (self.configuration.host, job_name)))
+        return {"property": [{"parameterDefinitions": [
+            {"name": "BRANCH", "type": "StringParameterDefinition", "description": "Branch",
+             "defaultParameterValue": {"value": "main"}}]}]}
+
+    def get_build_parameters(self: JenkinsAPI, job_name: str, build_number: int) -> dict[str, Any]:
+        requests.append(("get_build_parameters", (self.configuration.host, job_name, build_number)))
+        return {"BRANCH": "branch-horey"}
+
+    def get_workflow_run_step_input_parameters(self: GithubAPI, repo_name: str, run_id: int, job_name: Any = None,
+                                               step_name: Any = None) -> list[dict[str, Any]]:
+        requests.append(("get_workflow_run_step_input_parameters",
+                         (self.configuration.owner, repo_name, run_id, job_name, step_name)))
+        return [{"job_name": "build", "job_id": 7, "step_name": "Checkout", "step_number": 1,
+                 "parameters": {"ref": "branch-horey"}}]
+
+    monkeypatch.setattr(AWSAPI, "get_secret_value", get_secret_value)
+    monkeypatch.setattr(JenkinsAPI, "get_job_info", get_job_info)
+    monkeypatch.setattr(JenkinsAPI, "get_build_parameters", get_build_parameters)
+    monkeypatch.setattr(GithubAPI, "get_workflow_run_step_input_parameters", get_workflow_run_step_input_parameters)
+    return requests
+
+
+@pytest.mark.unit
+def test_cicd_get_jenkins_job_parameters(mcp_server: MCPServer, ci_requests: list[tuple[str, Any]]) -> None:
+    assert call(mcp_server, "cicd_get_jenkins_job_parameters", {"job_name": "folder-horey/job-horey",
+                                                                "configuration_name": PRODUCTION}) == {
+        "job_name": "folder-horey/job-horey",
+        "parameters": [{"name": "BRANCH", "type": "StringParameterDefinition", "default": "main",
+                        "description": "Branch", "choices": None}]}
+    assert ci_requests == [("secret", ("jenkins_api_configuration", "us-east-1")),
+                           ("get_job_info", ("https://jenkins.horey.com", "folder-horey/job-horey"))]
+
+    result = call(mcp_server, "cicd_get_jenkins_job_parameters", {
+        "job_name": "job-horey", "build_number": 7, "jenkins_secret_name": "jenkins-other-horey",
+        "configuration_name": DEV})
+    assert (result["build_number"], result["build_parameters"]) == (7, {"BRANCH": "branch-horey"})
+    assert ci_requests[-1] == ("get_build_parameters", ("https://jenkins-other.horey.com", "job-horey", 7))
+    assert ("secret", ("jenkins-other-horey", "us-west-2")) in ci_requests
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("secret_name, match", [("not-json-horey", "must be a JSON object"),
+                                                 ("unknown-key-horey", "No attribute found with name _hostname")])
+def test_cicd_jenkins_secret_errors(mcp_server: MCPServer, ci_requests: list[tuple[str, Any]], secret_name: str,
+                                    match: str) -> None:
+    assert ci_requests == []
+    with pytest.raises(ToolError, match=match) as error_info:
+        asyncio.run(mcp_server.call_tool("infrastructure_api_cicd_get_jenkins_job_parameters", {
+            "job_name": "job-horey", "jenkins_secret_name": secret_name, "configuration_name": DEV}))
+    assert "token-horey" not in str(error_info.value)
+
+
+@pytest.mark.unit
+def test_cicd_get_github_workflow_run_parameters(mcp_server: MCPServer, ci_requests: list[tuple[str, Any]]) -> None:
+    assert call(mcp_server, "cicd_get_github_workflow_run_parameters", {
+        "repo_name": "repo-horey", "run_id": 42, "step_name": "Checkout", "configuration_name": DEV})["result"] == [
+        {"job_name": "build", "job_id": 7, "step_name": "Checkout", "step_number": 1,
+         "parameters": {"ref": "branch-horey"}}]
+    assert ci_requests == [("secret", ("github_api_configuration", "us-west-2")),
+                           ("get_workflow_run_step_input_parameters", ("org-horey", "repo-horey", 42, None,
+                                                                       "Checkout"))]

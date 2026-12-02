@@ -762,6 +762,17 @@ class GithubAPI:
         else:
             raise ValueError(f"Was not able to find step with name {step_name}")
 
+        return self.extract_step_input_parameters(job, step)
+
+    def extract_step_input_parameters(self, job:Job, step:Job.Step):
+        """
+        Extract the step inputs (the 'with:' block) from the step log.
+
+        :param job: the step's job
+        :param step:
+        :return: {input name: value}
+        """
+
         req_url = f"{job.url}/steps/{step.number}/logs"
         str_log = self.get(req_url)
         log_lines = str_log.split("\n")
@@ -771,11 +782,57 @@ class GithubAPI:
         date_free_lines = [x.split(" ", 1)[1].strip(" ") for x in with_lines[1:-1]]
         dict_ret = {}
         for line in date_free_lines:
-             key, value = line.split(":", 1)
-             key = key.strip(" ")
-             value = value.strip(" ")
-             dict_ret[key] = value
+            key, value = line.split(":", 1)
+            key = key.strip(" ")
+            value = value.strip(" ")
+            dict_ret[key] = value
         return dict_ret
+
+    def get_workflow_run(self, repo_name:str, run_id:int) -> WorkflowRun:
+        """
+        Get a workflow run by id.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :return:
+        """
+
+        wf_run = WorkflowRun()
+        wf_run.init_from_api(self.get(f"repos/{self.configuration.owner}/{repo_name}/actions/runs/{run_id}"))
+        return wf_run
+
+    def get_workflow_run_step_input_parameters(self, repo_name:str, run_id:int, job_name:str=None,
+                                               step_name:str=None) -> list[dict]:
+        """
+        The input values ('with:') the steps of a workflow run were executed with, parsed from the step logs.
+        One log request per step: narrow with job_name / step_name.
+        Skipped steps and steps without inputs are not returned.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :param job_name: None - all the jobs.
+        :param step_name: None - all the steps.
+        :return: [{"job_name", "job_id", "step_name", "step_number", "parameters": {input: value}}]
+        """
+
+        wf_run = self.get_workflow_run(repo_name, run_id)
+        ret = []
+        for job in self.get_workflow_run_jobs(wf_run):
+            if job_name and job.name != job_name:
+                continue
+            for step in job.steps:
+                if step_name and step.name != step_name:
+                    continue
+                if step.conclusion == "skipped":
+                    continue
+                try:
+                    parameters = self.extract_step_input_parameters(job, step)
+                except ValueError as inst_error:
+                    logger.info(f"No inputs parsed for job '{job.name}' step '{step.name}': {inst_error}")
+                    continue
+                ret.append({"job_name": job.name, "job_id": job.id, "step_name": step.name,
+                            "step_number": step.number, "parameters": parameters})
+        return ret
 
     @staticmethod
     def get_block(log_lines, start_block, end_block):
