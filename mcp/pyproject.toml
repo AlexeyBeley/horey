@@ -12,6 +12,7 @@ authors = [{ name = "Horey", email = "user-horey@horey.com" }]
 dependencies = [
     "horey.configuration_policy>=1.0.0",
     "horey.h_logger>=1.0.0",
+    "horey.open_bao_api>=1.0.0",
     "httpx>=0.27",
     "mcp>=2.3",
     "pyjwt>=2.8",

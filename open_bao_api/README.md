@@ -46,3 +46,20 @@ curl -s -H "X-Vault-Token: <token>" http://127.0.0.1:8200/v1/secret/data/project
 ```
 
 The UI is available at http://127.0.0.1:8200/ui.
+
+## Python API
+
+`horey.open_bao_api` reads KV v2 secrets:
+
+```python
+from horey.open_bao_api.open_bao_api import OpenBaoAPI
+from horey.open_bao_api.open_bao_api_configuration_policy import OpenBaoAPIConfigurationPolicy
+
+configuration = OpenBaoAPIConfigurationPolicy()
+configuration.token = "token_horey"  # or HOREY_OPEN_BAO_TOKEN with configuration.init_from_environ()
+secret = OpenBaoAPI(configuration).get_kv_secret("project_horey")  # {"token": "token_horey"}
+```
+
+Errors (`OpenBaoAPIError`) name the likely cause: wrong token or policy (403), wrong path (404), sealed (503).
+
+Tests: `build/_build/_venv/bin/python -m pytest open_bao_api/tests`

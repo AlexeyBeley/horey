@@ -69,4 +69,18 @@ get_secret: check_secret_args
 		bao kv get -address=${OPEN_BAO_ADDRESS} -mount=${OPEN_BAO_KV_MOUNT} \
 		$(if ${SECRET_KEY},-field=${SECRET_KEY}) ${SECRET_PATH}
 
-.PHONY: build_image run_container stop_container check_secret_args put_secret put_secret_json put_secret_file get_secret
+# Usage: make create_ro_token SECRET_PATH=project_horey [POLICY_NAME=project_horey-ro] [TOKEN_PERIOD=720h]
+# Writes a policy allowing only reading SECRET_PATH, then creates a periodic token with that policy only,
+# e.g. for the horey MCP server (HOREY_MCP_OPEN_BAO_TOKEN). Renew it within TOKEN_PERIOD: bao token renew.
+create_ro_token: check_secret_args
+	@policy="$(or ${POLICY_NAME},${SECRET_PATH}-ro)" &&\
+	printf 'path "%s/data/%s" {\n  capabilities = ["read"]\n}\n' "${OPEN_BAO_KV_MOUNT}" "${SECRET_PATH}" |\
+		docker exec -i -e BAO_TOKEN ${OPEN_BAO_CONTAINER_NAME} \
+		bao policy write -address=${OPEN_BAO_ADDRESS} "$${policy}" - &&\
+	docker exec -e BAO_TOKEN ${OPEN_BAO_CONTAINER_NAME} \
+		bao token create -address=${OPEN_BAO_ADDRESS} -policy="$${policy}" -no-default-policy \
+		-period=$(or ${TOKEN_PERIOD},720h) -display-name="$${policy}"
+
+.PHONY: build_image run_container stop_container check_secret_args put_secret put_secret_json put_secret_file get_secret \
+	create_ro_token
+

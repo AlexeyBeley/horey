@@ -32,7 +32,7 @@ from horey.infrastructure_api.cicd_api_configuration_policy import CICDAPIConfig
 from horey.infrastructure_api.environment_api import EnvironmentAPI
 from horey.infrastructure_api.mcp_tools import MCP_TOOLS_CLASSES, register_mcp_tools
 from horey.infrastructure_api.mcp_tools.cloudwatch_api_mcp_tools import parse_time
-from horey.infrastructure_api.mcp_tools.secrets_api_mcp_tools import write_private_file
+from horey.infrastructure_api.secrets_api import SecretsAPI
 from horey.jenkins_api.jenkins_api import JenkinsAPI
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 from horey.provision_constructor.provision_constructor import ProvisionConstructor
@@ -153,10 +153,10 @@ def test_secret_tools_annotations(mcp_server: MCPServer) -> None:
 @pytest.mark.unit
 def test_write_private_file_cleans_up_on_failure(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
-        write_private_file(tmp_path / "file_horey", None)  # type: ignore[arg-type]
+        SecretsAPI.write_private_file(tmp_path / "file_horey", None)  # type: ignore[arg-type]
     assert not list(tmp_path.iterdir())
     with pytest.raises(IsADirectoryError):
-        write_private_file(tmp_path, "value-horey", overwrite=True)
+        SecretsAPI.write_private_file(tmp_path, "value-horey", overwrite=True)
 
 
 class FakeLogsClient:

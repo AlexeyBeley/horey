@@ -3,7 +3,8 @@
 MCP server (streamable HTTP) exposing the tools of the installed horey packages to Claude Code
 or any other MCP client.
 
-The server has no tools of its own, except `mcp_list_packages`. On start it scans the installed `horey.*`
+The server has no tools of its own, except `mcp_list_packages` and
+[`mcp_download_config_from_aws_secrets`](#configuration-files-from-aws-secrets-manager). On start it scans the installed `horey.*`
 packages and loads the tools of every package having a `horey/<package_name>/mcp_tools.py` module,
 then the tools of every installed [external plugin](#external-plugins).
 
@@ -166,7 +167,17 @@ Tools which change data or run commands are marked destructive, e.g. `postgres_a
 
 ## Configuration
 
-`MCPServerConfigurationPolicy`, from `--configuration_file_path` and/or `HOREY_MCP_*` environment variables:
+`MCPServerConfigurationPolicy`, from `--configuration_file_path` and/or `HOREY_MCP_*` environment variables
+(the environment variables override the file). `make run` and `make run_local` pass
+`<configurations_dir_path>/mcp_server_configuration.json` when it exists (`MCP_SERVER_CONFIGURATION_FILE_NAME`),
+keep the non-secret settings there, e.g.:
+
+```json
+{
+    "google_oauth_allowed_emails": ["user-horey@horey.com"]
+}
+```
+
 
 | Attribute                 | Environment variable                | Default                          |
 |---------------------------|-------------------------------------|----------------------------------|
@@ -182,6 +193,10 @@ Tools which change data or run commands are marked destructive, e.g. `postgres_a
 | `google_oauth_client_secret` | `HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET` | none |
 | `google_oauth_allowed_emails` | `HOREY_MCP_GOOGLE_OAUTH_ALLOWED_EMAILS` | none, e.g. `user-horey@horey.com` |
 | `google_oauth_allowed_domains` | `HOREY_MCP_GOOGLE_OAUTH_ALLOWED_DOMAINS` | none, e.g. `horey.com` |
+| `google_oauth_open_bao_secret_path` | `HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH` | none, e.g. `project_horey`. See [Google OAuth client in OpenBao](#google-oauth-client-in-openbao) |
+| `open_bao_address` | `HOREY_MCP_OPEN_BAO_ADDRESS` | `http://127.0.0.1:8200` (`make run`: `http://host.docker.internal:8200`) |
+| `open_bao_token` | `HOREY_MCP_OPEN_BAO_TOKEN` | none |
+| `open_bao_kv_mount` | `HOREY_MCP_OPEN_BAO_KV_MOUNT` | `secret` |
 | `access_token_ttl_seconds` | `HOREY_MCP_ACCESS_TOKEN_TTL_SECONDS` | `3600` |
 | `refresh_token_ttl_seconds` | `HOREY_MCP_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) |
 
@@ -228,6 +243,36 @@ claude mcp add --scope user --transport http horey http://localhost:8090/mcp
 
 Then `/mcp` in Claude Code > horey > Authenticate opens the Google login in the browser.
 
+### Google OAuth client in OpenBao
+
+Instead of passing the client ID and secret, the server can read the client JSON downloaded from the Google Cloud console
+from the local [OpenBao](../open_bao_api/README.md) on start. `google_oauth_open_bao_secret_path` set - the server reads
+`<open_bao_kv_mount>/<path>` and sets `google_oauth_client_id` and `google_oauth_client_secret` from its `web`
+(Web application client) or `installed` (Desktop app client) key, or from flat `client_id`/`client_secret` keys.
+OpenBao must be unsealed, a failed read fails the server start.
+
+Store the client JSON as is (its top level `web` key becomes the secret key) and create a read only token for the server:
+
+```bash
+cd open_bao_api
+export BAO_TOKEN=<root token>
+make put_secret_json SECRET_PATH=project_horey SECRET_FILE=/path/to/client_secret_horey.json
+make create_ro_token SECRET_PATH=project_horey   # prints the token, policy project_horey-ro
+```
+
+The token is periodic: renew it within the period (`bao token renew`), or create a new one.
+
+```bash
+cd mcp
+export HOREY_MCP_OPEN_BAO_TOKEN=<project_horey-ro token>
+echo '{"google_oauth_allowed_emails": ["user-horey@horey.com"]}' > /opt/horey/mcp/configurations/mcp_server_configuration.json
+make run_local HOREY_MCP_PUBLIC_URL=http://localhost:8090 \
+    HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH=project_horey
+```
+
+`make run` (docker) passes the same variables and configuration file to the container, with OpenBao at
+`http://host.docker.internal:8200`.
+
 ## Multiple configurations
 
 A package can have several configuration files: `<package_name>_configuration[_<suffix>].py|json`.
@@ -252,6 +297,25 @@ Put everything needed to tell the environments apart into the suffix, Claude cho
 * Each configuration gets its own API object. `infrastructure_api` creates an `AWSAccount` per configuration,
   with the configuration region, so environments in different regions are served by the same server.
 
+## Configuration files from AWS Secrets Manager
+
+`mcp_download_config_from_aws_secrets` downloads a secret string into the configurations directory as a package
+configuration file (0600), without returning the value into the conversation:
+
+```
+mcp_download_config_from_aws_secrets(secret_name="jenkins_api_configuration_dev.json", region="us-east-1")
+mcp_download_config_from_aws_secrets(secret_name="org-horey/jenkins", region="us-east-1",
+                                     file_name="jenkins_api_configuration_dev.json", overwrite=True)
+```
+
+* Exists when `horey.infrastructure_api` is installed: add `infrastructure_api` to `HOREY_MCP_PACKAGES`.
+  It does not need an `infrastructure_api` configuration file.
+* `file_name` default: the last segment of `secret_name`. A file name only, not a path.
+* An existing file is replaced only with `overwrite`. The package tools which already used a replaced
+  configuration keep its old values until the server restarts. A new file is served without a restart.
+* AWS credentials: the server environment (`make run` passes the `AWS_*` variables of the calling shell, ECS - the task
+  role, which needs `secretsmanager:GetSecretValue`).
+
 ## Run in docker
 
 ```bash
@@ -261,7 +325,8 @@ make claude_add
 ```
 
 * Only the packages in `HOREY_MCP_PACKAGES` (and their dependencies) are installed in the image.
-* `/opt/horey/mcp/configurations` on the host is mounted read-only into the container.
+* `/opt/horey/mcp/configurations` on the host is mounted into the container, writable for
+  [`mcp_download_config_from_aws_secrets`](#configuration-files-from-aws-secrets-manager).
 * The server is published on `127.0.0.1:8090` only. Without [Google OAuth](#google-oauth) it has no authentication:
   anything able to reach the port can call every tool with the configured credentials.
 

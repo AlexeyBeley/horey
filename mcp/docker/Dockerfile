@@ -70,7 +70,8 @@ RUN export HOREY_MCP_PYTHON="$(command -v python)" \
         bash -euo pipefail "${script_path}" || { echo "ERROR: MCP plugin script ${script_path} failed"; exit 1; }; \
     done
 
-# Packages' configuration files (<package_name>_configuration.py|json), mounted read-only at run time.
+# Packages' configuration files (<package_name>_configuration.py|json), mounted at run time.
+# Writable: mcp_download_config_from_aws_secrets downloads configuration files from AWS Secrets Manager.
 ENV HOREY_MCP_CONFIGURATIONS_DIR_PATH=/opt/horey/mcp/configurations
 ENV HOREY_MCP_HOST=0.0.0.0
 ENV HOREY_MCP_PORT=8080

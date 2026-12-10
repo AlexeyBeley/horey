@@ -3,45 +3,12 @@ MCP tools of horey.infrastructure_api SecretsAPI: AWS Secrets Manager secrets, r
 secrets_manager_region (default: region).
 """
 
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from horey.infrastructure_api.mcp_tools.base_mcp_tools import BaseMCPTools
 from horey.infrastructure_api.secrets_api import SecretsAPI
 from horey.infrastructure_api.secrets_api_configuration_policy import SecretsAPIConfigurationPolicy
-
-
-def write_private_file(file_path: Path, contents: str, overwrite: bool = False) -> None:
-    """
-    Write a file readable by its owner only (0600), atomically: a temporary file in the same directory,
-    created 0600, replaces the destination. The contents are never readable by others, even partially.
-
-    :param file_path: absolute path.
-    :param contents:
-    :param overwrite: replace an existing file.
-    :return:
-    """
-
-    if not file_path.is_absolute():
-        raise ValueError(f"Absolute file path expected: {file_path}")
-    if file_path.is_dir():
-        raise IsADirectoryError(f"{file_path} is a directory")
-    if file_path.exists() and not overwrite:
-        raise FileExistsError(f"{file_path} exists, pass overwrite=True to replace it")
-
-    file_path.parent.mkdir(parents=True, exist_ok=True)
-    file_descriptor, tmp_file_path = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.")
-    try:
-        with os.fdopen(file_descriptor, "w", encoding="utf-8") as file_handler:
-            file_handler.write(contents)
-            file_handler.flush()
-            os.fsync(file_handler.fileno())
-        os.replace(tmp_file_path, file_path)
-    except BaseException:
-        Path(tmp_file_path).unlink(missing_ok=True)
-        raise
 
 
 class SecretsAPIMCPTools(BaseMCPTools):
@@ -93,7 +60,6 @@ class SecretsAPIMCPTools(BaseMCPTools):
                 raise FileExistsError(f"{destination} exists, pass overwrite=True to replace it")
 
             api = self.secrets_api(configuration_name, region)
-            contents = api.get_secret(secret_name)
-            write_private_file(destination, contents, overwrite=overwrite)
+            api.download_secret_file(secret_name, destination, overwrite=overwrite)
             return {"secret_name": secret_name, "region": api.region.region_mark, "file_path": str(destination),
                     "size_bytes": destination.stat().st_size}
