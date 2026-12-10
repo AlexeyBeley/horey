@@ -3,6 +3,7 @@ MCP tools of the horey.mcp package itself. Loaded like any other horey package's
 """
 
 import importlib.util
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,25 @@ def register_mcp_tools(registry: MCPToolsRegistry) -> None:
     # e.g. HOREY_MCP_PACKAGES="infrastructure_api".
     if importlib.util.find_spec("horey.infrastructure_api") is not None:
         register_download_config_from_aws_secrets(registry)
+
+
+def strip_configuration_prefix(name: str, package_names: list[str]) -> str:
+    """
+    Drop the prefix before <package_name>_configuration, e.g. org_horey_jenkins_api_configuration_dev.json ->
+    jenkins_api_configuration_dev.json. The prefix ends with "_". Several packages match (e.g. "api" and
+    "jenkins_api") - the longest package name wins. No package matches - the name is returned as is.
+
+    :param name: file name.
+    :param package_names: e.g. ["jenkins_api", "github_api"]
+    :return:
+    """
+
+    extensions = "|".join(re.escape(extension) for extension in MCPToolsRegistry.CONFIGURATION_FILE_EXTENSIONS)
+    for package_name in sorted(package_names, key=len, reverse=True):
+        match = re.search(rf"(?:^|_)({re.escape(package_name)}_configuration(?:_[^/]*)?(?:{extensions}))$", name)
+        if match:
+            return match.group(1)
+    return name
 
 
 def register_download_config_from_aws_secrets(registry: MCPToolsRegistry) -> None:
@@ -61,14 +81,17 @@ def register_download_config_from_aws_secrets(registry: MCPToolsRegistry) -> Non
         Download a configuration file from an AWS Secrets Manager secret string into the MCP server configurations
         directory, readable by its owner only (0600). The value is not returned.
         file_name: <package_name>_configuration[_<suffix>].py|json to be used by the package tools, e.g.
-        jenkins_api_configuration_dev.json. Default: the last segment of secret_name.
+        jenkins_api_configuration_dev.json. Default: the last segment of secret_name without the prefix before
+        <package_name>_configuration of a loaded package, e.g. secret org_horey_jenkins_api_configuration.json
+        is saved as jenkins_api_configuration.json.
         An existing file is replaced only with overwrite; the package tools that already used it keep the old values
         until the server restarts. AWS credentials: the server environment (variables, profile or role).
         """
         if registry.configurations_dir_path is None:
             raise ValueError("The MCP server has no configurations directory")
 
-        name = file_name or secret_name.rstrip("/").rsplit("/", 1)[-1]
+        name = file_name or strip_configuration_prefix(secret_name.rstrip("/").rsplit("/", 1)[-1],
+                                                       list(registry.loaded_packages))
         if not name or Path(name).name != name or name in (".", "..") or name.startswith("."):
             raise ValueError(f"File name expected, not a path: {name!r}")
 

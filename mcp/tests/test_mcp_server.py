@@ -28,6 +28,7 @@ from horey.mcp.mcp_plugins_installer import MCPPluginsInstaller
 from horey.mcp.mcp_server import HoreyMCPServer
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
 from horey.mcp.mcp_tools_loader import MCPToolsLoader
+from horey.mcp.mcp_tools import strip_configuration_prefix
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 from horey.open_bao_api.open_bao_api import OpenBaoAPI
 
@@ -796,7 +797,8 @@ def fixture_secret_requests(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, 
     from horey.aws_api.aws_api import AWSAPI
 
     secrets = {"jenkins_api_configuration_dev_horey.json": '{"host": "horey.com"}',
-               "org-horey/github_api_configuration.json": '{"org": "org-horey"}'}
+               "org-horey/github_api_configuration.json": '{"org": "org-horey"}',
+               "org-horey/project_horey_jenkins_api_configuration_dev.json": '{"host": "dev.horey.com"}'}
     requests: list[tuple[str, str]] = []
 
     def get_secret_value(_self: Any, secret_name: str, region: Any = None, ignore_missing: bool = False) -> str:
@@ -881,3 +883,31 @@ def test_download_config_from_aws_secrets_annotations(tmp_path: Path) -> None:
     annotations = tools["mcp_download_config_from_aws_secrets"].annotations
     assert annotations.read_only_hint is False
     assert annotations.destructive_hint is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name, expected", [
+    ("project_horey_jenkins_api_configuration.json", "jenkins_api_configuration.json"),
+    ("project_horey_jenkins_api_configuration_dev.py", "jenkins_api_configuration_dev.py"),
+    ("jenkins_api_configuration.json", "jenkins_api_configuration.json"),
+    ("project_horey_github_api_configuration.json", "github_api_configuration.json"),
+    # The prefix must end with "_": "horeyjenkins_api" is not jenkins_api.
+    ("horeyjenkins_api_configuration.json", "horeyjenkins_api_configuration.json"),
+    ("project_horey_slack_api_configuration.json", "project_horey_slack_api_configuration.json"),
+    ("project_horey_jenkins_api_configuration.txt", "project_horey_jenkins_api_configuration.txt"),
+])
+def test_strip_configuration_prefix(name: str, expected: str) -> None:
+    assert strip_configuration_prefix(name, ["jenkins_api", "github_api"]) == expected
+
+
+@pytest.mark.unit
+def test_download_config_from_aws_secrets_strips_prefix(tmp_path: Path, secret_requests: list[tuple[str, str]]) -> None:
+    server = make_server(tmp_path, packages="mcp")
+    server.load_tools()
+    server.loader.loaded_packages["jenkins_api"] = ["jenkins_api_list_jobs"]
+
+    ret = call_download_config(server, {"secret_name": "org-horey/project_horey_jenkins_api_configuration_dev.json",
+                                        "region": "us-west-2"})
+    assert ret["file_name"] == "jenkins_api_configuration_dev.json"
+    assert (tmp_path / "jenkins_api_configuration_dev.json").read_text() == '{"host": "dev.horey.com"}'
+    assert secret_requests == [("org-horey/project_horey_jenkins_api_configuration_dev.json", "us-west-2")]

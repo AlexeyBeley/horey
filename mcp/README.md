@@ -310,7 +310,9 @@ mcp_download_config_from_aws_secrets(secret_name="org-horey/jenkins", region="us
 
 * Exists when `horey.infrastructure_api` is installed: add `infrastructure_api` to `HOREY_MCP_PACKAGES`.
   It does not need an `infrastructure_api` configuration file.
-* `file_name` default: the last segment of `secret_name`. A file name only, not a path.
+* `file_name` default: the last segment of `secret_name` without the prefix before `<package_name>_configuration`
+  of a loaded package, e.g. secret `project_horey_jenkins_api_configuration.json` is saved as
+  `jenkins_api_configuration.json`. A file name only, not a path.
 * An existing file is replaced only with `overwrite`. The package tools which already used a replaced
   configuration keep its old values until the server restarts. A new file is served without a restart.
 * AWS credentials: the server environment (`make run` passes the `AWS_*` variables of the calling shell, ECS - the task
