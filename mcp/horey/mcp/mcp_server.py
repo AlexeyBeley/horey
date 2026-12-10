@@ -16,6 +16,8 @@ from horey.mcp.google_oauth_provider import GoogleOAuthProvider
 from horey.mcp.mcp_plugins_installer import MCPPluginsInstaller
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
 from horey.mcp.mcp_tools_loader import MCPToolsLoader
+from horey.open_bao_api.open_bao_api import OpenBaoAPI
+from horey.open_bao_api.open_bao_api_configuration_policy import OpenBaoAPIConfigurationPolicy
 
 logger = get_logger()
 
@@ -39,6 +41,7 @@ class HoreyMCPServer:
 
     def __init__(self, configuration: MCPServerConfigurationPolicy | None = None) -> None:
         self.configuration: MCPServerConfigurationPolicy = configuration or MCPServerConfigurationPolicy()
+        self.load_google_oauth_client_from_open_bao()
         self.oauth_provider: GoogleOAuthProvider | None = None
         auth_kwargs = {}
         if self.configuration.google_oauth_client_id:
@@ -54,6 +57,41 @@ class HoreyMCPServer:
             # Custom routes are not behind the authentication: Google redirects the browser here.
             self.mcp_server.custom_route(GoogleOAuthProvider.CALLBACK_PATH, methods=["GET"],
                                          include_in_schema=False)(self.oauth_provider.handle_google_callback)
+
+    def load_google_oauth_client_from_open_bao(self) -> None:
+        """
+        Set google_oauth_client_id and google_oauth_client_secret from the Google OAuth client JSON
+        stored in OpenBao at google_oauth_open_bao_secret_path. Not set - nothing is read.
+
+        The JSON downloaded from the Google Cloud console nests the client under "web" (Web application)
+        or "installed" (Desktop app), a flat {"client_id": ..., "client_secret": ...} works too.
+
+        :return:
+        """
+
+        path = self.configuration.google_oauth_open_bao_secret_path
+        if not path:
+            return
+        if not self.configuration.open_bao_token:
+            raise ValueError("open_bao_token must be set when google_oauth_open_bao_secret_path is set")
+
+        open_bao_configuration = OpenBaoAPIConfigurationPolicy()
+        open_bao_configuration.address = self.configuration.open_bao_address
+        open_bao_configuration.token = self.configuration.open_bao_token
+        open_bao_configuration.kv_mount = self.configuration.open_bao_kv_mount
+        secret = OpenBaoAPI(open_bao_configuration).get_kv_secret(path)
+
+        client = secret.get("web") or secret.get("installed") or secret
+        if not isinstance(client, dict) or not client.get("client_id") or not client.get("client_secret"):
+            raise ValueError(f"OpenBao secret '{path}' is not a Google OAuth client: expected keys "
+                             f"'web' or 'installed' holding client_id and client_secret, found keys {sorted(secret)}")
+        if "installed" in secret:
+            logger.warning("The Google OAuth client is a Desktop app client: create a Web application client, "
+                           f"with the redirect URI <public_url>{GoogleOAuthProvider.CALLBACK_PATH}")
+
+        self.configuration.google_oauth_client_id = client["client_id"]
+        self.configuration.google_oauth_client_secret = client["client_secret"]
+        logger.info(f"Google OAuth client loaded from OpenBao secret '{path}'")
 
     def generate_auth_settings(self) -> AuthSettings:
         """

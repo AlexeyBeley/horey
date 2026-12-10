@@ -34,15 +34,34 @@ build:
 # AWS credentials passed through from the calling shell; the ones not set there stay unset in the container.
 MCP_AWS_ENV_VARS := AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_REGION AWS_DEFAULT_REGION
 
-# Published on 127.0.0.1 only: the server has no authentication.
+# Server configuration file in the configurations directory, loaded when it exists, e.g.
+# {"google_oauth_allowed_emails": ["user-horey@horey.com"]}. HOREY_MCP_* environment variables override it.
+MCP_SERVER_CONFIGURATION_FILE_NAME ?= mcp_server_configuration.json
+MCP_SERVER_CONFIGURATION_ARGS = $(if $(wildcard ${MCP_CONFIGURATIONS_DIR_PATH}/${MCP_SERVER_CONFIGURATION_FILE_NAME}),\
+	--configuration_file_path $(1)/${MCP_SERVER_CONFIGURATION_FILE_NAME})
+
+# Google OAuth settings passed through from the calling shell or the make command line, see README.md "Google OAuth", e.g.
+# make run HOREY_MCP_PUBLIC_URL=http://localhost:8090 HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH=project_horey \
+#     HOREY_MCP_OPEN_BAO_TOKEN=...
+# The allowed emails come from the server configuration file.
+MCP_OAUTH_ENV_VARS := HOREY_MCP_PUBLIC_URL HOREY_MCP_GOOGLE_OAUTH_CLIENT_ID HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET \
+	HOREY_MCP_GOOGLE_OAUTH_ALLOWED_DOMAINS \
+	HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH HOREY_MCP_OPEN_BAO_TOKEN HOREY_MCP_OPEN_BAO_KV_MOUNT
+# OpenBao running on the host (open_bao_api/Makefile), as seen from the container: 127.0.0.1 is the container itself.
+MCP_DOCKER_OPEN_BAO_ADDRESS ?= http://host.docker.internal:8200
+
+# Published on 127.0.0.1 only: without Google OAuth the server has no authentication.
+# The configurations directory is writable: mcp_download_config_from_aws_secrets writes to it.
 run: build
 	mkdir -p ${MCP_CONFIGURATIONS_DIR_PATH} &&\
 	docker rm -f ${MCP_CONTAINER_NAME} 2>/dev/null || true &&\
 	docker run -d --name ${MCP_CONTAINER_NAME} \
 		-p 127.0.0.1:${MCP_PORT}:8080 \
-		-v ${MCP_CONFIGURATIONS_DIR_PATH}:/opt/horey/mcp/configurations:ro \
+		-v ${MCP_CONFIGURATIONS_DIR_PATH}:/opt/horey/mcp/configurations \
 		$(foreach var,${MCP_AWS_ENV_VARS},-e ${var}) \
-		${MCP_IMAGE}
+		$(foreach var,${MCP_OAUTH_ENV_VARS},-e ${var}) \
+		-e HOREY_MCP_OPEN_BAO_ADDRESS=${MCP_DOCKER_OPEN_BAO_ADDRESS} \
+		${MCP_IMAGE} $(call MCP_SERVER_CONFIGURATION_ARGS,/opt/horey/mcp/configurations)
 
 stop:
 	docker rm -f ${MCP_CONTAINER_NAME}
@@ -59,4 +78,4 @@ run_local:
 	source ${VENV_DIR}/bin/activate &&\
 	HOREY_MCP_PORT=${MCP_PORT} HOREY_MCP_CONFIGURATIONS_DIR_PATH=${MCP_CONFIGURATIONS_DIR_PATH} HOREY_MCP_PACKAGES="${HOREY_MCP_PACKAGES}" \
 	HOREY_MCP_PLUGIN_SOURCES="$(shell echo ${HOREY_MCP_PLUGIN_SOURCES} | tr ' ' ',')" \
-	python -m horey.mcp.mcp_server
+	python -m horey.mcp.mcp_server $(call MCP_SERVER_CONFIGURATION_ARGS,$(patsubst %/,%,${MCP_CONFIGURATIONS_DIR_PATH}))

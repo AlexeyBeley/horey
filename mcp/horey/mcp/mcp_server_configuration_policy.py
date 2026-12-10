@@ -32,6 +32,10 @@ class MCPServerConfigurationPolicy(ConfigurationPolicy):
         self._google_oauth_client_secret: str | None = None
         self._google_oauth_allowed_emails: list[str] | None = None
         self._google_oauth_allowed_domains: list[str] | None = None
+        self._google_oauth_open_bao_secret_path: str | None = None
+        self._open_bao_address: str = "http://127.0.0.1:8200"
+        self._open_bao_token: str | None = None
+        self._open_bao_kv_mount: str = "secret"
         self._access_token_ttl_seconds: int = 3600
         self._refresh_token_ttl_seconds: int = 30 * 24 * 3600
 
@@ -192,6 +196,57 @@ class MCPServerConfigurationPolicy(ConfigurationPolicy):
     @google_oauth_allowed_domains.setter
     def google_oauth_allowed_domains(self, value: list[str] | str | None) -> None:
         self._google_oauth_allowed_domains = self._to_list(value) or None
+
+    @property
+    def google_oauth_open_bao_secret_path(self) -> str | None:
+        """
+        OpenBao KV v2 path of the Google OAuth client JSON (as downloaded from the Google Cloud console),
+        e.g. "project_horey". Set - google_oauth_client_id and google_oauth_client_secret are read from it.
+
+        :return:
+        """
+
+        return self._google_oauth_open_bao_secret_path
+
+    @google_oauth_open_bao_secret_path.setter
+    def google_oauth_open_bao_secret_path(self, value: str | None) -> None:
+        self._google_oauth_open_bao_secret_path = value or None
+
+    @property
+    def open_bao_address(self) -> str:
+        """
+        OpenBao API address, e.g. http://127.0.0.1:8200, or http://host.docker.internal:8200 from a container.
+
+        :return:
+        """
+
+        return self._open_bao_address
+
+    @open_bao_address.setter
+    def open_bao_address(self, value: str) -> None:
+        self._open_bao_address = value
+
+    @property
+    def open_bao_token(self) -> str | None:
+        """
+        OpenBao token with a read only policy on google_oauth_open_bao_secret_path.
+
+        :return:
+        """
+
+        return self._open_bao_token
+
+    @open_bao_token.setter
+    def open_bao_token(self, value: str | None) -> None:
+        self._open_bao_token = value or None
+
+    @property
+    def open_bao_kv_mount(self) -> str:
+        return self._open_bao_kv_mount
+
+    @open_bao_kv_mount.setter
+    def open_bao_kv_mount(self, value: str) -> None:
+        self._open_bao_kv_mount = value
 
     @property
     def access_token_ttl_seconds(self) -> int:

@@ -9,6 +9,7 @@ import hashlib
 import json
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -28,6 +29,7 @@ from horey.mcp.mcp_server import HoreyMCPServer
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
 from horey.mcp.mcp_tools_loader import MCPToolsLoader
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
+from horey.open_bao_api.open_bao_api import OpenBaoAPI
 
 if TYPE_CHECKING:
     from starlette.testclient import TestClient
@@ -82,7 +84,7 @@ def test_load_tools(fake_package: Path) -> None:
     server = make_server(fake_package)
     loaded = server.load_tools()
     assert loaded["horey_fake_api"] == ["horey_fake_api_get_status"]
-    assert loaded["mcp"] == ["mcp_list_packages"]
+    assert loaded["mcp"] == ["mcp_list_packages", "mcp_download_config_from_aws_secrets"]
 
     tool_names = [tool.name for tool in asyncio.run(server.mcp_server.list_tools())]
     assert "horey_fake_api_get_status" in tool_names
@@ -710,3 +712,172 @@ def test_oauth_configuration_from_environ(monkeypatch: pytest.MonkeyPatch) -> No
     assert configuration.public_url == "https://mcp.horey.com"
     assert configuration.google_oauth_allowed_domains == ["horey.com", "org-horey.com"]
     assert configuration.access_token_ttl_seconds == 60
+
+
+@pytest.mark.unit
+def test_oauth_configuration_from_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file_path = tmp_path / "mcp_server_configuration.json"
+    file_path.write_text(json.dumps({"google_oauth_allowed_emails": ["user-horey@horey.com", "user2-horey@horey.com"],
+                                     "public_url": "https://mcp.horey.com"}))
+    monkeypatch.setenv("HOREY_MCP_PUBLIC_URL", "http://localhost:8090")
+    configuration = MCPServerConfigurationPolicy()
+    configuration.configuration_file_full_path = str(file_path)
+    configuration.init_from_file()
+    configuration.init_from_environ()
+    assert configuration.google_oauth_allowed_emails == ["user-horey@horey.com", "user2-horey@horey.com"]
+    assert configuration.public_url == "http://localhost:8090"
+
+
+# Google OAuth client from OpenBao
+
+def make_open_bao_server(configurations_dir_path: Path, monkeypatch: pytest.MonkeyPatch,
+                         secret: dict[str, Any]) -> tuple[HoreyMCPServer, list[str]]:
+    """
+    OAuth server whose Google client is read from a mocked OpenBao secret.
+
+    :return: the server, the requested OpenBao paths
+    """
+
+    requested_paths: list[str] = []
+
+    def fake_get_kv_secret(_self: OpenBaoAPI, path: str) -> dict[str, Any]:
+        assert _self.configuration.token == "token-horey"
+        requested_paths.append(path)
+        return secret
+
+    monkeypatch.setattr(OpenBaoAPI, "get_kv_secret", fake_get_kv_secret)
+    server = make_oauth_server(configurations_dir_path, google_oauth_client_id=None,
+                               google_oauth_client_secret=None,
+                               google_oauth_open_bao_secret_path="project_horey",
+                               open_bao_token="token-horey")
+    return server, requested_paths
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("client_type", ["web", "installed", None])
+def test_google_oauth_client_from_open_bao(fake_package: Path, monkeypatch: pytest.MonkeyPatch,
+                                           client_type: str | None) -> None:
+    client = {"client_id": GOOGLE_CLIENT_ID, "client_secret": "secret-horey", "project_id": "project-horey"}
+    secret = {client_type: client} if client_type else client
+    server, requested_paths = make_open_bao_server(fake_package, monkeypatch, secret)
+    assert requested_paths == ["project_horey"]
+    assert server.configuration.google_oauth_client_id == GOOGLE_CLIENT_ID
+    assert server.configuration.google_oauth_client_secret == "secret-horey"
+    assert server.oauth_provider is not None
+
+
+@pytest.mark.unit
+def test_google_oauth_client_from_open_bao_invalid_secret(fake_package: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="not a Google OAuth client") as error_info:
+        make_open_bao_server(fake_package, monkeypatch, {"web": {"client_id": GOOGLE_CLIENT_ID}})
+    assert "secret-horey" not in str(error_info.value)
+
+
+@pytest.mark.unit
+def test_google_oauth_open_bao_requires_token(fake_package: Path) -> None:
+    with pytest.raises(ValueError, match="open_bao_token"):
+        make_oauth_server(fake_package, google_oauth_client_id=None, google_oauth_client_secret=None,
+                          google_oauth_open_bao_secret_path="project_horey")
+
+
+@pytest.mark.unit
+def test_no_open_bao_by_default(fake_package: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_get_kv_secret(_self: OpenBaoAPI, _path: str) -> dict[str, Any]:
+        raise AssertionError("OpenBao must not be called")
+
+    monkeypatch.setattr(OpenBaoAPI, "get_kv_secret", fail_get_kv_secret)
+    assert make_server(fake_package, packages="horey_fake_api").oauth_provider is None
+
+
+@pytest.fixture(name="secret_requests")
+def fixture_secret_requests(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    # pylint: disable= import-outside-toplevel
+    from horey.aws_api.aws_api import AWSAPI
+
+    secrets = {"jenkins_api_configuration_dev_horey.json": '{"host": "horey.com"}',
+               "org-horey/github_api_configuration.json": '{"org": "org-horey"}'}
+    requests: list[tuple[str, str]] = []
+
+    def get_secret_value(_self: Any, secret_name: str, region: Any = None, ignore_missing: bool = False) -> str:
+        assert not ignore_missing
+        requests.append((secret_name, region.region_mark))
+        if secret_name not in secrets:
+            raise RuntimeError(f"ResourceNotFoundException: {secret_name}")
+        return secrets[secret_name]
+
+    monkeypatch.setattr(AWSAPI, "get_secret_value", get_secret_value)
+    return requests
+
+
+def call_download_config(server: HoreyMCPServer, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = asyncio.run(server.mcp_server.call_tool("mcp_download_config_from_aws_secrets", arguments))
+    assert isinstance(result, CallToolResult)
+    assert not result.is_error
+    assert result.structured_content is not None
+    return result.structured_content
+
+
+@pytest.mark.unit
+def test_download_config_from_aws_secrets(tmp_path: Path, secret_requests: list[tuple[str, str]]) -> None:
+    server = make_server(tmp_path, packages="mcp")
+    server.load_tools()
+
+    ret = call_download_config(server, {"secret_name": "jenkins_api_configuration_dev_horey.json",
+                                        "region": "us-west-2"})
+    file_path = tmp_path / "jenkins_api_configuration_dev_horey.json"
+    assert ret == {"secret_name": "jenkins_api_configuration_dev_horey.json", "region": "us-west-2",
+                   "file_name": file_path.name, "file_path": str(file_path),
+                   "size_bytes": len('{"host": "horey.com"}')}
+    assert file_path.read_text() == '{"host": "horey.com"}'
+    assert stat.S_IMODE(file_path.stat().st_mode) == 0o600
+
+    ret = call_download_config(server, {"secret_name": "org-horey/github_api_configuration.json",
+                                        "region": "eu-west-1", "file_name": "github_api_configuration_horey.json"})
+    assert ret["file_name"] == "github_api_configuration_horey.json"
+    assert secret_requests == [("jenkins_api_configuration_dev_horey.json", "us-west-2"),
+                               ("org-horey/github_api_configuration.json", "eu-west-1")]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["github_api_configuration_horey.json",
+                                                                "jenkins_api_configuration_dev_horey.json"]
+
+
+@pytest.mark.unit
+def test_download_config_from_aws_secrets_does_not_overwrite(tmp_path: Path,
+                                                             secret_requests: list[tuple[str, str]]) -> None:
+    server = make_server(tmp_path, packages="mcp")
+    server.load_tools()
+    file_path = tmp_path / "jenkins_api_configuration_dev_horey.json"
+    file_path.write_text("{}")
+    arguments: dict[str, Any] = {"secret_name": file_path.name, "region": "us-west-2"}
+
+    with pytest.raises(ToolError, match="exists in the configurations directory, pass overwrite=True"):
+        asyncio.run(server.mcp_server.call_tool("mcp_download_config_from_aws_secrets", arguments))
+    assert file_path.read_text() == "{}"
+    assert not secret_requests
+
+    call_download_config(server, {**arguments, "overwrite": True})
+    assert file_path.read_text() == '{"host": "horey.com"}'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("file_name", ["../jenkins_api_configuration.json", "/tmp/horey.json", ".", "..",
+                                       ".hidden_horey.json"])
+def test_download_config_from_aws_secrets_rejects_paths(tmp_path: Path, secret_requests: list[tuple[str, str]],
+                                                        file_name: str) -> None:
+    server = make_server(tmp_path, packages="mcp")
+    server.load_tools()
+    with pytest.raises(ToolError, match="File name expected"):
+        asyncio.run(server.mcp_server.call_tool("mcp_download_config_from_aws_secrets", {
+            "secret_name": "jenkins_api_configuration_dev_horey.json", "region": "us-west-2", "file_name": file_name}))
+    assert not secret_requests
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.unit
+def test_download_config_from_aws_secrets_annotations(tmp_path: Path) -> None:
+    server = make_server(tmp_path, packages="mcp")
+    server.load_tools()
+    tools = {tool.name: tool for tool in asyncio.run(server.mcp_server.list_tools())}
+    annotations = tools["mcp_download_config_from_aws_secrets"].annotations
+    assert annotations.read_only_hint is False
+    assert annotations.destructive_hint is True
