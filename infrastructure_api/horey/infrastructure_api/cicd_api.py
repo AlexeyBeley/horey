@@ -701,11 +701,15 @@ class CICDAPI:
 
         return volumes, mount_points
 
-    def provision_master_efs_access_point(self, efs_id, access_point_name):
+    def provision_master_efs_access_point(self, efs_id, access_point_name, root_directory_path="/"):
         """
         Provisions an EFS access point.
 
         :param efs_id: File system ID
+        :param access_point_name:
+        :param root_directory_path: file system directory exposed as the access point root, e.g. "/configurations".
+            Created owned by 1000:1000 when missing. An access point root can not be changed: an existing
+            access point with another root raises, dispose it to recreate.
         :return:
 
         """
@@ -715,7 +719,7 @@ class CICDAPI:
         efs_access_point.file_system_id = efs_id
         efs_access_point.posix_user = {"Uid": 1000, "Gid": 1000}
         efs_access_point.root_directory = {
-            "Path": "/",
+            "Path": root_directory_path,
             "CreationInfo": {
                 "OwnerUid": 1000,
                 "OwnerGid": 1000,
@@ -725,6 +729,12 @@ class CICDAPI:
         efs_access_point.tags = self.environment_api.configuration.tags
         efs_access_point.tags = [{"Key": "Name", "Value": access_point_name}]
         self.environment_api.aws_api.efs_client.provision_access_point(efs_access_point)
+        current_root_directory_path = (efs_access_point.root_directory or {}).get("Path")
+        if current_root_directory_path != root_directory_path:
+            raise ValueError(f"EFS access point '{access_point_name}' root directory is "
+                             f"'{current_root_directory_path}', expected '{root_directory_path}': "
+                             f"an access point root can not be changed, "
+                             f"dispose the access point to recreate it")
         return efs_access_point
 
     def provision_master_efs_file_system(self, file_system_name):

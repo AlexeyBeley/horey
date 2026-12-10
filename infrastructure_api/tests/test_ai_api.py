@@ -3,6 +3,7 @@ Testing horey.infrastructure_api AIAPI, AWS mocked.
 """
 
 from pathlib import Path
+from typing import Any
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -10,6 +11,7 @@ import pytest
 
 from horey.infrastructure_api.ai_api import AIAPI
 from horey.infrastructure_api.ai_api_configuration_policy import AIAPIConfigurationPolicy
+from horey.infrastructure_api.cicd_api import CICDAPI
 
 # pylint: disable= missing-function-docstring
 
@@ -146,6 +148,9 @@ def test_provision_ecs_mcp() -> None:
     cicd_api.dns_api.provision_record.assert_called_once_with(
         DNS_ADDRESS, "alb.horey.com", cicd_api.dns_api.find_appropriate_hosted_zone.return_value)
     cicd_api.provision_master_efs_file_system.assert_called_once_with("fs_dev-horey-mcp")
+    cicd_api.provision_master_efs_access_point.assert_called_once_with(
+        cicd_api.provision_master_efs_file_system.return_value.id, "acp_dev-horey-mcp",
+        root_directory_path="/configurations")
     cicd_api.ec2_api.get_security_group.assert_called_once_with("sg_dev-horey-mcp")
     assert cicd_api.ec2_api.security_group_add_rule.call_args.kwargs == {
         "source_group": ecs_api.provision_service_security_group.return_value, "port_range": (2049, 2049)}
@@ -240,3 +245,42 @@ def test_provision_ecs_mcp_google_oauth() -> None:
     assert policies[0].document["Statement"][0]["Resource"] == [f"{secret_arn}-*"]
     assert task_definition.container_definitions[0]["secrets"] == [
         {"name": "HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET", "valueFrom": secret_arn}]
+
+
+def make_efs_access_point_cicd_api(existing_root_directory_path: str | None) -> SimpleNamespace:
+    """
+    CICDAPI self for provision_master_efs_access_point: the EFS client creates the access point, or finds
+    an existing one with existing_root_directory_path.
+    """
+
+    def provision_access_point(access_point: Any) -> bool:
+        if existing_root_directory_path is not None:
+            access_point.root_directory = {"Path": existing_root_directory_path}
+        return True
+
+    efs_client = SimpleNamespace(provision_access_point=provision_access_point)
+    environment_api = SimpleNamespace(region="us-west-2", configuration=SimpleNamespace(tags=[]),
+                                      aws_api=SimpleNamespace(efs_client=efs_client))
+    return SimpleNamespace(environment_api=environment_api)
+
+
+@pytest.mark.unit
+def test_provision_master_efs_access_point_root_directory() -> None:
+    cicd_api = make_efs_access_point_cicd_api(None)
+    access_point = CICDAPI.provision_master_efs_access_point(cicd_api, "fs-horey", "acp-horey")
+    assert access_point.root_directory["Path"] == "/"
+    access_point = CICDAPI.provision_master_efs_access_point(cicd_api, "fs-horey", "acp-horey",
+                                                             root_directory_path="/configurations")
+    assert access_point.root_directory == {"Path": "/configurations",
+                                           "CreationInfo": {"OwnerUid": 1000, "OwnerGid": 1000, "Permissions": "755"}}
+    assert access_point.file_system_id == "fs-horey"
+
+
+@pytest.mark.unit
+def test_provision_master_efs_access_point_existing_root_directory_differs() -> None:
+    cicd_api = make_efs_access_point_cicd_api("/")
+    with pytest.raises(ValueError, match="root directory is '/', expected '/configurations'"):
+        CICDAPI.provision_master_efs_access_point(cicd_api, "fs-horey", "acp-horey",
+                                                  root_directory_path="/configurations")
+    access_point = CICDAPI.provision_master_efs_access_point(cicd_api, "fs-horey", "acp-horey")
+    assert access_point.root_directory == {"Path": "/"}

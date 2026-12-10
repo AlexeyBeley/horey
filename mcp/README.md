@@ -362,7 +362,8 @@ ai_api.provision_ecs_mcp("mcp", task_role_policies=[...])
   the execution role may read it) and `mcp_google_oauth_allowed_emails` and/or `mcp_google_oauth_allowed_domains`.
   `public_url` is `https://mcp.<private hosted zone>`, the Google redirect URI
   `https://mcp.<private hosted zone>/oauth/google/callback`.
-* `/opt/horey/mcp/configurations` is an EFS volume (`fs_<level>-<name>-mcp`): put the package configuration files
+* `/opt/horey/mcp/configurations` is the `/configurations` directory of an EFS volume (`fs_<level>-<name>-mcp`),
+  through the access point `acp_<level>-<name>-mcp`: put the package configuration files
   there, e.g. with `aws ecs execute-command`. Files added later are served without a restart.
 * The tools access AWS with the task role `role_<level>_mcp`: `task_role_policies` and
   `task_role_managed_policies_arns`. Default - ECS exec only, AWS tools get AccessDenied.

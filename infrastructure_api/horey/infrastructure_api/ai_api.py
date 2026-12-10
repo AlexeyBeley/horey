@@ -34,6 +34,8 @@ class AIAPI:
     MCP_HEALTH_CHECK_PATH = "/health"
     MCP_STREAMABLE_HTTP_PATH = "/mcp"
     MCP_CONFIGURATIONS_DIR_PATH = "/opt/horey/mcp/configurations"
+    # The configurations EFS directory mounted as MCP_CONFIGURATIONS_DIR_PATH: the access point root.
+    MCP_EFS_CONFIGURATIONS_DIR_PATH = "/configurations"
     MCP_PLUGIN_SCRIPTS_DIR_NAME = "plugin_scripts"
     MCP_BASE_IMAGE = "python:3.14-slim-trixie"
 
@@ -254,6 +256,8 @@ class AIAPI:
     def provision_mcp_efs(self):
         """
         EFS file system holding the MCP server configuration files, mounted in all the private subnets.
+        The container sees its MCP_EFS_CONFIGURATIONS_DIR_PATH directory (the access point root), not the file
+        system root.
 
         :return: volumes, mount points
         """
@@ -262,8 +266,9 @@ class AIAPI:
         efs_security_group = self.cicd_api.ec2_api.provision_security_group(
             name=self.configuration.mcp_efs_security_group_name)
         file_system = self.cicd_api.provision_master_efs_file_system(self.configuration.mcp_efs_file_system_name)
-        access_point = self.cicd_api.provision_master_efs_access_point(file_system.id,
-                                                                       self.configuration.mcp_efs_access_point_name)
+        access_point = self.cicd_api.provision_master_efs_access_point(
+            file_system.id, self.configuration.mcp_efs_access_point_name,
+            root_directory_path=self.MCP_EFS_CONFIGURATIONS_DIR_PATH)
         self.cicd_api.provision_efs_mount_targets(file_system.id, efs_security_group.id)
         return self.cicd_api.generate_jenkins_master_volume_and_mount_configuration(file_system, access_point,
                                                                                     self.MCP_CONFIGURATIONS_DIR_PATH)
