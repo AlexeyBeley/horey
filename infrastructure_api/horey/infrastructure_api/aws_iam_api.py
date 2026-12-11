@@ -245,3 +245,124 @@ class AWSIAMAPI:
             slug = slug.replace(replace_me, "-")
         slug = slug.strip("-").strip("_")
         return slug
+
+    MANAGED_POLICY_MAX_SIZE = 6144
+
+    def generate_role_managed_policies(self, role: IamRole, statement: dict, policies=None):
+        """
+        Add statement to the first role managed policy with enough free space.
+        If none fits (or no policies were passed) - generate a new one.
+
+        :param role: Role the policies are attached to. Used to name new policies.
+        :param statement: Policy statement dict, e.g. {"Effect": "Allow", "Action": [...], "Resource": [...]}
+        :param policies: Existing role managed policies (IamPolicy).
+        :return: List of changed or newly generated policies.
+        """
+
+        policies = policies or []
+
+        # First try to merge into a matching statement in any policy, then append to the first one with free space.
+        for merge_only in [True, False]:
+            for policy in policies:
+                new_document = self.get_policy_document_dict(policy)
+                if not self.add_statement_to_document(new_document, statement, merge_only=merge_only):
+                    continue
+                if self.get_policy_document_size(new_document) < self.MANAGED_POLICY_MAX_SIZE:
+                    policy.document = new_document
+                    return [policy]
+
+        new_document = {"Version": "2012-10-17", "Statement": [copy.deepcopy(statement)]}
+        if self.get_policy_document_size(new_document) >= self.MANAGED_POLICY_MAX_SIZE:
+            raise ValueError(f"Statement is too big for a single managed policy: {statement}")
+
+        existing_names = {policy.name for policy in policies}
+        index = 0
+        pol_name = f"pol_{role.name.removeprefix("role_")}_{index}"
+        while pol_name in existing_names:
+            index += 1
+            pol_name = f"pol_{role.name.removeprefix("role_")}_{index}"
+
+        policy = IamPolicy({})
+        policy.name = pol_name
+        policy.description = policy.name
+        policy.path = self.environment_api.configuration.iam_path
+        policy.document = new_document
+        policy.tags = copy.deepcopy(self.environment_api.configuration.tags)
+        policy.tags.append({
+            "Key": "Name",
+            "Value": policy.name
+        })
+        return [policy]
+
+    STATEMENT_AGGREGATION_KEYS = ["Effect", "Principal", "NotPrincipal", "Condition", "Resource", "NotResource"]
+
+    @staticmethod
+    def add_statement_to_document(document: dict, statement: dict, merge_only=False):
+        """
+        Add statement to the document. If the document has a statement with the same
+        Effect, Principal, Condition and Resource - merge the actions into it instead.
+
+        :param document: Policy document dict with "Statement" list. Changed in place.
+        :param statement:
+        :param merge_only: Do not append the statement if no matching statement was found.
+        :return: True if the document was changed.
+        """
+
+        def to_list(value):
+            return value if isinstance(value, list) else [value]
+
+        def aggregation_key(dict_statement):
+            return json.dumps({key: dict_statement.get(key) for key in AWSIAMAPI.STATEMENT_AGGREGATION_KEYS},
+                              sort_keys=True)
+
+        if "Action" in statement:
+            new_key = aggregation_key(statement)
+            for existing_statement in document["Statement"]:
+                if "Action" not in existing_statement or aggregation_key(existing_statement) != new_key:
+                    continue
+                actions = to_list(existing_statement["Action"])
+                for action in to_list(statement["Action"]):
+                    if action not in actions:
+                        actions.append(action)
+                existing_statement["Action"] = actions
+                return True
+
+        if merge_only:
+            return False
+
+        document["Statement"].append(copy.deepcopy(statement))
+        return True
+
+    @staticmethod
+    def get_policy_document_dict(policy: IamPolicy):
+        """
+        Get policy document as a dict with "Statement" list.
+
+        :param policy:
+        :return:
+        """
+
+        if isinstance(policy.document, str):
+            document = json.loads(policy.document)
+        elif isinstance(policy.document, dict):
+            document = copy.deepcopy(policy.document)
+        elif isinstance(policy.document, IamPolicy.Document):
+            document = json.loads(policy.document.generate_create_request_str())
+        else:
+            raise NotImplementedError(f"Policy {policy.name} document type is not supported: {type(policy.document)}")
+
+        document.setdefault("Version", "2012-10-17")
+        statements = document.get("Statement", [])
+        document["Statement"] = statements if isinstance(statements, list) else [statements]
+        return document
+
+    @staticmethod
+    def get_policy_document_size(document: dict):
+        """
+        Policy document size as AWS counts it - whitespace excluded.
+
+        :param document:
+        :return:
+        """
+
+        return len(json.dumps(document, separators=(",", ":")))
