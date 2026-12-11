@@ -75,6 +75,17 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         return {field: info.get(field) for field in BUILD_FIELDS}
 
     @registry.tool(read_only=True)
+    def get_build_parameters(job_name: str, build_number: int,
+                             configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Get the parameter values a Jenkins build ran with: {name: value}. Password values are not returned (None).
+        For the parameters the job accepts (types, defaults, choices) use get_job_info.
+        job_name: full name, e.g. "folder/job".
+        """
+        return {"job_name": job_name, "build_number": build_number,
+                "parameters": jenkins_api(configuration_name).get_build_parameters(job_name, build_number)}
+
+    @registry.tool(read_only=True)
     def get_build_log(job_name: str, build_number: int, tail_lines: int = 200,
                       configuration_name: str | None = None) -> str:
         """Get the last tail_lines lines of a Jenkins build's console output."""
