@@ -248,12 +248,12 @@ class AWSIAMAPI:
 
     MANAGED_POLICY_MAX_SIZE = 6144
 
-    def generate_role_managed_policies(self, role: IamRole, statement: dict, policies=None):
+    def generate_role_managed_policies(self, role_name: str, statement: dict, policies=None):
         """
         Add statement to the first role managed policy with enough free space.
         If none fits (or no policies were passed) - generate a new one.
 
-        :param role: Role the policies are attached to. Used to name new policies.
+        :param role_name: Name of the role the policies are attached to. Used to name new policies.
         :param statement: Policy statement dict, e.g. {"Effect": "Allow", "Action": [...], "Resource": [...]}
         :param policies: Existing role managed policies (IamPolicy).
         :return: List of changed or newly generated policies.
@@ -277,10 +277,11 @@ class AWSIAMAPI:
 
         existing_names = {policy.name for policy in policies}
         index = 0
-        pol_name = f"pol_{role.name.removeprefix("role_")}_{index}"
+        pol_name_base = f"pol_{role_name.removeprefix("role_")}_"
+        pol_name = f"{pol_name_base}{index}"
         while pol_name in existing_names:
             index += 1
-            pol_name = f"pol_{role.name.removeprefix("role_")}_{index}"
+            pol_name = f"{pol_name_base}{index}"
 
         policy = IamPolicy({})
         policy.name = pol_name
