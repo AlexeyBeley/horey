@@ -49,6 +49,7 @@ from horey.aws_cleaner.aws_cleaner import AWSCleaner, ReportActionCloudwatchAlar
     ReportActionECSCapacityProvider
 from horey.aws_cleaner.aws_cleaner_configuration_policy import AWSCleanerConfigurationPolicy
 from horey.aws_api.aws_services_entities.elbv2_load_balancer import LoadBalancer
+from horey.aws_api.aws_services_entities.elbv2_target_group import ELBV2TargetGroup
 from horey.aws_api.aws_services_entities.sesv2_configuration_set import SESV2ConfigurationSet
 from horey.aws_api.aws_services_entities.ecs_capacity_provider import ECSCapacityProvider
 from horey.docker_api.docker_api import DockerAPI
@@ -1621,14 +1622,15 @@ class EnvironmentAPI:
         ecs_service.task_definition = ecs_task_definition.arn
 
         if service_target_group_arn is not None:
-            if load_balancer_container_port is None:
+            raise DeprecationWarning("""if load_balancer_container_port is None:
                 raise ValueError("load_balancer_container_port was not set while using service_target_group_arn")
 
             ecs_service.load_balancers = [{
                 "targetGroupArn": service_target_group_arn,
                 "containerName": container_name,
                 "containerPort": load_balancer_container_port
-            }]
+            }] """)
+            
 
         if service_registry_dicts is not None:
             ecs_service.service_registries = service_registry_dicts
@@ -1667,7 +1669,9 @@ class EnvironmentAPI:
         self.aws_api.provision_ecs_service(ecs_service, wait_timeout=wait_timeout)
 
         if kill_old_containers:
-            self.kill_old_task(cluster_name, old_tasks)
+            target_group_arns = [load_balancer["targetGroupArn"] for load_balancer in ecs_service.load_balancers or []
+                                 if load_balancer.get("targetGroupArn")]
+            self.kill_old_tasks(cluster_name, old_tasks, target_group_arns=target_group_arns)
         return ecs_service
 
     def find_ecs_cluster(self, cluster_name):
@@ -1697,14 +1701,25 @@ class EnvironmentAPI:
                                                         cluster_name=cluster_name,
                                                         custom_list_filters=custom_list_filters)
 
-    def kill_old_task(self, cluster_name, tasks):
+    def kill_old_tasks(self, cluster_name, tasks, target_group_arns=None):
         """
         Brutally kill the old task running in ECS Service.
+        Reduce the service target groups' deregistration delay, so the load balancer won't keep draining the old tasks.
 
+        :param cluster_name:
+        :param tasks:
+        :param target_group_arns: The service target groups' ARNs.
         :return:
         """
         if len(tasks) == 0:
             return
+
+        for target_group_arn in target_group_arns or []:
+            target_group = ELBV2TargetGroup({})
+            target_group.region = self.region
+            target_group.arn = target_group_arn
+            target_group.attributes = [{"Key": "deregistration_delay.timeout_seconds", "Value": "1"}]
+            self.aws_api.elbv2_client.modify_target_group_attributes(target_group, declarative=False)
 
         print("Brutally killing old tasks!")
         self.aws_api.ecs_client.dispose_tasks(tasks, cluster_name)

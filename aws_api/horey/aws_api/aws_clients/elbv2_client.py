@@ -569,6 +569,76 @@ class ELBV2Client(Boto3Client):
             self.clear_cache(ELBV2TargetGroup)
             return response
 
+    def get_target_group_attributes(self, target_group: ELBV2TargetGroup):
+        """
+        Fetch the attributes from AWS and set them in the target group.
+
+        :param target_group:
+        :return:
+        """
+
+        target_group.attributes = list(self.execute(
+            self.get_session_client(region=target_group.region).describe_target_group_attributes, "Attributes",
+            filters_req={"TargetGroupArn": target_group.arn}
+        ))
+        return target_group.attributes
+
+    def modify_target_group_attributes(self, target_group: ELBV2TargetGroup, declarative=True):
+        """
+        Compare the desired attributes to the existing ones and modify those that differ.
+
+        :param target_group: Must have region, attributes and either arn or name set.
+            attributes example: [{"Key": "deregistration_delay.timeout_seconds", "Value": "60"}]
+        :param declarative: True - attributes not mentioned in target_group.attributes are reset to AWS defaults.
+                            False - modify only the mentioned attributes and ignore the rest.
+        :return: True if the attributes were modified, False if there was nothing to change.
+        """
+
+        if target_group.attributes is None:
+            raise ValueError(f"Target group '{target_group.name}' attributes were not set")
+
+        if target_group.arn:
+            filters_req = {"TargetGroupArns": [target_group.arn]}
+        elif target_group.name:
+            filters_req = {"Names": [target_group.name]}
+        else:
+            raise ValueError("Either target group arn or name must be set")
+
+        region_target_groups = list(self.yield_target_groups(region=target_group.region, full_information=False,
+                                                             filters_req=filters_req))
+        if len(region_target_groups) != 1:
+            raise RuntimeError(f"Expected to find single target group by {filters_req}, "
+                               f"found: {len(region_target_groups)}")
+
+        current_target_group = region_target_groups[0]
+        target_group.arn = current_target_group.arn
+        self.get_target_group_attributes(current_target_group)
+
+        request = current_target_group.generate_modify_attributes_request(target_group, declarative=declarative)
+        if request is None:
+            return False
+
+        self.modify_target_group_attributes_raw(target_group.region, request)
+        return True
+
+    def modify_target_group_attributes_raw(self, region, request_dict):
+        """
+        Standard.
+
+        :param region:
+        :param request_dict:
+        :return:
+        """
+
+        logger.info(f"Modifying target group attributes: {request_dict}")
+
+        for response in self.execute(
+                self.get_session_client(region=region).modify_target_group_attributes, None, raw_data=True,
+                filters_req=request_dict
+        ):
+            self.clear_cache(ELBV2TargetGroup)
+            return response["Attributes"]
+
     def add_listener_certificates_raw(self, region, request_dict):
         """
         Standard
