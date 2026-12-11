@@ -8,6 +8,7 @@ files on EFS, a task role and an ECR repository.
 """
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -329,7 +330,6 @@ class AIAPI:
             "HOREY_MCP_PORT": str(self.MCP_CONTAINER_PORT),
             "HOREY_MCP_STREAMABLE_HTTP_PATH": self.MCP_STREAMABLE_HTTP_PATH,
             "HOREY_MCP_CONFIGURATIONS_DIR_PATH": self.MCP_CONFIGURATIONS_DIR_PATH,
-            "HOREY_MCP_PACKAGES": ",".join(self.configuration.mcp_packages),
             "HOREY_MCP_ALLOWED_HOSTS": f"{dns_address},{dns_address}:*,127.0.0.1:*,localhost:*",
         }
         if self.configuration.mcp_google_oauth_client_id:
@@ -390,10 +390,52 @@ class AIAPI:
         }
         return [policy]
 
+    @staticmethod
+    def add_mcp_packages_to_mcp_pyproject(build_horey_dir_path, source_code_directory_path, package_names):
+        """
+        Add horey.<package_name>>=<source version> to the [project].dependencies of the copied
+        horey.mcp pyproject.toml. Dependencies already there are kept as is.
+
+        :param build_horey_dir_path: horey sources copied to the build directory.
+        :param source_code_directory_path: horey repository, the packages' versions source.
+        :param package_names: e.g. ["jenkins_api", "github_api"]
+        :return:
+        """
+
+        pyproject_path = Path(build_horey_dir_path) / "mcp" / "pyproject.toml"
+        dependencies = StandaloneMethods.load_pyproject(pyproject_path).get("project", {}).get("dependencies", [])
+        existing_names = {re.split(r"[<>=!~;\[ ]", dependency, maxsplit=1)[0].strip()
+                          for dependency in dependencies}
+
+        new_dependencies = []
+        for package_name in package_names:
+            if f"horey.{package_name}" in existing_names:
+                continue
+            package_pyproject_path = Path(source_code_directory_path) / package_name / "pyproject.toml"
+            version = StandaloneMethods.load_pyproject(package_pyproject_path).get("project", {}).get("version")
+            if not version:
+                raise ValueError(f"Can not find [project].version in {package_pyproject_path}")
+            new_dependencies.append(f"horey.{package_name}>={version}")
+
+        if not new_dependencies:
+            return
+
+        lines = pyproject_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            if re.match(r"^dependencies\s*=\s*\[", line):
+                break
+        else:
+            raise ValueError(f"Can not find [project].dependencies in {pyproject_path}")
+
+        lines[index + 1:index + 1] = [f'    "{dependency}",\n' for dependency in new_dependencies]
+        pyproject_path.write_text("".join(lines), encoding="utf-8")
+
     def prepare_mcp_image_build_directory(self, source_code_directory_path, build_number):
         """
         Dockerfile installing horey.mcp, the mcp_packages and the plugins of mcp_plugin_scripts_dir_path,
         with the horey sources they need.
+        The mcp_packages are added to the copied horey.mcp pyproject.toml dependencies, so a single
+        horey.mcp installation installs them with the recursive horey dependencies resolution.
 
         :param source_code_directory_path: horey repository.
         :param build_number:
@@ -408,19 +450,18 @@ class AIAPI:
         dockerfile_path.write_text(f"FROM {self.MCP_BASE_IMAGE}\n")
         build_api.add_horey_base_to_dockerfile(dockerfile_path)
 
-        package_names = ["mcp"] + [package_name for package_name in self.configuration.mcp_packages
-                                   if package_name != "mcp"]
-        for package_name in package_names:
+        mcp_packages = [package_name for package_name in self.configuration.mcp_packages if package_name != "mcp"]
+        for package_name in ["mcp"] + mcp_packages:
             StandaloneMethods.copy_horey_package_required_packages_to_build_dir(package_name, build_dir_path,
                                                                                 source_code_directory_path)
+        self.add_mcp_packages_to_mcp_pyproject(build_dir_path / "horey", source_code_directory_path, mcp_packages)
 
         build_api.add_docker_instruction_copy(dockerfile_path, "horey", before_comment="HOREY_REPOS_END")
-        for package_name in package_names:
-            build_api.add_docker_instruction_run(
-                dockerfile_path,
-                f"python /horey/h_packager/horey/h_packager/h_packager.py install horey.{package_name} "
-                f"--pip_api_configuration /horey/pip_api_docker_configuration.py",
-                before_comment="HOREY_REPOS_END")
+        build_api.add_docker_instruction_run(
+            dockerfile_path,
+            "python /horey/h_packager/horey/h_packager/h_packager.py install horey.mcp "
+            "--pip_api_configuration /horey/pip_api_docker_configuration.py",
+            before_comment="HOREY_REPOS_END")
 
         lines = []
         if self.configuration.mcp_plugin_scripts_dir_path:
