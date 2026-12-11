@@ -3,6 +3,7 @@ MCP tools of horey.github_api. Loaded by horey.mcp, see mcp/README.md.
 Repositories are in the organisation set by the configuration owner.
 """
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from horey.github_api.github_api import GithubAPI
@@ -14,6 +15,37 @@ if TYPE_CHECKING:
 WORKFLOW_RUN_FIELDS = ["id", "name", "path", "head_branch", "head_sha", "event", "status", "conclusion",
                        "run_number", "run_attempt", "created_at", "updated_at", "html_url"]
 JOB_FIELDS = ["id", "name", "status", "conclusion", "started_at", "completed_at", "runner_name", "html_url"]
+
+MAX_LOG_LINE_LENGTH = 1000
+
+
+def _cut(lines: list[str]) -> list[str]:
+    """
+    Cut the long log lines, e.g. minified code or base64.
+    """
+
+    return [line if len(line) <= MAX_LOG_LINE_LENGTH else
+            f"{line[:MAX_LOG_LINE_LENGTH]}... [cut, {len(line)} characters]" for line in lines]
+
+
+def _cut_match(match: dict[str, Any]) -> dict[str, Any]:
+    """
+    Cut the long lines of a GithubAPI.search_log_lines match.
+    """
+
+    return {"line_number": match["line_number"], "line": _cut([match["line"]])[0],
+            "before": _cut(match["before"]), "after": _cut(match["after"])}
+
+
+def _absolute_path(file_path: str) -> Path:
+    """
+    Destination of a download.
+    """
+
+    destination = Path(file_path).expanduser()
+    if not destination.is_absolute():
+        raise ValueError(f"Absolute file path expected: {file_path}")
+    return destination
 
 
 def _pick(src: Any, fields: list[str]) -> dict[str, Any]:
@@ -76,6 +108,97 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         ret = _pick(run, WORKFLOW_RUN_FIELDS)
         ret["jobs"] = [_pick(job, JOB_FIELDS) for job in jobs.get("jobs", [])]
         return ret
+
+    @registry.tool(read_only=True)
+    def analyze_workflow_run_failures(repo_name: str, run_id: int, run_attempt: int | None = None,
+                                      context_lines: int = 10, max_errors_per_job: int = 10,
+                                      configuration_name: str | None = None) -> list[dict[str, Any]]:
+        """
+        Start here to find why a workflow run failed. For each failed, cancelled or timed out job: job_id, the failed
+        steps and the ##[error] lines of its log with context_lines around them. Without such lines, the log tail.
+        errors_count is the total, only the first max_errors_per_job are returned. Empty list: no failed jobs.
+        run_attempt: default - the latest. Continue with get_job_log (by line_number) or search_workflow_run_logs.
+        """
+        ret = []
+        for job in github_api(configuration_name).analyze_workflow_run_failures(
+                repo_name, run_id, run_attempt=run_attempt, context_lines=context_lines):
+            ret.append({**job, "errors_count": len(job["errors"]),
+                        "errors": [_cut_match(error) for error in job["errors"][:max_errors_per_job]],
+                        "tail": _cut(job["tail"])})
+        return ret
+
+    @registry.tool(read_only=True)
+    def search_workflow_run_logs(repo_name: str, run_id: int, pattern: str, job_name: str | None = None,
+                                 run_attempt: int | None = None, context_lines: int = 0, ignore_case: bool = True,
+                                 limit: int = 50, configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Search the logs of the jobs of a workflow run with a regular expression, line by line.
+        job_name: search only the jobs with this exact name. run_attempt: default - the latest.
+        Returns total_matches, the first limit matches (job_id, job_name, line_number, line, before, after) and
+        jobs_without_log: the jobs which were not searched - skipped, still running or with an expired log.
+        """
+        api = github_api(configuration_name)
+        jobs = api.get_jobs_of_workflow_run(repo_name, run_id, run_attempt=run_attempt)
+        if job_name is not None:
+            job_names = sorted({job.name for job in jobs})
+            jobs = [job for job in jobs if job.name == job_name]
+            if not jobs:
+                raise ValueError(f"No job named {job_name!r} in the run {run_id}, available: {job_names}")
+
+        matches: list[dict[str, Any]] = []
+        total_matches = 0
+        jobs_without_log = []
+        for job, log in api.get_jobs_logs(repo_name, jobs):
+            if log is None:
+                jobs_without_log.append(_pick(job, ["id", "name", "status", "conclusion"]))
+                continue
+            job_matches = api.search_log_lines(api.split_log_lines(log), pattern, context_lines=context_lines,
+                                               ignore_case=ignore_case)
+            total_matches += len(job_matches)
+            matches += [{"job_id": job.id, "job_name": job.name, **_cut_match(match)}
+                        for match in job_matches[:max(0, limit - len(matches))]]
+        return {"total_matches": total_matches, "matches": matches, "jobs_without_log": jobs_without_log}
+
+    @registry.tool(read_only=True)
+    def get_job_log(repo_name: str, job_id: int, start_line: int | None = None, max_lines: int = 200,
+                    configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Read the log of a completed workflow job, without the timestamps and the colors.
+        Returns max_lines lines starting with start_line (from 1), by default the last max_lines lines.
+        job_id: from get_workflow_run or analyze_workflow_run_failures.
+        """
+        if max_lines < 1 or (start_line is not None and start_line < 1):
+            raise ValueError("start_line and max_lines must be positive")
+        api = github_api(configuration_name)
+        lines = api.split_log_lines(api.get_job_log(repo_name, job_id))
+        start = start_line if start_line is not None else max(1, len(lines) - max_lines + 1)
+        return {"total_lines": len(lines), "start_line": start,
+                "lines": _cut(lines[start - 1:start - 1 + max_lines])}
+
+    @registry.tool(destructive=True)
+    def download_job_log(repo_name: str, job_id: int, file_path: str, overwrite: bool = False,
+                         configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Download the full raw log of a completed workflow job to a text file. The log is not returned.
+        file_path: absolute, on the host running the MCP server (inside the container when the server runs in docker).
+        Missing directories are created. An existing file is replaced only with overwrite.
+        """
+        destination = github_api(configuration_name).download_job_log(repo_name, job_id, _absolute_path(file_path),
+                                                                      overwrite=overwrite)
+        return {"file_path": str(destination), "size_bytes": destination.stat().st_size}
+
+    @registry.tool(destructive=True)
+    def download_workflow_run_logs(repo_name: str, run_id: int, file_path: str, run_attempt: int | None = None,
+                                   overwrite: bool = False, configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Download the logs of all the jobs of a workflow run to a zip file. The logs are not returned.
+        file_path: absolute, on the host running the MCP server (inside the container when the server runs in docker).
+        Missing directories are created. An existing file is replaced only with overwrite.
+        run_attempt: default - the latest.
+        """
+        destination = github_api(configuration_name).download_workflow_run_logs(
+            repo_name, run_id, _absolute_path(file_path), run_attempt=run_attempt, overwrite=overwrite)
+        return {"file_path": str(destination), "size_bytes": destination.stat().st_size}
 
     @registry.tool()
     def trigger_workflow(repo_name: str, workflow_file: str, branch_name: str,
