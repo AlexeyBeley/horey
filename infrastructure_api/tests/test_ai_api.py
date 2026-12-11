@@ -72,7 +72,6 @@ def test_generate_mcp_environment_variables() -> None:
         "HOREY_MCP_PORT": "8080",
         "HOREY_MCP_STREAMABLE_HTTP_PATH": "/mcp",
         "HOREY_MCP_CONFIGURATIONS_DIR_PATH": "/opt/horey/mcp/configurations",
-        "HOREY_MCP_PACKAGES": "infrastructure_api,github_api",
         "HOREY_MCP_ALLOWED_HOSTS": "mcp.horey.com,mcp.horey.com:*,127.0.0.1:*,localhost:*",
     }
 
@@ -100,11 +99,14 @@ def test_prepare_mcp_image_build_directory(tmp_path: Path) -> None:
     copy_horey = instructions.index("COPY horey /horey")
     install_mcp = instructions.index("RUN python /horey/h_packager/horey/h_packager/h_packager.py install horey.mcp "
                                      "--pip_api_configuration /horey/pip_api_docker_configuration.py")
-    install_infrastructure_api = instructions.index(
-        "RUN python /horey/h_packager/horey/h_packager/h_packager.py install horey.infrastructure_api "
-        "--pip_api_configuration /horey/pip_api_docker_configuration.py")
+    assert not [instruction for instruction in instructions
+                if "h_packager.py install" in instruction and "horey.mcp " not in instruction]
     plugins = instructions.index("COPY plugin_scripts /opt/horey/mcp/plugin_scripts")
-    assert copy_horey < install_mcp < install_infrastructure_api < plugins
+    assert copy_horey < install_mcp < plugins
+
+    mcp_pyproject = (build_dir_path / "horey" / "mcp" / "pyproject.toml").read_text()
+    assert '    "horey.infrastructure_api>=' in mcp_pyproject
+    assert "horey.infrastructure_api" not in (HOREY_REPO_PATH / "mcp" / "pyproject.toml").read_text()
     assert instructions[copy_horey + 1] == "COPY build_metadata.json /build_metadata.json"
     assert "ENV HOREY_MCP_CONFIGURATIONS_DIR_PATH=/opt/horey/mcp/configurations" in instructions
     assert "WORKDIR /opt/horey/mcp" in instructions
