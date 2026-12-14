@@ -110,6 +110,18 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         return ret
 
     @registry.tool(read_only=True)
+    def get_workflow_run_parameters(repo_name: str, run_id: int, job_name: str | None = None,
+                                    step_name: str | None = None,
+                                    configuration_name: str | None = None) -> list[dict[str, Any]]:
+        """
+        Get the input values ("with:") the steps of a workflow run were executed with, parsed from the step logs:
+        job, step and its parameters. Skipped steps and steps without inputs are omitted.
+        One log request per step: narrow with job_name / step_name (exact names, as shown in the run).
+        """
+        return github_api(configuration_name).get_workflow_run_step_input_parameters(
+            repo_name, run_id, job_name=job_name, step_name=step_name)
+
+    @registry.tool(read_only=True)
     def analyze_workflow_run_failures(repo_name: str, run_id: int, run_attempt: int | None = None,
                                       context_lines: int = 10, max_errors_per_job: int = 10,
                                       configuration_name: str | None = None) -> list[dict[str, Any]]:

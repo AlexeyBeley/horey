@@ -1,13 +1,20 @@
 """
-Testing GithubAPI workflow run step input parameters. Offline: the GitHub REST calls are mocked.
+Testing GithubAPI workflow run step input parameters and its MCP tool. Offline: the GitHub REST calls are mocked.
 
 """
 
+import asyncio
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from horey.github_api.github_api import GithubAPI, GithubAPIConfigurationPolicy
+from horey.github_api.mcp_tools import register_mcp_tools
+from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 
 # pylint: disable= missing-function-docstring
 
@@ -92,3 +99,32 @@ def test_extract_job_step_input_parameters_by_name(github_api: tuple[GithubAPI, 
                                                                       "ref": "branch-horey"}
     with pytest.raises(ValueError, match="step with name Missing"):
         api.extract_job_step_input_parameters(job, "Missing")
+
+
+@pytest.fixture(name="mcp_server")
+def fixture_mcp_server(tmp_path: Path, github_api: tuple[GithubAPI, list[str]]) -> MCPServer:
+    del github_api
+    for name, owner in [("dev", "org-horey"), ("prod", "org-prod-horey")]:
+        (tmp_path / f"github_api_configuration_{name}.json").write_text(json.dumps({"owner": owner, "pat": "pat-horey"}))
+    mcp_server = MCPServer("horey")
+    register_mcp_tools(MCPToolsRegistry(mcp_server, "github_api", tmp_path))
+    return mcp_server
+
+
+@pytest.mark.unit
+def test_mcp_get_workflow_run_parameters(mcp_server: MCPServer, github_api: tuple[GithubAPI, list[str]]) -> None:
+    _, requests = github_api
+    result = asyncio.run(mcp_server.call_tool("github_api_get_workflow_run_parameters", {
+        "repo_name": "repo-horey", "run_id": 42, "job_name": "build", "step_name": "Checkout",
+        "configuration_name": "github_api_configuration_dev.json"}))
+    assert result.structured_content["result"] == [  # type: ignore[union-attr]
+        {"job_name": "build", "job_id": 7, "step_name": "Checkout", "step_number": 1,
+         "parameters": {"repository": "org-horey/repo-horey", "ref": "branch-horey"}}]
+    assert requests[-1] == f"{JOB_URL}/steps/1/logs"
+
+
+@pytest.mark.unit
+def test_mcp_get_workflow_run_parameters_configuration_required(mcp_server: MCPServer) -> None:
+    with pytest.raises(ToolError, match="There are 2 github_api configurations"):
+        asyncio.run(mcp_server.call_tool("github_api_get_workflow_run_parameters",
+                                         {"repo_name": "repo-horey", "run_id": 42}))
