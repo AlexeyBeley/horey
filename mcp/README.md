@@ -147,7 +147,7 @@ Installing plugins:
 
 `github_api`, `jenkins_api`, `infrastructure_api`, `provision_constructor`, `azure_api`, `chronograf_api`, `deployer`,
 `docker_api`, `git_api`, `grafana_api`, `influxdb_api`, `kubernetes_api`, `opensearch_api`, `pip_api`, `postgres_api`,
-`redis_api`, `replacement_engine`, `selenium_api`, `slack_api`, `zabbix_api`, `snyk_api`, `azure_devops_api`.
+`redis_api`, `replacement_engine`, `selenium_api`, `slack_api`, `zabbix_api`, `snyk_api`, `azure_devops_api`, `confluence_api`.
 Call `mcp_list_packages` for the loaded packages and their tools.
 
 What some of them need where the server runs:
@@ -162,6 +162,7 @@ What some of them need where the server runs:
 | `selenium_api` | Chrome, which the image does not include |
 | `pip_api` | Nothing: without a configuration it lists the server's own packages |
 | `azure_devops_api` | `server_address`, `org_name`, `project_name`, `team_name`, `user` and `password` - a personal access token with the Work Items (Read) scope. The tools are read-only: search (filters or WIQL), read a work item with its description, links and comments, list the iterations |
+| `confluence_api` | `url` (the site, e.g. `https://org-horey.atlassian.net`, used to fetch the cloudId), `user` (account email) and `token` - an API token. Pages are passed by id or url. `confluence_api_read_page` returns the body (storage XHTML by default, cut at `max_body_chars`), `confluence_api_download_attachment` writes the attachment to a 0600 file on the server host (in the container when run in docker) and does not return it |
 
 Tools which change data or run commands are marked destructive, e.g. `postgres_api_execute`, `redis_api_consume_stream`,
 `git_api_checkout_remote`, `deployer_run_remote_command`. Claude Code asks before each call unless you allow them.
