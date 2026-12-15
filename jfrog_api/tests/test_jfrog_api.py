@@ -70,6 +70,34 @@ def test_configuration_url_strips_context():
 
 
 @pytest.mark.unit
+def test_no_check_certificate():
+    configuration = JFrogAPIConfigurationPolicy()
+    configuration.url = URL
+    configuration.token = "token-horey"
+    assert configuration.no_check_certificate is False
+    assert JFrogAPI(configuration=configuration).session.verify is True
+
+    configuration.no_check_certificate = True
+    assert JFrogAPI(configuration=configuration).session.verify is False
+    with pytest.raises(ValueError):
+        configuration.no_check_certificate = "true"
+
+
+@pytest.mark.unit
+def test_docker_token_exchange_with_user_skips_certificate_check(jfrog_api, registry, monkeypatch):
+    jfrog_api.configuration.user = "user-horey"
+    jfrog_api.configuration.no_check_certificate = True
+    token_get = MagicMock(return_value=response({"token": "docker-token-horey"}))
+    monkeypatch.setattr("horey.jfrog_api.jfrog_api.requests.get", token_get)
+    registry.add("/image-horey/tags/list", [
+        response(status_code=401, headers={"WWW-Authenticate": 'Bearer realm="https://artifactory.horey.com/v2/token"'}),
+        response({"tags": ["a"]})])
+    assert jfrog_api.get_docker_tags("repo-horey", "image-horey") == ["a"]
+    assert token_get.call_args.kwargs["verify"] is False
+    assert token_get.call_args.kwargs["auth"] == ("user-horey", "token-horey")
+
+
+@pytest.mark.unit
 def test_docker_v2_url_subdomain_template(jfrog_api):
     jfrog_api.configuration.docker_v2_url_template = "https://{repo_key}.artifactory.horey.com/v2/"
     assert jfrog_api.docker_v2_url("repo-horey", "image-horey/tags/list") == \

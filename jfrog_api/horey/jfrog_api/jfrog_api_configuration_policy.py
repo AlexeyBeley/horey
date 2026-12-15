@@ -20,6 +20,7 @@ class JFrogAPIConfigurationPolicy(ConfigurationPolicy):
         self._user = None
         self._docker_v2_url_template = None
         self._timeout = None
+        self._no_check_certificate = None
 
         super().__init__()
 
@@ -136,3 +137,27 @@ class JFrogAPIConfigurationPolicy(ConfigurationPolicy):
             )
 
         self._timeout = value
+
+    @property
+    def no_check_certificate(self):
+        if self._no_check_certificate is None:
+            return False
+        return self._no_check_certificate
+
+    @no_check_certificate.setter
+    def no_check_certificate(self, value):
+        """
+        Optional. True - do not validate the TLS certificate of the server (like curl -k / wget --no-check-certificate),
+        e.g. when the url is artifactory.horey.com but the certificate was issued for another host name.
+        Default False.
+
+        @param value:
+        @return:
+        """
+
+        if value is not None and not isinstance(value, bool):
+            raise ValueError(
+                f"no_check_certificate must be bool received {value} of type: {type(value)}"
+            )
+
+        self._no_check_certificate = value

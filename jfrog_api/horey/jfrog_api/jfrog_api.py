@@ -16,6 +16,7 @@ import tarfile
 from contextlib import contextmanager
 
 import requests
+import urllib3
 from horey.h_logger import get_logger
 from horey.jfrog_api import pgp_keys
 from horey.jfrog_api.jfrog_api_configuration_policy import (
@@ -60,6 +61,10 @@ class JFrogAPI:
         self.configuration = configuration
         self.session = requests.Session()
         self.session.headers.update({"Authorization": f"Bearer {self.configuration.token}"})
+        self.session.verify = not self.configuration.no_check_certificate
+        if self.configuration.no_check_certificate:
+            logger.warning(f"TLS certificate validation is disabled for {self.configuration.url}")
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         self._docker_tokens = {}
 
     # region generic requests
@@ -388,6 +393,7 @@ class JFrogAPI:
         if self.configuration.user:
             response = requests.get(challenge["realm"], params=params,
                                     auth=(self.configuration.user, self.configuration.token),
+                                    verify=not self.configuration.no_check_certificate,
                                     timeout=self.configuration.timeout)
         else:
             response = self.session.get(challenge["realm"], params=params, timeout=self.configuration.timeout)

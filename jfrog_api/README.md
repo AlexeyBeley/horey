@@ -15,6 +15,7 @@ One configuration per Artifactory instance.
 | `user`                   | Optional. Used only for the Docker token exchange when the registry answers with a Bearer challenge |
 | `docker_v2_url_template` | Optional. Default `{url}/artifactory/api/docker/{repo_key}/v2` (repository path method). Subdomain method: e.g. `https://{repo_key}.artifactory.horey.com/v2` |
 | `timeout`                | Optional. Requests timeout in seconds, default 60                                           |
+| `no_check_certificate`   | Optional. `true` - skip TLS certificate validation (like `curl -k`), e.g. when the certificate was issued for another host name. Default `false` |
 
 ```json
 {
