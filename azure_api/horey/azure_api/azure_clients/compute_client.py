@@ -5,6 +5,8 @@ Compute service API.
 import datetime
 import time
 
+import requests
+
 from azure.mgmt.compute import ComputeManagementClient
 from azure.mgmt.compute.models import Disk as DiskRaw
 from azure.mgmt.compute.models import VirtualMachine as VirtualMachineRaw
@@ -348,3 +350,92 @@ class ComputeClient(AzureClient):
             return response
         response.wait()
         return disk.update_after_creation(response.result())
+
+    def get_virtual_machine_raw(self, resource_group_name, name):
+        """
+        VM model and instance view: power and provisioning state, VM agent and extension statuses,
+        fault/update domain, disks and their statuses.
+
+        :param resource_group_name:
+        :param name:
+        :return: dict, the instance view in "instance_view".
+        """
+
+        return self.client.virtual_machines.get(resource_group_name, name, expand="instanceView").as_dict()
+
+    def get_all_vm_extensions_raw(self, resource_group_name, vm_name):
+        """
+        VM extensions with their instance view: provisioning state, statuses and error messages.
+
+        :param resource_group_name:
+        :param vm_name:
+        :return: list of dicts.
+        """
+
+        response = self.client.virtual_machine_extensions.list(resource_group_name, vm_name, expand="instanceView")
+        return [obj.as_dict() for obj in response.value or []]
+
+    def get_all_disks_raw(self, resource_group_name=None):
+        """
+        Managed disks. No resource group - the whole subscription.
+
+        :param resource_group_name:
+        :return: list of dicts.
+        """
+
+        objects = (self.client.disks.list_by_resource_group(resource_group_name) if resource_group_name
+                   else self.client.disks.list())
+        return [obj.as_dict() for obj in objects]
+
+    def get_disk_raw(self, resource_group_name, disk_name):
+        """
+        Managed disk: SKU, size, provisioned IOPS and MB/s, bursting, attachment state.
+
+        :param resource_group_name:
+        :param disk_name:
+        :return: dict
+        """
+
+        return self.client.disks.get(resource_group_name, disk_name).as_dict()
+
+    def get_vm_size_capabilities(self, location, vm_size):
+        """
+        VM size limits from the resource SKUs API: vCPUs, memory, max data disks, cached and uncached disk IOPS and
+        throughput, max NICs, accelerated networking support. The network bandwidth limit is not served by the API.
+
+        :param location: e.g. "westus2"
+        :param vm_size: e.g. "Standard_D4s_v5"
+        :return: {"name": ..., "tier": ..., "capabilities": {name: value}, "restrictions": [...]}
+        """
+
+        for sku in self.client.resource_skus.list(filter=f"location eq '{location}'"):
+            if sku.resource_type != "virtualMachines" or (sku.name or "").lower() != vm_size.lower():
+                continue
+            return {"name": sku.name, "tier": sku.tier, "size": sku.size, "family": sku.family,
+                    "capabilities": {capability.name: capability.value for capability in sku.capabilities or []},
+                    "restrictions": [restriction.as_dict() for restriction in sku.restrictions or []]}
+        raise ValueError(f"VM size {vm_size} not found in {location}")
+
+    def get_boot_diagnostics(self, resource_group_name, vm_name, sas_uri_expiration_time_in_minutes=60,
+                             serial_log_tail_lines=0):
+        """
+        Boot diagnostics: read-only SAS URIs of the serial console log and the screenshot.
+        Azure implements it as a POST, it changes nothing.
+
+        :param resource_group_name:
+        :param vm_name:
+        :param sas_uri_expiration_time_in_minutes:
+        :param serial_log_tail_lines: > 0 - also download the serial log and return its last lines.
+        :return: dict
+        """
+
+        response = self.client.virtual_machines.retrieve_boot_diagnostics_data(
+            resource_group_name, vm_name,
+            sas_uri_expiration_time_in_minutes=sas_uri_expiration_time_in_minutes)
+        ret = {"serial_console_log_blob_uri": response.serial_console_log_blob_uri,
+               "console_screenshot_blob_uri": response.console_screenshot_blob_uri}
+        if serial_log_tail_lines > 0 and response.serial_console_log_blob_uri:
+            blob_response = requests.get(response.serial_console_log_blob_uri, timeout=60)
+            blob_response.raise_for_status()
+            ret["serial_log_tail"] = blob_response.text.splitlines()[-serial_log_tail_lines:]
+        return ret

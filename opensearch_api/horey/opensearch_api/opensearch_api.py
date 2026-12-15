@@ -549,6 +549,191 @@ class OpensearchAPI:
         ret = self.get("_plugins/_notifications/configs")
         return ret["config_list"]
 
+    @staticmethod
+    def build_query(query=None, time_field="@timestamp", time_from=None, time_to=None):
+        """
+        Query DSL clause: the query, filtered by the time range.
+
+        :param query: None - match all, str - query_string (Lucene syntax), dict - query DSL clause.
+        :param time_field:
+        :param time_from: ISO 8601, epoch millis or date math, e.g. "now-1h".
+        :param time_to:
+        :return:
+        """
+
+        if query is None or query == "":
+            clause = {"match_all": {}}
+        elif isinstance(query, str):
+            clause = {"query_string": {"query": query}}
+        else:
+            clause = query
+
+        if time_from is None and time_to is None:
+            return clause
+
+        time_range = {}
+        if time_from is not None:
+            time_range["gte"] = time_from
+        if time_to is not None:
+            time_range["lte"] = time_to
+        return {"bool": {"must": [clause], "filter": [{"range": {time_field: time_range}}]}}
+
+    def search(self, index, query=None, time_field="@timestamp", time_from=None, time_to=None, size=20,
+               sort=None, source_fields=None, aggregations=None):
+        """
+        Search documents.
+
+        :param index: index name or pattern, e.g. "logs-horey-*".
+        :param query: see build_query.
+        :param time_field:
+        :param time_from:
+        :param time_to:
+        :param size: number of hits, 0 - aggregations only.
+        :param sort: e.g. [{"@timestamp": "desc"}]. Default: time_field descending.
+        :param source_fields: _source fields to return, None - all.
+        :param aggregations: aggs DSL.
+        :return: raw _search response.
+        """
+
+        body = {"query": self.build_query(query, time_field=time_field, time_from=time_from, time_to=time_to),
+                "size": size, "track_total_hits": True,
+                "sort": sort if sort is not None else [{time_field: {"order": "desc", "unmapped_type": "date"}}]}
+        if source_fields:
+            body["_source"] = source_fields
+        if aggregations:
+            body["aggs"] = aggregations
+        return self.post(f"{index}/_search?ignore_unavailable=true&allow_no_indices=true", body)
+
+    def count(self, index, query=None, time_field="@timestamp", time_from=None, time_to=None):
+        """
+        Count the documents matching the query.
+
+        :return: int
+        """
+
+        body = {"query": self.build_query(query, time_field=time_field, time_from=time_from, time_to=time_to)}
+        return self.post(f"{index}/_count?ignore_unavailable=true&allow_no_indices=true", body)["count"]
+
+    def get_index_mapping_fields(self, index):
+        """
+        Field names and types, merged over the matching indices.
+
+        :param index: index name or pattern.
+        :return: {"field.path": "type" or ["type1", "type2"] when the indices disagree}
+        """
+
+        fields = {}
+
+        def walk(properties, prefix):
+            for name, definition in (properties or {}).items():
+                path = f"{prefix}{name}"
+                if "type" in definition:
+                    fields.setdefault(path, set()).add(definition["type"])
+                for sub_name, sub_definition in (definition.get("fields") or {}).items():
+                    fields.setdefault(f"{path}.{sub_name}", set()).add(sub_definition.get("type"))
+                walk(definition.get("properties"), f"{path}.")
+
+        for index_mapping in self.get(f"{index}/_mapping").values():
+            walk((index_mapping.get("mappings") or {}).get("properties"), "")
+        return {path: types.pop() if len(types) == 1 else sorted(types) for path, types in sorted(fields.items())}
+
+    def download_documents(self, file_path, index, query=None, time_field="@timestamp", time_from=None,
+                           time_to=None, source_fields=None, max_documents=100000, batch_size=1000):
+        """
+        Export the matching documents to a NDJSON file (one _source per line, with _index and _id),
+        oldest first, using the scroll API.
+
+        :param file_path:
+        :param index:
+        :param query: see build_query.
+        :param time_field:
+        :param time_from:
+        :param time_to:
+        :param source_fields:
+        :param max_documents:
+        :param batch_size:
+        :return: number of documents written.
+        """
+
+        body = {"query": self.build_query(query, time_field=time_field, time_from=time_from, time_to=time_to),
+                "size": min(batch_size, max_documents),
+                "sort": [{time_field: {"order": "asc", "unmapped_type": "date"}}, "_doc"]}
+        if source_fields:
+            body["_source"] = source_fields
+
+        written = 0
+        response = self.post(f"{index}/_search?scroll=2m&ignore_unavailable=true&allow_no_indices=true", body)
+        scroll_ids = set()
+        try:
+            with open(file_path, "w", encoding="utf-8") as file_handler:
+                while True:
+                    scroll_ids.add(response.get("_scroll_id"))
+                    hits = response["hits"]["hits"]
+                    for hit in hits:
+                        if written >= max_documents:
+                            break
+                        document = dict(hit.get("_source") or {})
+                        document["_index"] = hit.get("_index")
+                        document["_id"] = hit.get("_id")
+                        file_handler.write(json.dumps(document) + "\n")
+                        written += 1
+                    if not hits or written >= max_documents:
+                        break
+                    response = self.post("_search/scroll", {"scroll": "2m", "scroll_id": response["_scroll_id"]})
+        finally:
+            scroll_ids.discard(None)
+            if scroll_ids:
+                try:
+                    self.post_raw_delete("_search/scroll", {"scroll_id": list(scroll_ids)})
+                except Exception as inst_error:  # pylint: disable= broad-exception-caught
+                    logger.warning(f"Failed to clear the scroll context: {inst_error}")
+        return written
+
+    def post_raw_delete(self, request_path, data):
+        """
+        DELETE with a body, e.g. clearing a scroll context.
+
+        :param request_path:
+        :param data:
+        :return:
+        """
+
+        response = requests.delete(self.create_request(request_path),
+                                   auth=(self.configuration.user, self.configuration.password),
+                                   data=json.dumps(data), headers=self.headers, timeout=60)
+        if response.status_code not in [200, 201, 404]:
+            raise RuntimeError(
+                f"Request to opensearch api returned an error {response.status_code}, the response is:\n{response.text}"
+            )
+        return response
+
+    def get_monitor(self, monitor_id):
+        """
+        Alerting monitor definition.
+
+        :param monitor_id:
+        :return: monitor dict.
+        """
+
+        return self.get(f"_plugins/_alerting/monitors/{monitor_id}").get("monitor") or {}
+
+    def get_alerts(self, alert_state="ALL", monitor_id=None, severity_level="ALL", size=100):
+        """
+        Alerting plugin alerts, newest first.
+
+        :param alert_state: ALL, ACTIVE, ACKNOWLEDGED, COMPLETED, ERROR, DELETED.
+        :param monitor_id:
+        :param severity_level: ALL, 1 ... 5.
+        :param size:
+        :return: alert dicts.
+        """
+
+        path = (f"_plugins/_alerting/monitors/alerts?alertState={alert_state}&severityLevel={severity_level}"
+                f"&size={size}&sortString=start_time&sortOrder=desc")
+        if monitor_id:
+            path += f"&monitorId={monitor_id}"
+        return self.get(path).get("alerts", [])
+
     def backup(self, dst_dir: pathlib.Path):
         """
         Backup config.

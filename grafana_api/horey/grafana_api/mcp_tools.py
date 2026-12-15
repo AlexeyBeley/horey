@@ -23,6 +23,76 @@ def _title_and_uid(dict_src: dict[str, Any]) -> dict[str, Any]:
             "folder_uid": annotations.get("grafana.app/folder")}
 
 
+def summarize_query_response(response: dict[str, Any], max_rows: int) -> dict[str, Any]:
+    """
+    /api/ds/query response to compact frames: per refId the frames with name, labels, columns, the row count,
+    min/max/avg/last of the numeric columns and the newest max_rows rows.
+
+    :param response:
+    :param max_rows:
+    :return:
+    """
+
+    ret = {}
+    for ref_id, result in (response.get("results") or {}).items():
+        frames = []
+        for frame in result.get("frames") or []:
+            fields = (frame.get("schema") or {}).get("fields") or []
+            values = (frame.get("data") or {}).get("values") or []
+            rows = [list(row) for row in zip(*values)] if values else []
+            frame_dict = {"name": (frame.get("schema") or {}).get("name"),
+                          "columns": [field.get("name") for field in fields],
+                          "labels": [field.get("labels") for field in fields if field.get("labels")],
+                          "row_count": len(rows)}
+            stats = {}
+            for field, column in zip(fields, values):
+                numbers = [value for value in column or [] if isinstance(value, (int, float))
+                           and not isinstance(value, bool)]
+                if field.get("type") == "number" and numbers:
+                    stats[field.get("name")] = {"min": min(numbers), "max": max(numbers),
+                                                "avg": sum(numbers) / len(numbers), "last": numbers[-1]}
+            if stats:
+                frame_dict["stats"] = stats
+            frame_dict["truncated"] = len(rows) > max_rows
+            frame_dict["rows"] = rows[-max_rows:] if max_rows else []
+            frames.append(frame_dict)
+        ret[ref_id] = {"frames": frames}
+        if result.get("error"):
+            ret[ref_id]["error"] = result["error"]
+    return ret
+
+
+def summarize_dashboard(dashboard: dict[str, Any], meta: dict[str, Any], url: str) -> dict[str, Any]:
+    """
+    Dashboard JSON model to the parts needed to understand it: variables and panels with their queries and
+    thresholds.
+
+    :param dashboard:
+    :param meta:
+    :param url:
+    :return:
+    """
+
+    variables = [{"name": variable.get("name"), "type": variable.get("type"), "query": variable.get("query"),
+                  "datasource": variable.get("datasource"),
+                  "current": (variable.get("current") or {}).get("value"),
+                  "multi": variable.get("multi"), "include_all": variable.get("includeAll")}
+                 for variable in (dashboard.get("templating") or {}).get("list", [])]
+    panels = []
+    for panel in GrafanaAPI.iterate_panels(dashboard.get("panels")):
+        field_defaults = (panel.get("fieldConfig") or {}).get("defaults") or {}
+        panels.append({"id": panel.get("id"), "title": panel.get("title"), "type": panel.get("type"),
+                       "datasource": panel.get("datasource"), "unit": field_defaults.get("unit"),
+                       "thresholds": field_defaults.get("thresholds"),
+                       "targets": [{key: value for key, value in target.items() if key not in ["datasource"]}
+                                   for target in panel.get("targets") or []]})
+    return {"uid": dashboard.get("uid"), "title": dashboard.get("title"), "url": url,
+            "folder": meta.get("folderTitle"), "folder_uid": meta.get("folderUid"),
+            "tags": dashboard.get("tags"), "time": dashboard.get("time"), "refresh": dashboard.get("refresh"),
+            "updated": meta.get("updated"), "version": dashboard.get("version"),
+            "variables": variables, "panels": panels}
+
+
 def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     """
     Register the tools.
@@ -67,3 +137,82 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
                                   "paused": alert.get("is_paused")})
             ret[namespace] = rules
         return ret
+
+    @registry.tool(read_only=True)
+    def get_dashboard(uid: str, raw: bool = False, configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Get a Grafana dashboard by uid: title, link, folder, variables (with current values) and panels (id, title,
+        type, data source, unit, thresholds, queries). raw=True returns the full dashboard JSON model instead.
+        Use the panel id with get_panel_data.
+        """
+        api = grafana_api(configuration_name)
+        response = api.get_dashboard(uid)
+        url = api.get_dashboard_url(uid, dashboard_meta=response.get("meta") or {})
+        if raw:
+            return {"url": url, "meta": response.get("meta"), "dashboard": response.get("dashboard")}
+        return summarize_dashboard(response.get("dashboard") or {}, response.get("meta") or {}, url)
+
+    @registry.tool(read_only=True)
+    def query_datasource(datasource_uid: str, query: str, time_from: str = "now-1h", time_to: str = "now",
+                         extra: dict[str, Any] | None = None, max_data_points: int = 1000, max_rows: int = 100,
+                         configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Run a query through a Grafana data source (POST /api/ds/query) and return compact frames: columns,
+        labels, row count, min/max/avg/last of the numeric columns and the newest max_rows rows.
+        query: InfluxQL or Flux (influxdb), SQL (mysql/postgres/mssql), PromQL (prometheus), LogQL (loki), placed
+        in the field the data source type expects. InfluxQL may use $timeFilter and $__interval.
+        time_from / time_to: "now-6h", "now", or epoch milliseconds.
+        extra: more data source specific query fields, e.g. CloudWatch {"namespace": ..., "metricName": ...,
+        "dimensions": ..., "statistic": ..., "region": ...}. Get the uids with list_datasources.
+        """
+        api = grafana_api(configuration_name)
+        datasource = api.get_datasource(datasource_uid)
+        request = api.build_query(datasource, query, extra=extra)
+        request["maxDataPoints"] = max_data_points
+        response = api.query_datasources([request], time_from=time_from, time_to=time_to)
+        return {"datasource": {"uid": datasource.get("uid"), "name": datasource.get("name"),
+                               "type": datasource.get("type")},
+                "results": summarize_query_response(response, max_rows)}
+
+    @registry.tool(read_only=True)
+    def get_panel_data(dashboard_uid: str, panel_id: int, time_from: str = "now-1h", time_to: str = "now",
+                       variables: dict[str, Any] | None = None, max_rows: int = 100,
+                       configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Run a dashboard panel's own queries and return compact frames (as query_datasource). The dashboard
+        template variables take their current values, override them with variables, e.g. {"host": "host-horey"}
+        or {"host": ["host-horey-1", "host-horey-2"]}. Get the panel ids with get_dashboard.
+        """
+        panel, queries, response = grafana_api(configuration_name).get_panel_data(
+            dashboard_uid, panel_id, time_from=time_from, time_to=time_to, variables=variables)
+        return {"panel": {"id": panel.get("id"), "title": panel.get("title"), "type": panel.get("type")},
+                "queries": [{key: value for key, value in query.items() if key not in ["maxDataPoints"]}
+                            for query in queries],
+                "results": summarize_query_response(response, max_rows)}
+
+    @registry.tool(read_only=True)
+    def list_alert_states(state: str = "", configuration_name: str | None = None) -> list[dict[str, Any]]:
+        """
+        List the Grafana managed alert rules with their evaluation state: folder, group, rule name, state
+        (firing/pending/inactive/recovering), health, last error, last evaluation and the active alert instances
+        (labels, state, active since, value). state: filter, e.g. "firing". Empty - all rules.
+        """
+        ret = []
+        for group in grafana_api(configuration_name).get_alert_rule_states():
+            for rule in group.get("rules", []):
+                if state and rule.get("state") != state:
+                    continue
+                ret.append({"folder": group.get("file"), "group": group.get("name"), "name": rule.get("name"),
+                            "uid": (rule.get("labels") or {}).get("__alert_rule_uid__") or rule.get("uid"),
+                            "state": rule.get("state"), "health": rule.get("health"),
+                            "last_error": rule.get("lastError") or None,
+                            "last_evaluation": rule.get("lastEvaluation"),
+                            "alerts": [{"labels": alert.get("labels"), "state": alert.get("state"),
+                                        "active_at": alert.get("activeAt"), "value": alert.get("value")}
+                                       for alert in rule.get("alerts") or []]})
+        return ret
+
+    @registry.tool(read_only=True)
+    def get_dashboard_url(uid: str = "", configuration_name: str | None = None) -> str:
+        """Get a working link to a Grafana dashboard by uid. Empty uid - the Grafana base URL."""
+        return grafana_api(configuration_name).get_dashboard_url(uid or None)

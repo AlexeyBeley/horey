@@ -344,6 +344,118 @@ class ZabbixAPI:
 
         return response
 
+    def get_host_ids(self, host_name):
+        """
+        Host ids by the technical host name ("host" field), exact match.
+
+        :param host_name:
+        :return:
+        """
+
+        self.login()
+        hosts = self.post("host.get", params={"filter": {"host": [host_name]}, "output": ["hostid"]})
+        if not hosts:
+            raise RuntimeError(f"Zabbix host not found: {host_name}")
+        return [host["hostid"] for host in hosts]
+
+    def get_items(self, host_name=None, key_contains=None, name_contains=None, limit=200):
+        """
+        Fetch items (metrics) with their last values.
+
+        :param host_name: technical host name. None - all hosts.
+        :param key_contains: substring of the item key, e.g. "vfs.dev.read.await".
+        :param name_contains: substring of the item name.
+        :param limit:
+        :return: item.get dicts.
+        """
+
+        self.login()
+        params = {"output": ["itemid", "hostid", "name", "key_", "value_type", "units", "lastvalue", "lastclock",
+                             "prevvalue", "state", "status", "error", "delay", "history", "trends", "templateid"],
+                  "selectHosts": ["host"], "sortfield": "name", "limit": limit}
+        if host_name:
+            params["hostids"] = self.get_host_ids(host_name)
+        search = {}
+        if key_contains:
+            search["key_"] = key_contains
+        if name_contains:
+            search["name"] = name_contains
+        if search:
+            params["search"] = search
+            params["searchByAny"] = False
+        return self.post("item.get", params=params)
+
+    def get_history(self, item_ids, time_from, time_till, limit=1000):
+        """
+        Fetch item history values, oldest first.
+        history.get takes one value type per call: the items are grouped by their value_type.
+
+        :param item_ids:
+        :param time_from: unix seconds.
+        :param time_till: unix seconds.
+        :param limit: max values per value type, the newest kept.
+        :return: {itemid: {"item": item dict, "values": [[clock, value], ...]}}
+        """
+
+        self.login()
+        items = self.post("item.get", params={"itemids": list(item_ids),
+                                              "output": ["itemid", "name", "key_", "value_type", "units"],
+                                              "selectHosts": ["host"]})
+        if not items:
+            raise RuntimeError(f"Zabbix items not found: {item_ids}")
+
+        ret = {item["itemid"]: {"item": item, "values": []} for item in items}
+        item_ids_by_type = {}
+        for item in items:
+            item_ids_by_type.setdefault(int(item["value_type"]), []).append(item["itemid"])
+
+        for value_type, type_item_ids in item_ids_by_type.items():
+            history = self.post("history.get", params={"history": value_type, "itemids": type_item_ids,
+                                                       "time_from": int(time_from), "time_till": int(time_till),
+                                                       "output": "extend", "sortfield": "clock",
+                                                       "sortorder": "DESC", "limit": limit})
+            for value in reversed(history):
+                ret[value["itemid"]]["values"].append([int(value["clock"]), value["value"]])
+        return ret
+
+    def get_triggers(self, host_name=None, description_contains=None, only_problems=False, min_severity=0,
+                     limit=200):
+        """
+        Fetch triggers with expanded description and expression, and the template each one comes from.
+
+        :param host_name: technical host name. None - all hosts.
+        :param description_contains:
+        :param only_problems: only the triggers in the problem state.
+        :param min_severity: 0 - not classified ... 5 - disaster.
+        :param limit:
+        :return: trigger.get dicts, with "template" - the template the trigger is inherited from, if any.
+        """
+
+        self.login()
+        params = {"output": ["triggerid", "description", "expression", "recovery_expression", "priority", "value",
+                             "state", "status", "lastchange", "error", "templateid", "comments", "url"],
+                  "expandDescription": True, "expandExpression": True, "selectHosts": ["host"],
+                  "selectItems": ["itemid", "key_", "name"], "min_severity": min_severity,
+                  "sortfield": "lastchange", "sortorder": "DESC", "limit": limit}
+        if host_name:
+            params["hostids"] = self.get_host_ids(host_name)
+        if description_contains:
+            params["search"] = {"description": description_contains}
+        if only_problems:
+            params["filter"] = {"value": 1}
+        triggers = self.post("trigger.get", params=params)
+
+        parent_ids = list({trigger["templateid"] for trigger in triggers if trigger.get("templateid") not in [None, "0"]})
+        templates_by_trigger = {}
+        if parent_ids:
+            for parent in self.post("trigger.get", params={"triggerids": parent_ids, "output": ["triggerid"],
+                                                           "selectHosts": ["host", "name"], "templated": True}):
+                templates_by_trigger[parent["triggerid"]] = [host.get("name") or host.get("host")
+                                                             for host in parent.get("hosts", [])]
+        for trigger in triggers:
+            trigger["templates"] = templates_by_trigger.get(trigger.get("templateid"), [])
+        return triggers
+
     def init_graphs(self):
         """
         Fetch hosts.

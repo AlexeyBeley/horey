@@ -3,6 +3,7 @@ Grafana api
 """
 
 import json
+import re
 import time
 
 import requests
@@ -31,6 +32,8 @@ class GrafanaAPI:
         self.rule_namespaces = {}
 
         self.base_address = configuration.server_address
+        # Without the credentials, to build links.
+        self.public_address = configuration.server_address.rstrip("/")
         self.token = configuration.token
 
         if configuration.token is None:
@@ -62,13 +65,15 @@ class GrafanaAPI:
         logger.info(f"Response.Raw: '{response.raw}'")
         return response.json()
 
-    def post(self, request_path, data):
+    def post(self, request_path, data, old_style=False):
         """
         Execute post call
         @param request_path:
+        @param data:
+        @param old_style: /api/ instead of /apis/
         @return:
         """
-        request = self.create_request(request_path)
+        request = self.create_request(request_path, old_style=old_style)
         headers = {"Content-Type": "application/json"}
 
         if self.token is not None:
@@ -211,8 +216,225 @@ class GrafanaAPI:
         Init rule namespaces (folders?) and the rules in them.
         @return:
         """
-        for name, dict_src in self.get("ruler/grafana/api/v1/rules").items():
+        # The ruler API is served under /api/, not the Kubernetes style /apis/.
+        for name, dict_src in self.get("ruler/grafana/api/v1/rules", old_style=True).items():
             self.rule_namespaces[name] = dict_src
+        return self.rule_namespaces
+
+    def get_alert_rule_states(self):
+        """
+        Grafana managed alert rules evaluation state (Prometheus compatible API): rule groups with their rules,
+        each with state (firing/pending/inactive), health and the active alert instances.
+
+        @return: list of rule group dicts.
+        """
+
+        return self.get("prometheus/grafana/api/v1/rules", old_style=True).get("data", {}).get("groups", [])
+
+    def get_dashboard(self, uid):
+        """
+        Dashboard by uid, classic API.
+
+        @param uid:
+        @return: {"dashboard": dashboard JSON model, "meta": {"url": ..., "folderTitle": ..., ...}}
+        """
+
+        return self.get(f"dashboards/uid/{uid}", old_style=True)
+
+    def get_dashboard_url(self, uid=None, dashboard_meta=None):
+        """
+        Link to a dashboard. No uid - the Grafana base URL.
+
+        @param uid:
+        @param dashboard_meta: get_dashboard()["meta"], saves the call.
+        @return:
+        """
+
+        if uid is None:
+            return self.public_address
+        if dashboard_meta is None:
+            dashboard_meta = self.get_dashboard(uid)["meta"]
+        return f"{self.public_address}{dashboard_meta.get('url') or f'/d/{uid}'}"
+
+    def get_datasource(self, uid):
+        """
+        Data source by uid.
+
+        @param uid:
+        @return:
+        """
+
+        return self.get(f"datasources/uid/{uid}", old_style=True)
+
+    def query_datasources(self, queries, time_from="now-1h", time_to="now"):
+        """
+        Run queries through the data source backends: POST /api/ds/query.
+
+        @param queries: query dicts, each with refId and datasource {"uid": ...} and the data source specific fields.
+        @param time_from: epoch ms or relative, e.g. "now-6h".
+        @param time_to:
+        @return: {"results": {refId: {"frames": [...], "error": ...}}}
+        """
+
+        return self.post("ds/query", {"queries": queries, "from": str(time_from), "to": str(time_to)},
+                         old_style=True)
+
+    @staticmethod
+    def build_query(datasource, query, ref_id="A", extra=None):
+        """
+        Query dict for /api/ds/query, the query text placed in the field the data source type expects.
+
+        @param datasource: data source dict, uid and type used.
+        @param query: InfluxQL/Flux, SQL, PromQL, LogQL, Lucene...
+        @param ref_id:
+        @param extra: more data source specific fields, override the generated ones.
+        @return:
+        """
+
+        datasource_type = datasource.get("type") or ""
+        ret = {"refId": ref_id, "datasource": {"uid": datasource["uid"], "type": datasource_type}}
+        if datasource_type == "influxdb":
+            is_flux = (datasource.get("jsonData") or {}).get("version") == "Flux"
+            ret.update({"query": query} if is_flux else {"query": query, "rawQuery": True,
+                                                         "resultFormat": "time_series"})
+        elif datasource_type in ["prometheus", "loki"]:
+            ret["expr"] = query
+        elif datasource_type in ["mysql", "postgres", "grafana-postgresql-datasource", "mssql",
+                                 "grafana-mysql-datasource"]:
+            ret.update({"rawSql": query, "format": "table", "rawQuery": True, "editorMode": "code"})
+        else:
+            ret["query"] = query
+        ret.update(extra or {})
+        return ret
+
+    @staticmethod
+    def iterate_panels(panels):
+        """
+        Dashboard panels, including the ones nested in collapsed rows.
+
+        @param panels:
+        @return:
+        """
+
+        for panel in panels or []:
+            yield panel
+            yield from GrafanaAPI.iterate_panels(panel.get("panels"))
+
+    @staticmethod
+    def get_variable_values(dashboard, overrides=None):
+        """
+        Template variables values: the dashboard's current values, overridden by the given ones.
+
+        @param dashboard: dashboard JSON model.
+        @param overrides: {name: value or [values]}
+        @return: {name: value or [values]}
+        """
+
+        ret = {}
+        for variable in (dashboard.get("templating") or {}).get("list", []):
+            current = (variable.get("current") or {}).get("value")
+            if current in ["$__all", ["$__all"]]:
+                current = variable.get("allValue") or [option.get("value") for option in variable.get("options", [])
+                                                       if option.get("value") != "$__all"]
+            ret[variable["name"]] = current
+        ret.update(overrides or {})
+        return ret
+
+    @staticmethod
+    def interpolate(text, variables, sql=False):
+        """
+        Replace $name, ${name}, ${name:format} and [[name]] with the values. Grafana's own $__ macros are kept,
+        the data source backend expands them.
+
+        @param text: string, or dict/list - interpolated recursively.
+        @param variables: {name: value or [values]}
+        @param sql: multi values formatted as 'a','b' instead of the regex (a|b).
+        @return:
+        """
+
+        if isinstance(text, dict):
+            return {key: GrafanaAPI.interpolate(value, variables, sql=sql) for key, value in text.items()}
+        if isinstance(text, list):
+            return [GrafanaAPI.interpolate(value, variables, sql=sql) for value in text]
+        if not isinstance(text, str):
+            return text
+
+        def format_value(value):
+            if not isinstance(value, list):
+                return str(value)
+            if len(value) == 1:
+                return str(value[0])
+            if sql:
+                return ",".join(f"'{item}'" for item in value)
+            return "(" + "|".join(str(item) for item in value) + ")"
+
+        for name in sorted(variables, key=len, reverse=True):
+            if name.startswith("__"):
+                continue
+            value = format_value(variables[name])
+            text = re.sub(r"\$\{" + re.escape(name) + r"(:[^}]*)?\}", lambda _, value=value: value, text)
+            text = text.replace(f"[[{name}]]", value)
+            text = re.sub(r"\$" + re.escape(name) + r"\b", lambda _, value=value: value, text)
+        return text
+
+    def resolve_datasource(self, datasource_ref, variables):
+        """
+        Data source dict from a panel/target reference: {"uid": ..., "type": ...}, a uid or name string,
+        or a template variable ("${DS}").
+
+        @param datasource_ref:
+        @param variables:
+        @return:
+        """
+
+        if isinstance(datasource_ref, dict):
+            datasource_ref = datasource_ref.get("uid")
+        if datasource_ref is None:
+            raise ValueError("The panel has no data source, the default data source is not resolved")
+        datasource_ref = self.interpolate(datasource_ref, variables)
+        if not self.datasources:
+            self.init_datasources()
+        for datasource in self.datasources:
+            if datasource_ref in [datasource.dict_src.get("uid"), datasource.dict_src.get("name")]:
+                return datasource.dict_src
+        raise ValueError(f"Data source not found: {datasource_ref}")
+
+    def get_panel_data(self, dashboard_uid, panel_id, time_from="now-1h", time_to="now", variables=None,
+                       max_data_points=1000):
+        """
+        Run a dashboard panel's queries with the dashboard variables.
+
+        @param dashboard_uid:
+        @param panel_id:
+        @param time_from:
+        @param time_to:
+        @param variables: {name: value or [values]} overriding the dashboard's current values.
+        @param max_data_points:
+        @return: (panel dict, queries sent, ds/query response)
+        """
+
+        dashboard = self.get_dashboard(dashboard_uid)["dashboard"]
+        for panel in self.iterate_panels(dashboard.get("panels")):
+            if panel.get("id") == panel_id:
+                break
+        else:
+            raise ValueError(f"Panel {panel_id} not found in dashboard {dashboard_uid}")
+
+        variable_values = self.get_variable_values(dashboard, variables)
+        queries = []
+        for target in panel.get("targets") or []:
+            if target.get("hide"):
+                continue
+            datasource = self.resolve_datasource(target.get("datasource") or panel.get("datasource"),
+                                                 variable_values)
+            is_sql = "sql" in (datasource.get("type") or "") or datasource.get("type") in ["postgres", "mssql"]
+            query = self.interpolate(target, variable_values, sql=is_sql)
+            query["datasource"] = {"uid": datasource["uid"], "type": datasource.get("type")}
+            query["maxDataPoints"] = max_data_points
+            queries.append(query)
+        if not queries:
+            raise ValueError(f"Panel {panel_id} has no queries")
+        return panel, queries, self.query_datasources(queries, time_from=time_from, time_to=time_to)
 
     def provision_dashboard(self, desired: Dashboard):
         """
