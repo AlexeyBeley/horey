@@ -3,6 +3,7 @@
 Standard environment maintainer.
 
 """
+import difflib
 import json
 import os
 from pathlib import Path
@@ -184,16 +185,38 @@ class EnvironmentAPI:
 
         self._subnets = value
 
-    def get_all_public_subnets(self):
+    def check_subnet_name(self, subnet, subnet_type, warnings=None):
+        """
+        Check the subnet Name tag against the configuration subnet_name_template.
+
+        :param subnet:
+        :param subnet_type: public or private
+        :param warnings: None - raise on mismatch. A list - append the mismatch to it and accept the subnet.
+        :return:
+        """
+
+        generated_name = self.configuration.subnet_name_template.format(type=subnet_type,
+                                                                        id=subnet.availability_zone_id)
+        if subnet.get_tagname("Name") == generated_name:
+            return
+        message = (f"Subnet {subnet.id} tag Name is '{subnet.get_tagname('Name')}', expected from the configuration "
+                   f"subnet_name_template: '{generated_name}'. Set subnet_name_template (or public_subnets/"
+                   f"private_subnets ids) in the configuration to match the subnets.")
+        if warnings is None:
+            raise ValueError(message)
+        warnings.append(message)
+
+    def get_all_public_subnets(self, warnings=None):
         """
         Get all
 
+        :param warnings: None - raise on a Name tag mismatch, a list - collect the mismatches as warnings.
         :return:
         """
 
         subnets = []
         for subnet in self.subnets:
-            # todo: change to tags or something
+            # Subnets with Name ending 'old' are retired. Could be a tag instead of the name suffix.
             if subnet.get_tagname("Name").endswith("old"):
                 continue
 
@@ -202,18 +225,15 @@ class EnvironmentAPI:
                     subnets.append(subnet)
                 continue
             if "public" in subnet.get_tagname("Name"):
-                generated_name = self.configuration.subnet_name_template.format(type="public",
-                                                                                id=subnet.availability_zone_id)
-                if subnet.get_tagname("Name") != generated_name:
-                    raise ValueError(
-                        f"Subnet {subnet.id} tag Name expected: {generated_name}, configured {subnet.get_tagname('Name')}")
+                self.check_subnet_name(subnet, "public", warnings=warnings)
                 subnets.append(subnet)
         return subnets
 
-    def get_all_private_subnets(self):
+    def get_all_private_subnets(self, warnings=None):
         """
         Get all
 
+        :param warnings: None - raise on a Name tag mismatch, a list - collect the mismatches as warnings.
         :return:
         """
         subnets = []
@@ -224,32 +244,45 @@ class EnvironmentAPI:
                 continue
 
             if "private" in subnet.get_tagname("Name"):
-                generated_name = self.configuration.subnet_name_template.format(type="private",
-                                                                                id=subnet.availability_zone_id)
-                if subnet.get_tagname("Name") != generated_name:
-                    raise ValueError(
-                        f"Subnet {subnet.id} tag Name expected: {generated_name}, configured {subnet.get_tagname('Name')}")
+                self.check_subnet_name(subnet, "private", warnings=warnings)
                 subnets.append(subnet)
         return subnets
 
-    def init_private_and_public_subnets(self):
+    def find_private_and_public_subnets(self, warnings=None):
         """
-        Find matching.
+        Find the matching private and public subnets: one of each per availability zone, availability_zones_count zones.
+        Not cached.
 
-        :return:
+        :param warnings: None - raise on any mismatch. A list - collect the subnet Name tag mismatches and a too small
+            availability zone intersection as warnings and return what was found (for read-only reports,
+            never for provisioning).
+        :return: private subnets, public subnets
         """
 
-        all_public_subnets = self.get_all_public_subnets()
-        all_private_subnets = self.get_all_private_subnets()
+        all_public_subnets = self.get_all_public_subnets(warnings=warnings)
+        all_private_subnets = self.get_all_private_subnets(warnings=warnings)
         public_subnets = {subnet.availability_zone_id: subnet for subnet in all_public_subnets}
         private_subnets = {subnet.availability_zone_id: subnet for subnet in all_private_subnets}
         intersection_set = set(public_subnets).intersection(set(private_subnets))
         if len(intersection_set) < self.configuration.availability_zones_count:
-            raise RuntimeError(f"Subnet intersection. Private {[sub.id for sub in all_private_subnets]}, Public {[sub.id for sub in all_public_subnets]}, {intersection_set=}")
+            message = (f"Subnet intersection. Private {[sub.id for sub in all_private_subnets]}, "
+                       f"Public {[sub.id for sub in all_public_subnets]}, {intersection_set=}, "
+                       f"availability_zones_count={self.configuration.availability_zones_count}")
+            if warnings is None:
+                raise RuntimeError(message)
+            warnings.append(message)
 
-        az_ids = list(intersection_set)[:self.configuration.availability_zones_count:]
-        self._private_subnets = [private_subnets[az_id] for az_id in az_ids]
-        self._public_subnets = [public_subnets[az_id] for az_id in az_ids]
+        az_ids = sorted(intersection_set)[:self.configuration.availability_zones_count:]
+        return [private_subnets[az_id] for az_id in az_ids], [public_subnets[az_id] for az_id in az_ids]
+
+    def init_private_and_public_subnets(self):
+        """
+        Find matching. Raises on any mismatch.
+
+        :return:
+        """
+
+        self._private_subnets, self._public_subnets = self.find_private_and_public_subnets()
 
     @property
     def public_subnets(self):
@@ -632,10 +665,11 @@ class EnvironmentAPI:
         self.provision_container_instance_ssh_key()
         launch_template = self.provision_container_instance_launch_template()
         ecs_cluster = self.provision_ecs_cluster()
-        auto_scaling_group = self.provision_container_instance_auto_scaling_group(launch_template)
-        self.provision_ecs_capacity_provider(auto_scaling_group)
-        self.attach_capacity_provider_to_ecs_cluster(ecs_cluster)
-        return True
+        # The remaining steps need provision_container_instance_auto_scaling_group(launch_template), which does not
+        # exist (it failed here with AttributeError): then provision_ecs_capacity_provider(auto_scaling_group) and
+        # attach_capacity_provider_to_ecs_cluster(ecs_cluster).
+        raise NotImplementedError(f"provision_ecs_infra: container instance auto scaling group for launch template "
+                                  f"{launch_template.name} and cluster {ecs_cluster.name} is not implemented")
 
     def provision_container_instance_security_group(self):
         """
@@ -1622,15 +1656,10 @@ class EnvironmentAPI:
         ecs_service.task_definition = ecs_task_definition.arn
 
         if service_target_group_arn is not None:
-            raise DeprecationWarning("""if load_balancer_container_port is None:
-                raise ValueError("load_balancer_container_port was not set while using service_target_group_arn")
-
-            ecs_service.load_balancers = [{
-                "targetGroupArn": service_target_group_arn,
-                "containerName": container_name,
-                "containerPort": load_balancer_container_port
-            }] """)
-            
+            raise DeprecationWarning(f"service_target_group_arn={service_target_group_arn} "
+                                     f"(container_name={container_name}, "
+                                     f"load_balancer_container_port={load_balancer_container_port}) is deprecated: "
+                                     f"pass load_blanacer_dicts")
 
         if service_registry_dicts is not None:
             ecs_service.service_registries = service_registry_dicts
@@ -1989,11 +2018,18 @@ class EnvironmentAPI:
 
         return config_set
 
+    class LoadBalancerNotFoundError(LookupError):
+        """
+        No usable load balancer with this name: missing, or not in an active/provisioning state.
+        """
+
     def get_load_balancer(self, name, full_information=False):
         """
-        Get ses config set
+        Get an active (or provisioning) application/network load balancer by name.
 
         :return:
+        :raises LoadBalancerNotFoundError: with the state of the load balancer or the closest names.
+            AWS errors (e.g. AccessDenied) are raised as they are.
         """
 
         load_balancer = LoadBalancer({})
@@ -2001,11 +2037,45 @@ class EnvironmentAPI:
         load_balancer.region = self.region
 
         if not self.aws_api.elbv2_client.update_load_balancer_information(load_balancer):
-            raise RuntimeError("Could not update load balancer information")
+            raise self.get_load_balancer_not_found_error(name)
         if full_information:
             self.aws_api.elbv2_client.get_load_balancer_full_information(load_balancer)
 
         return load_balancer
+
+    def get_load_balancer_not_found_error(self, name, suggestions_count=5):
+        """
+        Explain why the load balancer was not found: it exists in an unusable state, or no such name -
+        with the closest existing names.
+
+        :param name:
+        :param suggestions_count:
+        :return: LoadBalancerNotFoundError
+        """
+
+        region_load_balancers = self.aws_api.elbv2_client.get_region_load_balancers(self.region,
+                                                                                    full_information=False,
+                                                                                    get_tags=False)
+        for region_load_balancer in region_load_balancers:
+            if region_load_balancer.name == name:
+                return self.LoadBalancerNotFoundError(
+                    f"LoadBalancerNotActive: load balancer '{name}' in {self.region.region_mark} is in state "
+                    f"'{(region_load_balancer.state or {}).get('Code')}': "
+                    f"{(region_load_balancer.state or {}).get('Reason', '')}".rstrip(": "))
+
+        names = sorted(region_load_balancer.name for region_load_balancer in region_load_balancers)
+        name_lower = name.lower()
+        names_by_lower = {existing_name.lower(): existing_name for existing_name in names}
+        closest_names = [existing_name for existing_name in names
+                         if name_lower in existing_name.lower() or existing_name.lower() in name_lower]
+        closest_names += [names_by_lower[match] for match in
+                          difflib.get_close_matches(name_lower, list(names_by_lower), n=suggestions_count, cutoff=0.4)
+                          if names_by_lower[match] not in closest_names]
+        closest_names = closest_names[:suggestions_count]
+        suggestion = f"Closest names: {', '.join(closest_names)}" if closest_names else "No similar names"
+        return self.LoadBalancerNotFoundError(
+            f"LoadBalancerNotFound: no load balancer named '{name}' in {self.region.region_mark} "
+            f"({len(names)} load balancers in the region). {suggestion}.")
 
     def get_load_balancers_target_groups(self, load_balancer_name, full_information=False):
         """
@@ -2238,21 +2308,21 @@ class EnvironmentAPI:
         config.cache_dir = os.path.join(self.configuration.data_directory_path, "cache")
         config.reports_dir = os.path.join(self.configuration.data_directory_path, "reports")
         aws_cleaner = AWSCleaner(config, aws_api=self.aws_api)
-        # todo: aws_cleaner.cleanup_report_application_autoscaling()
+        # Not enabled yet: aws_cleaner.cleanup_report_application_autoscaling()
 
         aws_cleaner.cleanup_report_lambdas()
 
         # aws_cleaner.init_and_cache_all_s3_bucket_objects()
-        # todo: danger! self.perform_backups_cleanup()
+        # Not enabled, deletes recovery points: self.perform_backups_cleanup()
         aws_cleaner.cleanup_report_iam_users()
         aws_cleaner.cleanup_report_ecr_images()
 
         aws_cleaner.cleanup_report_ecs()
-        # todo: aws_cleaner.cleanup_report_elasticache()
+        # Not enabled yet: aws_cleaner.cleanup_report_elasticache()
 
         aws_cleaner.cleanup_report_sns()
         aws_cleaner.cleanup_report_ec2_pricing([self.region])
-        # todo: aws_cleaner.cleanup_report_lambda_pricing([self.region])
+        # Not enabled yet: aws_cleaner.cleanup_report_lambda_pricing([self.region])
         aws_cleaner.cleanup_report_ses()
         aws_cleaner.cleanup_report_security_groups()
         aws_cleaner.cleanup_report_load_balancers()
@@ -2272,7 +2342,7 @@ class EnvironmentAPI:
 
         :return:
         """
-        # todo: restrict by time.
+        # Deletes all the recovery points of the Default vault, not restricted by time.
         ret = list(self.aws_api.backup_client.yield_recovery_points_raw(self.region, filters_req={"BackupVaultName": "Default"}))
         for rec_point in ret:
             self.aws_api.backup_client.delete_recovery_point_raw(self.region, {"BackupVaultName": rec_point["BackupVaultName"],
