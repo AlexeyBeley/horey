@@ -2,10 +2,50 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadOnlyAcm",
+      "Effect": "Allow",
+      "Action": [
+        "acm:DescribeCertificate",
+        "acm:ListCertificates"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyApplicationAutoscaling",
+      "Effect": "Allow",
+      "Action": [
+        "application-autoscaling:DescribeScalableTargets",
+        "application-autoscaling:DescribeScalingActivities",
+        "application-autoscaling:DescribeScalingPolicies"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyCloudtrail",
+      "Effect": "Allow",
+      "Action": [
+        "cloudtrail:LookupEvents"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "ReadOnlyEc2",
       "Effect": "Allow",
       "Action": [
-        "ec2:DescribeNetworkInterfaces"
+        "ec2:DescribeInstanceStatus",
+        "ec2:DescribeNatGateways",
+        "ec2:DescribeNetworkAcls",
+        "ec2:DescribeNetworkInsightsAnalyses",
+        "ec2:DescribeNetworkInsightsPaths",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeSnapshots",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVolumes",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeVpcs",
+        "ec2:GetConsoleOutput"
       ],
       "Resource": "*"
     },
@@ -13,8 +53,12 @@
       "Sid": "ReadOnlyEcs",
       "Effect": "Allow",
       "Action": [
+        "ecs:DescribeCapacityProviders",
+        "ecs:DescribeContainerInstances",
         "ecs:DescribeServices",
+        "ecs:DescribeTaskDefinition",
         "ecs:DescribeTasks",
+        "ecs:ListContainerInstances",
         "ecs:ListServices",
         "ecs:ListTasks"
       ],
@@ -24,10 +68,32 @@
       "Sid": "ReadOnlyElasticloadbalancing",
       "Effect": "Allow",
       "Action": [
+        "elasticloadbalancing:DescribeListeners",
+        "elasticloadbalancing:DescribeLoadBalancerAttributes",
         "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeRules",
         "elasticloadbalancing:DescribeTags",
+        "elasticloadbalancing:DescribeTargetGroupAttributes",
         "elasticloadbalancing:DescribeTargetGroups",
         "elasticloadbalancing:DescribeTargetHealth"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyIam",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetAccessKeyLastUsed",
+        "iam:GetAccountSummary",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfiles",
+        "iam:ListRolePolicies",
+        "iam:ListRoles",
+        "iam:SimulatePrincipalPolicy"
       ],
       "Resource": "*"
     },
@@ -38,6 +104,22 @@
         "route53:GetHostedZone",
         "route53:ListHostedZones",
         "route53:ListResourceRecordSets"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlySts",
+      "Effect": "Allow",
+      "Action": [
+        "sts:DecodeAuthorizationMessage"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyTag",
+      "Effect": "Allow",
+      "Action": [
+        "tag:GetResources"
       ],
       "Resource": "*"
     }

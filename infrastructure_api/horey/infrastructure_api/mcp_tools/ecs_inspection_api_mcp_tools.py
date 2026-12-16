@@ -6,7 +6,7 @@ MCP tools of horey.infrastructure_api ECSInspectionAPI: read-only ECS services, 
 from typing import Any
 
 from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
-from horey.infrastructure_api.mcp_tools.aws_format import page, resource_name, to_snake
+from horey.infrastructure_api.mcp_tools.aws_format import page, resource_name, tags_dict, to_snake
 from horey.infrastructure_api.mcp_tools.base_mcp_tools import BaseMCPTools
 
 
@@ -97,6 +97,77 @@ def task_summary(task: dict[str, Any]) -> dict[str, Any]:
             "network_interfaces": to_snake(task.get("networkInterfaces", []))}
 
 
+def container_definition_summary(container: dict[str, Any]) -> dict[str, Any]:
+    """
+    Container definition: image, resources, ports, health check, variable NAMES, secret ARNs, logs.
+    """
+
+    return {"name": container.get("name"), "image": container.get("image"), "essential": container.get("essential"),
+            "cpu": container.get("cpu"), "memory": container.get("memory"),
+            "memory_reservation": container.get("memoryReservation"),
+            "port_mappings": to_snake(container.get("portMappings", [])),
+            "health_check": to_snake(container.get("healthCheck")),
+            "command": container.get("command"), "entry_point": container.get("entryPoint"),
+            "environment_variable_names": container.get("environment", []),
+            "environment_files": to_snake(container.get("environmentFiles", [])),
+            "secrets": [{"name": secret.get("name"), "value_from": secret.get("valueFrom")}
+                        for secret in container.get("secrets", [])],
+            "log_configuration": to_snake(container.get("logConfiguration")),
+            "depends_on": to_snake(container.get("dependsOn", [])),
+            "mount_points": to_snake(container.get("mountPoints", [])),
+            "repository_credentials": to_snake(container.get("repositoryCredentials")),
+            "readonly_root_filesystem": container.get("readonlyRootFilesystem"), "user": container.get("user")}
+
+
+def task_definition_summary(task_definition: dict[str, Any]) -> dict[str, Any]:
+    """
+    Task definition without values of environment variables or secrets.
+    """
+
+    return {"arn": task_definition.get("taskDefinitionArn"), "family": task_definition.get("family"),
+            "revision": task_definition.get("revision"), "status": task_definition.get("status"),
+            "cpu": task_definition.get("cpu"), "memory": task_definition.get("memory"),
+            "network_mode": task_definition.get("networkMode"),
+            "requires_compatibilities": task_definition.get("requiresCompatibilities", []),
+            "runtime_platform": to_snake(task_definition.get("runtimePlatform")),
+            "task_role_arn": task_definition.get("taskRoleArn"),
+            "execution_role_arn": task_definition.get("executionRoleArn"),
+            "registered_at": to_snake(task_definition.get("registeredAt")),
+            "registered_by": task_definition.get("registeredBy"),
+            "containers": [container_definition_summary(container)
+                           for container in task_definition.get("containerDefinitions", [])],
+            "volumes": to_snake(task_definition.get("volumes", [])),
+            "ephemeral_storage": to_snake(task_definition.get("ephemeralStorage")),
+            "tags": tags_dict(task_definition.get("tags"))}
+
+
+def resources_by_name(resources: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    ECS container instance resources: {"CPU": 1024, "MEMORY": 3891, ...}.
+    """
+
+    return {resource["name"]: resource.get("integerValue", resource.get("doubleValue", resource.get("longValue")))
+            for resource in resources if resource.get("type") != "STRINGSET"}
+
+
+def container_instance_summary(instance: dict[str, Any]) -> dict[str, Any]:
+    """
+    Container instance: EC2 id, status, agent, tasks, remaining/registered CPU and memory.
+    """
+
+    return {"arn": instance.get("containerInstanceArn"), "ec2_instance_id": instance.get("ec2InstanceId"),
+            "status": instance.get("status"), "status_reason": instance.get("statusReason"),
+            "agent_connected": instance.get("agentConnected"), "agent_update_status": instance.get("agentUpdateStatus"),
+            "agent_version": (instance.get("versionInfo") or {}).get("agentVersion"),
+            "docker_version": (instance.get("versionInfo") or {}).get("dockerVersion"),
+            "running_tasks": instance.get("runningTasksCount"), "pending_tasks": instance.get("pendingTasksCount"),
+            "remaining_resources": resources_by_name(instance.get("remainingResources", [])),
+            "registered_resources": resources_by_name(instance.get("registeredResources", [])),
+            "capacity_provider": instance.get("capacityProviderName"),
+            "health_status": (instance.get("healthStatus") or {}).get("overallStatus"),
+            "registered_at": to_snake(instance.get("registeredAt"))}
+
+
 class ECSInspectionAPIMCPTools(BaseMCPTools):
     """
     ECSInspectionAPI tools.
@@ -167,3 +238,64 @@ class ECSInspectionAPIMCPTools(BaseMCPTools):
             Get one ECS task by id or ARN: the ecs_list_tasks fields. Stopped tasks are kept by ECS for about an hour.
             """
             return task_summary(self.ecs(configuration_name).get_task(cluster_name, task_id))
+
+        @self.registry.tool(read_only=True)
+        def ecs_get_task_definition(family_or_arn: str, configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Get an ECS task definition: revision, status, cpu/memory, network mode, task and execution roles, containers
+            (image, essential, ports, health check, command, environment variable NAMES only, secrets as name + ARN
+            reference only, log configuration, mounts), volumes, tags. Values of variables and secrets are never
+            returned. Use it to compare the running revision (ecs_get_service task_definition) with the intended one.
+            family_or_arn: "family" (latest active), "family:revision" or ARN.
+            """
+            return task_definition_summary(self.ecs(configuration_name).get_task_definition(family_or_arn))
+
+        @self.registry.tool(read_only=True)
+        def ecs_list_container_instances(cluster_name: str, limit: int = 50,
+                                         configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            List the container instances (EC2 capacity) of an ECS cluster: EC2 instance id, status, agent connected and
+            version, running/pending tasks, remaining and registered CPU/memory, capacity provider, health.
+            Use it when tasks can not be placed (no capacity, disconnected agent). Fargate-only clusters have none.
+            limit: 1-500; truncated: more exist.
+            """
+            instances, truncated = self.ecs(configuration_name).list_container_instances(cluster_name, limit=limit)
+            return page([container_instance_summary(instance) for instance in instances], truncated)
+
+        @self.registry.tool(read_only=True)
+        def ecs_describe_capacity_providers(names: list[str] | None = None, limit: int = 50,
+                                            configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Describe ECS capacity providers: status, auto scaling group ARN, managed scaling (status, target capacity,
+            step sizes), managed termination protection and draining, update status, tags.
+            Use it when a cluster does not scale out for pending tasks.
+            names: capacity provider names; empty - all of the region. limit: 1-500; truncated: more exist.
+            """
+            providers, truncated = self.ecs(configuration_name).describe_capacity_providers(names=names, limit=limit)
+            return page([{"name": provider.get("name"), "arn": provider.get("capacityProviderArn"),
+                          "status": provider.get("status"), "update_status": provider.get("updateStatus"),
+                          "update_status_reason": provider.get("updateStatusReason"),
+                          "auto_scaling_group_provider": to_snake(provider.get("autoScalingGroupProvider")),
+                          "tags": tags_dict(provider.get("tags"))} for provider in providers], truncated)
+
+        @self.registry.tool(read_only=True)
+        def application_autoscaling_describe(service_namespace: str, resource_id: str = "", activities_limit: int = 20,
+                                             configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Describe Application Auto Scaling: scalable targets (min/max capacity, suspended state), scaling policies
+            (target tracking / step settings, alarms) and the newest scaling activities (status, cause, message).
+            Use it to explain why a service scaled, or did not.
+            service_namespace: ecs, dynamodb, rds, lambda, elasticache... resource_id: e.g.
+            "service/cluster-horey/service-horey" (ECS), "table/table-horey" (DynamoDB); empty - the whole namespace.
+            """
+            result = self.ecs(configuration_name).describe_application_autoscaling(
+                service_namespace, resource_id=resource_id, activities_limit=activities_limit)
+            return {"scalable_targets": to_snake(result["ScalableTargets"]),
+                    "scaling_policies": to_snake(result["ScalingPolicies"]),
+                    "scaling_activities": [{"resource_id": activity.get("ResourceId"),
+                                            "status": activity.get("StatusCode"),
+                                            "status_message": activity.get("StatusMessage"),
+                                            "description": activity.get("Description"), "cause": activity.get("Cause"),
+                                            "start_time": to_snake(activity.get("StartTime")),
+                                            "end_time": to_snake(activity.get("EndTime"))}
+                                           for activity in result["ScalingActivities"]]}

@@ -10,10 +10,13 @@ from typing import Any
 
 from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
 from horey.infrastructure_api.elb_inspection_api import ELBInspectionAPI
+from horey.infrastructure_api.iam_inspection_api import IAMInspectionAPI
 from horey.infrastructure_api.inspection_api import InspectionAPI
 from horey.infrastructure_api.route53_inspection_api import Route53InspectionAPI
+from horey.infrastructure_api.vpc_inspection_api import VPCInspectionAPI
 
-INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspectionAPI, Route53InspectionAPI]
+INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspectionAPI, Route53InspectionAPI,
+                                                     VPCInspectionAPI, IAMInspectionAPI]
 
 # Data-plane and credential actions the policy must never contain. Not added as a Deny statement: the role of the
 # MCP service may need some of them for other tools (e.g. secretsmanager:GetSecretValue for get_secret).

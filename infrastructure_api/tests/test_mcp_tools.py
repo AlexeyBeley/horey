@@ -31,6 +31,7 @@ from horey.infrastructure_api.cicd_api_configuration_policy import CICDAPIConfig
 from horey.infrastructure_api.environment_api import EnvironmentAPI
 from horey.infrastructure_api.mcp_tools import MCP_TOOLS_CLASSES, register_mcp_tools
 from horey.infrastructure_api.mcp_tools.cloudwatch_api_mcp_tools import parse_time
+from horey.infrastructure_api.mcp_tools.ec2_api_mcp_tools import EC2APIMCPTools
 from horey.infrastructure_api.secrets_api import SecretsAPI
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 from horey.provision_constructor.provision_constructor import ProvisionConstructor
@@ -431,9 +432,11 @@ def fixture_tagged_mcp_server(tmp_path: Path) -> MCPServer:
 
 
 @pytest.mark.unit
-def test_ec2_tools_annotations(tagged_mcp_server: MCPServer) -> None:
+def test_ec2_tools_annotations(tagged_mcp_server: MCPServer, tmp_path: Path) -> None:
+    ec2_api_registry = MCPToolsRegistry(MCPServer("horey"), "infrastructure_api", tmp_path)
+    EC2APIMCPTools(ec2_api_registry, lambda configuration_name: None).register()
     tools = {tool.name.removeprefix("infrastructure_api_"): tool.annotations
-             for tool in asyncio.run(tagged_mcp_server.list_tools()) if "ec2_" in tool.name}
+             for tool in asyncio.run(tagged_mcp_server.list_tools()) if "ec2_" in tool.name and tool.name in ec2_api_registry.tool_names}
     read_only = {name for name, annotations in tools.items() if annotations.read_only_hint}
     destructive = {name for name, annotations in tools.items() if annotations.destructive_hint}
     assert read_only == {"ec2_list_instances", "ec2_get_instance", "ec2_get_security_group",
@@ -1007,7 +1010,8 @@ def test_run_remote_provision_constructor_storage_service(mcp_server: MCPServer,
 
 
 @pytest.mark.unit
-def test_run_remote_provision_constructor_no_bucket(mcp_server: MCPServer, fake_ec2: FakeEC2,
+@pytest.mark.usefixtures("fake_ec2")
+def test_run_remote_provision_constructor_no_bucket(mcp_server: MCPServer,
                                                     remote_provisions: list[dict[str, Any]]) -> None:
     assert call(mcp_server, "cicd_run_remote_provision_constructor", {
         "instance_name": "instance-horey", "system_function_name": "raw", "parameters": {"command": "ls"},

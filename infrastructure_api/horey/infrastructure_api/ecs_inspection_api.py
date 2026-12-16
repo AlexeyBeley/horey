@@ -18,8 +18,16 @@ class ECSInspectionAPI(InspectionAPI):
         "ecs": {"list_services": "ecs:ListServices",
                 "describe_services": "ecs:DescribeServices",
                 "list_tasks": "ecs:ListTasks",
-                "describe_tasks": "ecs:DescribeTasks"},
+                "describe_tasks": "ecs:DescribeTasks",
+                "describe_task_definition": "ecs:DescribeTaskDefinition",
+                "list_container_instances": "ecs:ListContainerInstances",
+                "describe_container_instances": "ecs:DescribeContainerInstances",
+                "describe_capacity_providers": "ecs:DescribeCapacityProviders"},
         "ec2": {"describe_network_interfaces": "ec2:DescribeNetworkInterfaces"},
+        "application-autoscaling": {
+            "describe_scalable_targets": "application-autoscaling:DescribeScalableTargets",
+            "describe_scaling_policies": "application-autoscaling:DescribeScalingPolicies",
+            "describe_scaling_activities": "application-autoscaling:DescribeScalingActivities"},
     }
 
     DESCRIBE_SERVICES_MAX = 10
@@ -180,3 +188,83 @@ class ECSInspectionAPI(InspectionAPI):
         """
 
         return self.describe_tasks(cluster_name, [task_id])[0]
+
+    def get_task_definition(self, family_or_arn: str) -> dict[str, Any]:
+        """
+        Task definition without secret values: container "environment" values and "environmentFiles" removed
+        (environment becomes the variable names), "secrets" keep only name and valueFrom (an ARN, not the value),
+        repository credentials keep only the secret ARN.
+
+        :param family_or_arn: "family" (latest ACTIVE), "family:revision" or ARN
+        :return: DescribeTaskDefinition taskDefinition with "tags"
+        """
+
+        response = self.call("ecs", "describe_task_definition", taskDefinition=family_or_arn, include=["TAGS"])
+        task_definition = response["taskDefinition"]
+        task_definition["tags"] = response.get("tags", [])
+        for container in task_definition.get("containerDefinitions", []):
+            container["environment"] = sorted(variable["name"] for variable in container.get("environment", []))
+            container["environmentFiles"] = [{"type": item.get("type")} for item in container.get("environmentFiles", [])]
+            container["secrets"] = [{"name": secret.get("name"), "valueFrom": secret.get("valueFrom")}
+                                    for secret in container.get("secrets", [])]
+            if container.get("repositoryCredentials"):
+                container["repositoryCredentials"] = {
+                    "credentialsParameter": container["repositoryCredentials"].get("credentialsParameter")}
+            log_configuration = container.get("logConfiguration") or {}
+            if log_configuration.get("options"):
+                log_configuration["options"] = {key: self.REDACTED if self.is_secret_name(key) else value
+                                                for key, value in log_configuration["options"].items()}
+            if container.get("command"):
+                container["command"] = [self.scrub_text(part) for part in container["command"]]
+            if container.get("entryPoint"):
+                container["entryPoint"] = [self.scrub_text(part) for part in container["entryPoint"]]
+        return task_definition
+
+    def list_container_instances(self, cluster_name: str, limit: int | None = None) -> tuple[list[dict[str, Any]], bool]:
+        """
+        Container instances (EC2 capacity) of a cluster.
+
+        :return: DescribeContainerInstances items, truncated
+        """
+
+        arns, truncated = self.take("ecs", "list_container_instances", "containerInstanceArns",
+                                    self.clamp_limit(limit), cluster=cluster_name)
+        instances = []
+        for chunk in self.chunks(arns, self.DESCRIBE_TASKS_MAX):
+            instances += self.call("ecs", "describe_container_instances", cluster=cluster_name,
+                                   containerInstances=chunk).get("containerInstances", [])
+        return instances, truncated
+
+    def describe_capacity_providers(self, names: list[str] | None = None,
+                                    limit: int | None = None) -> tuple[list[dict[str, Any]], bool]:
+        """
+        Capacity providers by name, or all of the region.
+
+        :return: DescribeCapacityProviders items, truncated
+        """
+
+        request = {"capacityProviders": names} if names else {}
+        return self.take("ecs", "describe_capacity_providers", "capacityProviders", self.clamp_limit(limit),
+                         include=["TAGS"], **request)
+
+    def describe_application_autoscaling(self, service_namespace: str, resource_id: str = "",
+                                         activities_limit: int = 20) -> dict[str, list[dict[str, Any]]]:
+        """
+        Scalable targets, scaling policies and the newest scaling activities of a namespace (or one resource).
+
+        :param service_namespace: ecs, dynamodb, rds, lambda...
+        :param resource_id: e.g. "service/cluster-horey/service-horey", "table/table-horey"; empty - all
+        :param activities_limit:
+        :return: {"ScalableTargets", "ScalingPolicies", "ScalingActivities"}
+        """
+
+        request: dict[str, Any] = {"ServiceNamespace": service_namespace}
+        targets, _ = self.take("application-autoscaling", "describe_scalable_targets", "ScalableTargets", self.MAX_LIMIT,
+                               **request, **({"ResourceIds": [resource_id]} if resource_id else {}))
+        if resource_id:
+            request["ResourceId"] = resource_id
+        policies, _ = self.take("application-autoscaling", "describe_scaling_policies", "ScalingPolicies",
+                                self.MAX_LIMIT, **request)
+        activities, _ = self.take("application-autoscaling", "describe_scaling_activities", "ScalingActivities",
+                                  max(0, activities_limit), **request)
+        return {"ScalableTargets": targets, "ScalingPolicies": policies, "ScalingActivities": activities}

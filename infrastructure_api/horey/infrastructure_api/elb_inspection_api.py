@@ -17,7 +17,13 @@ class ELBInspectionAPI(InspectionAPI):
         "elbv2": {"describe_load_balancers": "elasticloadbalancing:DescribeLoadBalancers",
                   "describe_tags": "elasticloadbalancing:DescribeTags",
                   "describe_target_groups": "elasticloadbalancing:DescribeTargetGroups",
-                  "describe_target_health": "elasticloadbalancing:DescribeTargetHealth"},
+                  "describe_target_health": "elasticloadbalancing:DescribeTargetHealth",
+                  "describe_listeners": "elasticloadbalancing:DescribeListeners",
+                  "describe_rules": "elasticloadbalancing:DescribeRules",
+                  "describe_load_balancer_attributes": "elasticloadbalancing:DescribeLoadBalancerAttributes",
+                  "describe_target_group_attributes": "elasticloadbalancing:DescribeTargetGroupAttributes"},
+        "acm": {"list_certificates": "acm:ListCertificates",
+                "describe_certificate": "acm:DescribeCertificate"},
     }
 
     DESCRIBE_TAGS_MAX_ARNS = 20
@@ -96,3 +102,88 @@ class ELBInspectionAPI(InspectionAPI):
             "elbv2", "describe_target_health",
             TargetGroupArn=target_group["TargetGroupArn"]).get("TargetHealthDescriptions", [])
         return target_group
+
+    def get_load_balancer(self, load_balancer_name_or_arn: str) -> dict[str, Any]:
+        """
+        Load balancer by name or ARN.
+
+        :param load_balancer_name_or_arn:
+        :return: DescribeLoadBalancers item
+        """
+
+        key = "LoadBalancerArns" if load_balancer_name_or_arn.startswith("arn:") else "Names"
+        return self.call("elbv2", "describe_load_balancers",
+                         **{key: [load_balancer_name_or_arn]})["LoadBalancers"][0]
+
+    def get_listener_rules(self, load_balancer_name_or_arn: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """
+        Listeners of a load balancer, each with its "Rules" (by priority, default last).
+
+        :param load_balancer_name_or_arn:
+        :return: load balancer, DescribeListeners items with "Rules"
+        """
+
+        load_balancer = self.get_load_balancer(load_balancer_name_or_arn)
+        listeners, _ = self.take("elbv2", "describe_listeners", "Listeners", 10 ** 6,
+                                 LoadBalancerArn=load_balancer["LoadBalancerArn"])
+        for listener in listeners:
+            rules, _ = self.take("elbv2", "describe_rules", "Rules", 10 ** 6, ListenerArn=listener["ListenerArn"])
+            listener["Rules"] = sorted(rules, key=lambda rule: (rule.get("IsDefault", False),
+                                                                int(rule["Priority"]) if rule.get("Priority", "").isdigit()
+                                                                else 0))
+        return load_balancer, sorted(listeners, key=lambda listener: listener.get("Port") or 0)
+
+    def get_attributes(self, load_balancer_name_or_arn: str) -> tuple[dict[str, Any], dict[str, str],
+                                                                      list[dict[str, Any]]]:
+        """
+        Load balancer attributes and the attributes of its target groups.
+
+        :param load_balancer_name_or_arn:
+        :return: load balancer, {attribute key: value}, target groups with "Attributes" ({key: value})
+        """
+
+        load_balancer = self.get_load_balancer(load_balancer_name_or_arn)
+        attributes = {item["Key"]: item.get("Value") for item in self.call(
+            "elbv2", "describe_load_balancer_attributes",
+            LoadBalancerArn=load_balancer["LoadBalancerArn"]).get("Attributes", [])}
+        target_groups, _ = self.take("elbv2", "describe_target_groups", "TargetGroups", 10 ** 6,
+                                     LoadBalancerArn=load_balancer["LoadBalancerArn"])
+        for target_group in target_groups:
+            target_group["Attributes"] = {item["Key"]: item.get("Value") for item in self.call(
+                "elbv2", "describe_target_group_attributes",
+                TargetGroupArn=target_group["TargetGroupArn"]).get("Attributes", [])}
+        return load_balancer, attributes, target_groups
+
+    # pylint: disable= too-many-arguments
+    def list_certificates(self, domain_contains: str = "", status: str = "", limit: int | None = None,
+                          region: str = "") -> tuple[list[dict[str, Any]], bool]:
+        """
+        ACM certificates, any key type.
+
+        :param domain_contains: case-insensitive substring of the domain name or a SAN (as listed by ACM)
+        :param status: e.g. ISSUED, PENDING_VALIDATION, EXPIRED; empty - all
+        :param limit:
+        :param region: default - the environment region (CloudFront certificates are in us-east-1)
+        :return: ListCertificates summaries, truncated
+        """
+
+        request: dict[str, Any] = {"Includes": {"keyTypes": ["RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096",
+                                                             "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"]}}
+        if status:
+            request["CertificateStatuses"] = [status.upper()]
+
+        def predicate(summary: dict[str, Any]) -> bool:
+            names = [summary.get("DomainName", "")] + summary.get("SubjectAlternativeNameSummaries", [])
+            return any(self.contains(name, domain_contains) for name in names)
+
+        return self.take("acm", "list_certificates", "CertificateSummaryList", self.clamp_limit(limit),
+                         predicate=predicate, region=region, **request)
+
+    def get_certificate(self, certificate_arn: str) -> dict[str, Any]:
+        """
+        ACM certificate details, in the region of its ARN. No private key, no certificate body.
+        """
+
+        region = certificate_arn.split(":")[3] if certificate_arn.startswith("arn:") else ""
+        return self.call("acm", "describe_certificate", region=region,
+                         CertificateArn=certificate_arn)["Certificate"]
