@@ -27,15 +27,15 @@ class DynamoDBInspectionAPI(InspectionAPI):
         Table names.
         """
 
-        return self.take("dynamodb", "list_tables", "TableNames", self.clamp_limit(limit, default=100),
-                         predicate=lambda name: self.contains(name, name_contains))
+        return self.take(self.aws_api.dynamodb_client.yield_list_tables_raw(self.region),
+                         self.clamp_limit(limit, default=100), predicate=lambda name: self.contains(name, name_contains))
 
     def describe_table(self, table_name: str) -> dict[str, Any]:
         """
         Table with "TimeToLive" and "ContinuousBackups" (point-in-time recovery).
         """
 
-        table = self.call("dynamodb", "describe_table", TableName=table_name)["Table"]
+        table = self.aws_api.dynamodb_client.describe_table_raw(self.region, {"TableName": table_name})["Table"]
         table["TimeToLive"] = self.describe_time_to_live(table_name)
         table["ContinuousBackups"] = self.describe_continuous_backups(table_name)
         return table
@@ -45,15 +45,16 @@ class DynamoDBInspectionAPI(InspectionAPI):
         Continuous backups and point-in-time recovery status.
         """
 
-        return self.call("dynamodb", "describe_continuous_backups",
-                         TableName=table_name).get("ContinuousBackupsDescription", {})
+        return self.aws_api.dynamodb_client.describe_continuous_backups_raw(
+            self.region, {"TableName": table_name}).get("ContinuousBackupsDescription", {})
 
     def describe_time_to_live(self, table_name: str) -> dict[str, Any]:
         """
         TTL status and attribute.
         """
 
-        return self.call("dynamodb", "describe_time_to_live", TableName=table_name).get("TimeToLiveDescription", {})
+        return self.aws_api.dynamodb_client.describe_time_to_live_raw(
+            self.region, {"TableName": table_name}).get("TimeToLiveDescription", {})
 
     def list_backups(self, table_name: str = "", limit: int | None = None) -> tuple[list[dict[str, Any]], bool]:
         """
@@ -61,11 +62,12 @@ class DynamoDBInspectionAPI(InspectionAPI):
         """
 
         request = {"TableName": table_name} if table_name else {}
-        return self.take("dynamodb", "list_backups", "BackupSummaries", self.clamp_limit(limit), **request)
+        return self.take(self.aws_api.dynamodb_client.yield_list_backups_raw(self.region, request),
+                         self.clamp_limit(limit))
 
     def describe_limits(self) -> dict[str, Any]:
         """
         Account and table capacity quotas of the region.
         """
 
-        return self.call("dynamodb", "describe_limits")
+        return self.aws_api.dynamodb_client.describe_limits_raw(self.region)

@@ -1,6 +1,6 @@
 """
 Read-only inspection tools, P1: ELB listeners/attributes, ACM, ECS extras, Application Auto Scaling, EC2/VPC
-networking and instance diagnostics, IAM, STS, CloudTrail, tagging. AWS stubbed with botocore Stubber.
+networking and instance diagnostics, IAM, STS, tagging. AWS stubbed with botocore Stubber.
 """
 
 import base64
@@ -34,20 +34,6 @@ def iam_role(name: str = "role-horey") -> dict[str, Any]:
 def instance_profile(name: str = "profile-horey") -> dict[str, Any]:
     return {"Path": "/", "InstanceProfileName": name, "InstanceProfileId": "AIPAHOREY0000000000000",
             "Arn": f"arn:aws:iam::000000000000:instance-profile/{name}", "CreateDate": NOW, "Roles": [iam_role()]}
-
-
-def cloudtrail_event(name: str, resource: str, username: str = "user-horey") -> dict[str, Any]:
-    detail = {"userIdentity": {"type": "AssumedRole", "arn": f"arn:aws:sts::000000000000:assumed-role/role-horey/{username}",
-                               "sessionContext": {"sessionIssuer": {"arn": ROLE_ARN}}},
-              "sourceIPAddress": "203.0.113.5", "userAgent": "agent-horey", "awsRegion": "us-east-1",
-              "requestParameters": {"groupId": resource, "password": "password-horey",
-                                    "note": "token=token-horey-value"},
-              "responseElements": {"credentials": {"sessionToken": "session-horey"}},
-              "errorCode": "Client.UnauthorizedOperation", "errorMessage": "not authorized"}
-    return {"EventId": f"id-{name}", "EventName": name, "ReadOnly": "false", "EventTime": NOW, "Username": username,
-            "EventSource": "ec2.amazonaws.com", "Resources": [{"ResourceType": "AWS::EC2::SecurityGroup",
-                                                               "ResourceName": resource}],
-            "CloudTrailEvent": json.dumps(detail)}
 
 
 # Every tool: (arguments, service and operation of its first AWS call, a "not found" error code of that call).
@@ -93,7 +79,6 @@ TOOLS = {
     "iam_get_account_summary": ({}, "iam", "get_account_summary", "NoSuchEntity"),
     "iam_get_access_key_last_used": ({"access_key_id": "AKIAHOREY00000000000"}, "iam", "get_access_key_last_used",
                                      "NoSuchEntity"),
-    "cloudtrail_lookup_events": ({}, "cloudtrail", "lookup_events", "ResourceNotFoundException"),
     "resourcegroupstagging_get_resources": ({"tag_filters": {"Name": ["mcp"]}}, "resourcegroupstaggingapi",
                                             "get_resources", "ResourceNotFoundException"),
 }
@@ -119,7 +104,6 @@ LIST_TOOLS = {
     "ec2_list_snapshots": ({}, "ec2", "describe_snapshots", "Snapshots", {"SnapshotId": "snap-horey"}),
     "iam_list_roles": ({}, "iam", "list_roles", "Roles", iam_role()),
     "iam_list_instance_profiles": ({}, "iam", "list_instance_profiles", "InstanceProfiles", instance_profile()),
-    "cloudtrail_lookup_events": ({}, "cloudtrail", "lookup_events", "Events", cloudtrail_event("Describe", "sg-1")),
     "resourcegroupstagging_get_resources": ({"tag_filters": {"Name": ["mcp"]}}, "resourcegroupstaggingapi",
                                             "get_resources", "ResourceTagMappingList",
                                             {"ResourceARN": arn("ecs", "service/cluster-horey/mcp")}),
@@ -438,7 +422,7 @@ def test_ec2_list_volumes_by_instance(aws: StubbedAWS, mcp_server: MCPServer) ->
     assert item["name"] == "vol-horey-root" and item["size"] == 30
 
 
-# ---- IAM / STS / CloudTrail / tagging ----
+# ---- IAM / STS / tagging ----
 
 @pytest.mark.unit
 def test_iam_get_role(aws: StubbedAWS, mcp_server: MCPServer) -> None:
@@ -503,36 +487,6 @@ def test_iam_get_account_summary_and_access_key(aws: StubbedAWS, mcp_server: MCP
     result = call(mcp_server, "iam_get_access_key_last_used", {"access_key_id": "AKIAHOREY00000000000"})
     assert result == {"user_name": "user-horey", "last_used": {"last_used_date": "2026-12-16T10:00:00Z",
                                                                "service_name": "s3", "region": "us-east-1"}}
-
-
-@pytest.mark.unit
-def test_cloudtrail_lookup_events(aws: StubbedAWS, mcp_server: MCPServer, monkeypatch: pytest.MonkeyPatch) -> None:
-    del monkeypatch
-    aws.add("cloudtrail", "lookup_events", {"Events": [
-        cloudtrail_event("AuthorizeSecurityGroupIngress", "sg-horey"),
-        cloudtrail_event("RevokeSecurityGroupIngress", "sg-horey")]})
-    result = call(mcp_server, "cloudtrail_lookup_events", {"resource_name": "sg-horey",
-                                                           "event_name": "AuthorizeSecurityGroupIngress",
-                                                           "start_time": "2026-12-01T00:00:00Z",
-                                                           "include_request_parameters": True})
-    assert result["count"] == 1
-    event = result["items"][0]
-    assert event["principal_arn"].endswith("/user-horey") and event["session_issuer_arn"] == ROLE_ARN
-    assert event["source_ip"] == "203.0.113.5" and event["error_code"] == "Client.UnauthorizedOperation"
-    assert event["request_parameters"]["groupId"] == "sg-horey"
-    dumped = json.dumps(result)
-    for secret in ["password-horey", "token-horey-value", "session-horey"]:
-        assert secret not in dumped
-
-
-@pytest.mark.unit
-def test_cloudtrail_lookup_events_sends_one_attribute(aws: StubbedAWS, mcp_server: MCPServer) -> None:
-    aws.add("cloudtrail", "lookup_events", {"Events": []}, expected_params={
-        "StartTime": datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc),
-        "EndTime": datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc),
-        "LookupAttributes": [{"AttributeKey": "EventName", "AttributeValue": "PutRolePolicy"}]})
-    call(mcp_server, "cloudtrail_lookup_events", {"event_name": "PutRolePolicy", "username": "user-horey",
-                                                  "start_time": "2026-12-01", "end_time": "2026-12-02"})
 
 
 @pytest.mark.unit

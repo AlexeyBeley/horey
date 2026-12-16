@@ -1,6 +1,7 @@
 """
-The read-only inspection framework: operation allowlist/denylist, error categories, the IAM policy generated from
-AWS_OPERATIONS, read-only tool annotations, output formatting and secret scrubbing.
+The read-only inspection framework: explicit horey.aws_api client methods for every declared operation, error
+categories, the IAM policy generated from AWS_OPERATIONS (the only read-only guard), read-only tool annotations,
+output formatting and secret scrubbing.
 """
 
 import asyncio
@@ -13,9 +14,11 @@ import pytest
 from inspection_stubs import StubbedAWS, fixture_aws, fixture_mcp_server, call_error  # pylint: disable= unused-import
 from mcp.server.mcpserver import MCPServer
 
-from horey.aws_api.aws_clients.read_only_client import AWSReadOnlyError, ReadOnlyClient, ReadOnlyOperationError
+from horey.aws_api.aws_api import AWSAPI
+from horey.aws_api.aws_clients.aws_api_error import AWSAPIError
+from horey.aws_api.base_entities.region import Region
 from horey.infrastructure_api.inspection_api import InspectionAPI
-from horey.infrastructure_api.inspection_apis import (FORBIDDEN_IAM_ACTIONS, INSPECTION_API_CLASSES,
+from horey.infrastructure_api.inspection_apis import (FORBIDDEN_IAM_ACTIONS, READ_ONLY_API_CLASSES,
                                                       get_read_only_iam_policy)
 from horey.infrastructure_api.mcp_tools import register_mcp_tools
 from horey.infrastructure_api.mcp_tools.aws_format import resource_name, snake_case, to_snake
@@ -23,6 +26,7 @@ from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 
 # pylint: disable= missing-function-docstring
 
+AWS_API = AWSAPI()
 POLICY_FILE_PATH = Path(__file__).parent.parent / "docs" / "aws_read_only_inspection_policy.json"
 
 # IAM action names that differ from the boto3 operation name.
@@ -39,6 +43,19 @@ IAM_ACTION_EXCEPTIONS = {
 }
 IAM_PREFIXES = {"elbv2": "elasticloadbalancing", "sesv2": "ses", "resourcegroupstaggingapi": "tag"}
 
+# boto3 client name -> AWSAPI client attribute.
+AWS_API_CLIENTS = {"acm": "acm_client", "application-autoscaling": "application_autoscaling_client",
+                   "cloudtrail": "cloudtrail_client", "cloudwatch": "cloud_watch_client",
+                   "dynamodb": "dynamodb_client", "ec2": "ec2_client", "ecs": "ecs_client", "eks": "eks_client",
+                   "elbv2": "elbv2_client", "iam": "iam_client",
+                   "resourcegroupstaggingapi": "resource_groups_tagging_api_client", "route53": "route53_client",
+                   "route53resolver": "route53resolver_client", "s3": "s3_client", "ses": "ses_client",
+                   "sesv2": "sesv2_client", "ssm": "ssm_client", "sts": "sts_client"}
+# Client methods not named <operation>_raw / yield_<operation>_raw.
+CLIENT_METHOD_EXCEPTIONS = {("cloudtrail", "lookup_events"): "yield_events_raw",
+                            ("cloudwatch", "get_metric_data"): "get_metric_data_page_raw",
+                            ("s3", "get_bucket_website"): "get_bucket_website_configuration_raw"}
+
 INSPECTION_TOOL_PREFIXES = ("elb_", "ecs_", "route53_", "route53resolver_", "acm_", "application_autoscaling_",
                             "ec2_list_security_groups", "ec2_list_network_interfaces", "ec2_list_subnets",
                             "ec2_list_route_tables", "ec2_list_network_acls", "ec2_list_vpcs",
@@ -50,32 +67,6 @@ INSPECTION_TOOL_PREFIXES = ("elb_", "ecs_", "route53_", "route53resolver_", "acm
 
 
 @pytest.mark.unit
-def test_read_only_client_refuses_forbidden_operations() -> None:
-    with pytest.raises(ReadOnlyOperationError, match="forbidden"):
-        ReadOnlyClient("s3", {"get_object"})
-    with pytest.raises(ReadOnlyOperationError, match="forbidden"):
-        ReadOnlyClient("dynamodb", {"scan"})
-    with pytest.raises(ReadOnlyOperationError, match="forbidden"):
-        ReadOnlyClient("secretsmanager", {"get_secret_value"})
-    with pytest.raises(ReadOnlyOperationError, match="not a read-only operation"):
-        ReadOnlyClient("ec2", {"terminate_instances"})
-    with pytest.raises(ReadOnlyOperationError, match="forbidden"):
-        ReadOnlyClient("s3", {"head_object"})
-    with pytest.raises(ReadOnlyOperationError, match="not a read-only operation"):
-        ReadOnlyClient("s3", {"put_bucket_policy"})
-
-
-@pytest.mark.unit
-def test_read_only_client_refuses_operations_not_allowlisted(aws: StubbedAWS) -> None:
-    del aws
-    client = ReadOnlyClient("ec2", {"describe_vpcs"})
-    with pytest.raises(ReadOnlyOperationError, match="not in the allowed operations"):
-        client.call("describe_subnets")
-    with pytest.raises(ReadOnlyOperationError, match="not a read-only operation"):
-        client.call("delete_vpc", VpcId="vpc-horey")
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize("code, category", [
     ("AccessDenied", "access_denied"), ("AccessDeniedException", "access_denied"),
     ("UnauthorizedOperation", "access_denied"), ("LoadBalancerNotFound", "not_found"),
@@ -84,7 +75,7 @@ def test_read_only_client_refuses_operations_not_allowlisted(aws: StubbedAWS) ->
     ("TooManyRequestsException", "throttling"), ("ValidationError", "invalid_request"),
     ("InvalidParameterValue", "invalid_request"), ("InternalFailure", "other")])
 def test_error_categories(code: str, category: str) -> None:
-    error = AWSReadOnlyError("elbv2", "DescribeLoadBalancers", code, "message-horey")
+    error = AWSAPIError("elbv2", "DescribeLoadBalancers", code, "message-horey")
     assert error.category == category
     assert str(error) == f"{code} ({category}) calling elbv2 DescribeLoadBalancers: message-horey"
 
@@ -93,15 +84,14 @@ def test_error_categories(code: str, category: str) -> None:
 def test_param_validation_error_is_invalid_request(monkeypatch: pytest.MonkeyPatch) -> None:
     unstubbed = boto3.client("ec2", region_name="us-east-1", aws_access_key_id="testing",
                              aws_secret_access_key="testing")
-    monkeypatch.setattr(ReadOnlyClient, "get_session_client", lambda _self, region=None: unstubbed)
-    client = ReadOnlyClient("ec2", {"describe_vpcs"})
-    with pytest.raises(AWSReadOnlyError, match=r"ParamValidationError \(invalid_request\)"):
-        client.call("describe_vpcs", VpcIds="vpc-not-a-list")
+    monkeypatch.setattr(AWS_API.ec2_client, "get_session_client", lambda region=None: unstubbed)
+    with pytest.raises(AWSAPIError, match=r"ParamValidationError \(invalid_request\) calling ec2 describe_vpcs"):
+        list(AWS_API.ec2_client.yield_describe_vpcs_raw(Region.get_region("us-east-1"), {"VpcIds": "vpc-not-a-list"}))
 
 
 @pytest.mark.unit
 def test_aws_operations_exist_and_match_iam_actions() -> None:
-    for api_class in INSPECTION_API_CLASSES:
+    for api_class in READ_ONLY_API_CLASSES:
         for service_name, operations in api_class.AWS_OPERATIONS.items():
             client = boto3.client(service_name, region_name="us-east-1", aws_access_key_id="testing",
                                   aws_secret_access_key="testing")
@@ -111,7 +101,19 @@ def test_aws_operations_exist_and_match_iam_actions() -> None:
                     (service_name, operation),
                     f"{IAM_PREFIXES.get(service_name, service_name)}:{client.meta.method_to_api_mapping[operation]}")
                 assert action == expected, f"{api_class.__name__} {service_name}.{operation}"
-                ReadOnlyClient(service_name, {operation}).check_operation(operation)
+
+
+@pytest.mark.unit
+def test_every_operation_has_an_explicit_aws_api_client_method() -> None:
+    for api_class in READ_ONLY_API_CLASSES:
+        for service_name, operations in api_class.AWS_OPERATIONS.items():
+            client = getattr(AWS_API, AWS_API_CLIENTS[service_name])
+            assert client.client_name == service_name
+            for operation in operations:
+                names = [CLIENT_METHOD_EXCEPTIONS.get((service_name, operation)), f"{operation}_raw",
+                         f"yield_{operation}_raw"]
+                assert any(name and hasattr(client, name) for name in names), \
+                    f"{type(client).__name__} has no method for {api_class.__name__} {service_name}.{operation}"
 
 
 @pytest.mark.unit

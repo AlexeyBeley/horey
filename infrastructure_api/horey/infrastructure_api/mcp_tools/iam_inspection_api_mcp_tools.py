@@ -1,15 +1,13 @@
 """
 MCP tools of horey.infrastructure_api IAMInspectionAPI: read-only IAM roles and policies, policy simulation,
-STS authorization message decoding, CloudTrail event lookup and resources by tag.
+STS authorization message decoding and resources by tag. CloudTrail: cloudtrail_api_mcp_tools.
 """
 
 from typing import Any
 
 from horey.infrastructure_api.iam_inspection_api import IAMInspectionAPI
-from horey.infrastructure_api.inspection_api import InspectionAPI
 from horey.infrastructure_api.mcp_tools.aws_format import page, tags_dict, to_snake
 from horey.infrastructure_api.mcp_tools.base_mcp_tools import BaseMCPTools
-from horey.infrastructure_api.mcp_tools.cloudwatch_api_mcp_tools import parse_time
 
 
 def role_summary(role: dict[str, Any]) -> dict[str, Any]:
@@ -30,28 +28,6 @@ def role_summary(role: dict[str, Any]) -> dict[str, Any]:
         ret["attached_policies"] = [{"name": policy.get("PolicyName"), "arn": policy.get("PolicyArn")}
                                     for policy in role["AttachedPolicies"]]
         ret["inline_policy_names"] = role["InlinePolicyNames"]
-    return ret
-
-
-def cloudtrail_event_summary(event: dict[str, Any], include_request_parameters: bool) -> dict[str, Any]:
-    """
-    CloudTrail event: when, what, who, from where, on what, error. Never the response elements.
-    """
-
-    detail = event.get("Detail") or {}
-    identity = detail.get("userIdentity") or {}
-    ret = {"event_time": to_snake(event.get("EventTime")), "event_name": event.get("EventName"),
-           "event_source": event.get("EventSource"), "event_id": event.get("EventId"),
-           "username": event.get("Username"), "principal_arn": identity.get("arn"),
-           "principal_type": identity.get("type"),
-           "session_issuer_arn": ((identity.get("sessionContext") or {}).get("sessionIssuer") or {}).get("arn"),
-           "source_ip": detail.get("sourceIPAddress"), "user_agent": detail.get("userAgent"),
-           "aws_region": detail.get("awsRegion"), "read_only": event.get("ReadOnly"),
-           "resources": [{"type": resource.get("ResourceType"), "name": resource.get("ResourceName")}
-                         for resource in event.get("Resources", [])],
-           "error_code": detail.get("errorCode"), "error_message": detail.get("errorMessage")}
-    if include_request_parameters:
-        ret["request_parameters"] = InspectionAPI.redact(detail.get("requestParameters"))
     return ret
 
 
@@ -175,27 +151,6 @@ class IAMInspectionAPIMCPTools(BaseMCPTools):
             """
             result = self.iam(configuration_name).get_access_key_last_used(access_key_id)
             return {"user_name": result["UserName"], "last_used": to_snake(result["AccessKeyLastUsed"])}
-
-        @self.registry.tool(read_only=True)
-        def cloudtrail_lookup_events(event_name: str = "", resource_name: str = "", username: str = "",
-                                     event_source: str = "", start_time: str = "24h", end_time: str = "",
-                                     include_request_parameters: bool = False, limit: int = 50, region: str = "",
-                                     configuration_name: str | None = None) -> dict[str, Any]:
-            """
-            Look up CloudTrail management events (last 90 days), newest first: time, event name and source,
-            user / principal ARN and type, source IP, user agent, resources, error code and message.
-            Use it for "who changed this security group / task definition / DNS record, and when".
-            event_name: e.g. AuthorizeSecurityGroupIngress, RegisterTaskDefinition, ChangeResourceRecordSets.
-            resource_name: e.g. sg-0123, a role name. event_source: e.g. ec2.amazonaws.com.
-            start_time / end_time: durations before now (30m, 24h, 7d) or ISO 8601; end_time empty - now.
-            include_request_parameters: also the request parameters (secret-looking values redacted).
-            region: default the environment region; global services (IAM, Route 53, CloudFront) log in us-east-1.
-            limit: 1-500; truncated: more exist.
-            """
-            events, truncated = self.iam(configuration_name).lookup_events(
-                parse_time(start_time), end_time=parse_time(end_time) if end_time else None, event_name=event_name,
-                resource_name=resource_name, username=username, event_source=event_source, limit=limit, region=region)
-            return page([cloudtrail_event_summary(event, include_request_parameters) for event in events], truncated)
 
         @self.registry.tool(read_only=True)
         def resourcegroupstagging_get_resources(tag_filters: dict[str, list[str]],

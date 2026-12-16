@@ -937,6 +937,9 @@ def test_mcp_tools_classes(tmp_path: Path) -> None:
     assert by_class["SecretsAPIMCPTools"] == ["get_secret", "download_secret_file"]
     assert by_class["CloudwatchAPIMCPTools"][0] == "get_cloudwatch_log_group"
     assert len(by_class["CloudwatchAPIMCPTools"]) == 7
+    assert by_class["CloudtrailAPIMCPTools"] == ["cloudtrail_lookup_events", "cloudtrail_lookup_events_all_regions",
+                                                 "cloudtrail_get_event", "cloudtrail_list_trails",
+                                                 "cloudtrail_summarize_activity"]
     assert all(name.startswith("ec2_") for name in by_class["EC2APIMCPTools"])
     assert len(by_class["EC2APIMCPTools"]) == 22
     assert by_class["CICDAPIMCPTools"] == ["cicd_run_remote_provision_constructor"]

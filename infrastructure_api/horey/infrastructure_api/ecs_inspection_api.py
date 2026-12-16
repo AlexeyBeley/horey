@@ -5,7 +5,7 @@ capacity providers and Application Auto Scaling.
 
 from typing import Any
 
-from horey.aws_api.aws_clients.read_only_client import AWSReadOnlyError
+from horey.aws_api.aws_clients.aws_api_error import AWSAPIError
 from horey.infrastructure_api.inspection_api import InspectionAPI
 
 
@@ -48,18 +48,19 @@ class ECSInspectionAPI(InspectionAPI):
         :param cluster_name:
         :param services:
         :return: DescribeServices items
-        :raises AWSReadOnlyError: ServiceNotFoundException when a service is missing
+        :raises AWSAPIError: ServiceNotFoundException when a service is missing
         """
 
         ret = []
         for chunk in self.chunks(services, self.DESCRIBE_SERVICES_MAX):
-            response = self.call("ecs", "describe_services", cluster=cluster_name, services=chunk)
+            response = self.aws_api.ecs_client.describe_services_raw(self.region, {"cluster": cluster_name,
+                                                                                   "services": chunk})
             failures = response.get("failures", [])
             if failures:
-                raise AWSReadOnlyError("ecs", "DescribeServices", "ServiceNotFoundException",
-                                       f"Cluster {cluster_name}: " + ", ".join(
-                                           f"{self.arn_name(failure.get('arn', ''))}: {failure.get('reason')} "
-                                           f"{failure.get('detail', '')}".strip() for failure in failures))
+                raise AWSAPIError("ecs", "DescribeServices", "ServiceNotFoundException",
+                                  f"Cluster {cluster_name}: " + ", ".join(
+                                      f"{self.arn_name(failure.get('arn', ''))}: {failure.get('reason')} "
+                                      f"{failure.get('detail', '')}".strip() for failure in failures))
             ret += response.get("services", [])
         return ret
 
@@ -74,9 +75,10 @@ class ECSInspectionAPI(InspectionAPI):
         :return: DescribeServices items, truncated
         """
 
-        arns, truncated = self.take("ecs", "list_services", "serviceArns", self.clamp_limit(limit),
-                                    predicate=lambda arn: self.contains(self.arn_name(arn), name_contains),
-                                    cluster=cluster_name)
+        arns, truncated = self.take(self.aws_api.ecs_client.yield_list_services_raw(self.region,
+                                                                                    {"cluster": cluster_name}),
+                                    self.clamp_limit(limit),
+                                    predicate=lambda arn: self.contains(self.arn_name(arn), name_contains))
         services = self.describe_services(cluster_name, arns)
         return sorted(services, key=lambda service: service["serviceName"]), truncated
 
@@ -106,8 +108,8 @@ class ECSInspectionAPI(InspectionAPI):
 
         interfaces: dict[str, dict[str, Any]] = {}
         for chunk in self.chunks(sorted(set(eni_ids)), 200):
-            items, _ = self.take("ec2", "describe_network_interfaces", "NetworkInterfaces", 10 ** 6,
-                                 Filters=[{"Name": "network-interface-id", "Values": chunk}])
+            items = self.aws_api.ec2_client.yield_describe_network_interfaces_raw(
+                self.region, {"Filters": [{"Name": "network-interface-id", "Values": chunk}]})
             interfaces.update({item["NetworkInterfaceId"]: item for item in items})
         return interfaces
 
@@ -118,17 +120,18 @@ class ECSInspectionAPI(InspectionAPI):
         :param cluster_name:
         :param tasks: ids or ARNs
         :return: DescribeTasks items
-        :raises AWSReadOnlyError: TaskNotFoundException when a task is missing
+        :raises AWSAPIError: TaskNotFoundException when a task is missing
         """
 
         described = []
         for chunk in self.chunks(tasks, self.DESCRIBE_TASKS_MAX):
-            response = self.call("ecs", "describe_tasks", cluster=cluster_name, tasks=chunk)
+            response = self.aws_api.ecs_client.describe_tasks_raw(self.region, {"cluster": cluster_name,
+                                                                                "tasks": chunk})
             if response.get("failures"):
-                raise AWSReadOnlyError("ecs", "DescribeTasks", "TaskNotFoundException",
-                                       f"Cluster {cluster_name}: " + ", ".join(
-                                           f"{self.arn_name(failure.get('arn', ''))}: {failure.get('reason')}"
-                                           for failure in response["failures"]))
+                raise AWSAPIError("ecs", "DescribeTasks", "TaskNotFoundException",
+                                  f"Cluster {cluster_name}: " + ", ".join(
+                                      f"{self.arn_name(failure.get('arn', ''))}: {failure.get('reason')}"
+                                      for failure in response["failures"]))
             described += response.get("tasks", [])
 
         eni_by_task: dict[str, list[dict[str, Any]]] = {}
@@ -175,8 +178,8 @@ class ECSInspectionAPI(InspectionAPI):
         arns: list[str] = []
         truncated = False
         for status in statuses:
-            status_arns, status_truncated = self.take("ecs", "list_tasks", "taskArns", limit - len(arns),
-                                                      desiredStatus=status, **request)
+            status_arns, status_truncated = self.take(self.aws_api.ecs_client.yield_list_tasks_raw(
+                self.region, {"desiredStatus": status, **request}), limit - len(arns))
             arns += status_arns
             truncated = truncated or status_truncated
         tasks = self.describe_tasks(cluster_name, arns) if arns else []
@@ -199,7 +202,8 @@ class ECSInspectionAPI(InspectionAPI):
         :return: DescribeTaskDefinition taskDefinition with "tags"
         """
 
-        response = self.call("ecs", "describe_task_definition", taskDefinition=family_or_arn, include=["TAGS"])
+        response = self.aws_api.ecs_client.describe_task_definition_raw(
+            self.region, {"taskDefinition": family_or_arn, "include": ["TAGS"]})
         task_definition = response["taskDefinition"]
         task_definition["tags"] = response.get("tags", [])
         for container in task_definition.get("containerDefinitions", []):
@@ -227,12 +231,12 @@ class ECSInspectionAPI(InspectionAPI):
         :return: DescribeContainerInstances items, truncated
         """
 
-        arns, truncated = self.take("ecs", "list_container_instances", "containerInstanceArns",
-                                    self.clamp_limit(limit), cluster=cluster_name)
+        arns, truncated = self.take(self.aws_api.ecs_client.yield_list_container_instances_raw(
+            self.region, {"cluster": cluster_name}), self.clamp_limit(limit))
         instances = []
         for chunk in self.chunks(arns, self.DESCRIBE_TASKS_MAX):
-            instances += self.call("ecs", "describe_container_instances", cluster=cluster_name,
-                                   containerInstances=chunk).get("containerInstances", [])
+            instances += self.aws_api.ecs_client.describe_container_instances_raw(
+                self.region, {"cluster": cluster_name, "containerInstances": chunk}).get("containerInstances", [])
         return instances, truncated
 
     def describe_capacity_providers(self, names: list[str] | None = None,
@@ -243,9 +247,11 @@ class ECSInspectionAPI(InspectionAPI):
         :return: DescribeCapacityProviders items, truncated
         """
 
-        request = {"capacityProviders": names} if names else {}
-        return self.take("ecs", "describe_capacity_providers", "capacityProviders", self.clamp_limit(limit),
-                         include=["TAGS"], **request)
+        request: dict[str, Any] = {"include": ["TAGS"]}
+        if names:
+            request["capacityProviders"] = names
+        return self.take(self.aws_api.ecs_client.yield_describe_capacity_providers_raw(self.region, request),
+                         self.clamp_limit(limit))
 
     def describe_application_autoscaling(self, service_namespace: str, resource_id: str = "",
                                          activities_limit: int = 20) -> dict[str, list[dict[str, Any]]]:
@@ -259,12 +265,13 @@ class ECSInspectionAPI(InspectionAPI):
         """
 
         request: dict[str, Any] = {"ServiceNamespace": service_namespace}
-        targets, _ = self.take("application-autoscaling", "describe_scalable_targets", "ScalableTargets", self.MAX_LIMIT,
-                               **request, **({"ResourceIds": [resource_id]} if resource_id else {}))
+        autoscaling_client = self.aws_api.application_autoscaling_client
+        targets, _ = self.take(autoscaling_client.yield_describe_scalable_targets_raw(
+            self.region, {**request, **({"ResourceIds": [resource_id]} if resource_id else {})}), self.MAX_LIMIT)
         if resource_id:
             request["ResourceId"] = resource_id
-        policies, _ = self.take("application-autoscaling", "describe_scaling_policies", "ScalingPolicies",
-                                self.MAX_LIMIT, **request)
-        activities, _ = self.take("application-autoscaling", "describe_scaling_activities", "ScalingActivities",
-                                  max(0, activities_limit), **request)
+        policies, _ = self.take(autoscaling_client.yield_describe_scaling_policies_raw(self.region, request),
+                                self.MAX_LIMIT)
+        activities, _ = self.take(autoscaling_client.yield_describe_scaling_activities_raw(self.region, request),
+                                  max(0, activities_limit))
         return {"ScalableTargets": targets, "ScalingPolicies": policies, "ScalingActivities": activities}

@@ -4,7 +4,7 @@ Read-only inspection of Elastic Load Balancing v2 (application, network, gateway
 
 from typing import Any
 
-from horey.aws_api.aws_clients.read_only_client import AWSReadOnlyError
+from horey.aws_api.aws_clients.aws_api_error import AWSAPIError
 from horey.infrastructure_api.inspection_api import InspectionAPI
 
 
@@ -38,7 +38,8 @@ class ELBInspectionAPI(InspectionAPI):
 
         tags: dict[str, dict[str, str]] = {}
         for chunk in self.chunks(arns, self.DESCRIBE_TAGS_MAX_ARNS):
-            for description in self.call("elbv2", "describe_tags", ResourceArns=chunk).get("TagDescriptions", []):
+            for description in self.aws_api.elbv2_client.describe_tags_raw(
+                    self.region, {"ResourceArns": chunk}).get("TagDescriptions", []):
                 tags[description["ResourceArn"]] = self.tags_to_dict(description.get("Tags"))
         return tags
 
@@ -55,15 +56,15 @@ class ELBInspectionAPI(InspectionAPI):
 
         limit = self.clamp_limit(limit)
         if not tag_filters:
-            load_balancers, truncated = self.take("elbv2", "describe_load_balancers", "LoadBalancers", limit,
-                                                  predicate=lambda item: self.contains(item["LoadBalancerName"],
-                                                                                       name_contains))
+            load_balancers, truncated = self.take(
+                self.aws_api.elbv2_client.yield_describe_load_balancers_raw(self.region), limit,
+                predicate=lambda item: self.contains(item["LoadBalancerName"], name_contains))
             tags = self.get_tags([item["LoadBalancerArn"] for item in load_balancers])
             for load_balancer in load_balancers:
                 load_balancer["Tags"] = tags.get(load_balancer["LoadBalancerArn"], {})
             return load_balancers, truncated
 
-        candidates, _ = self.take("elbv2", "describe_load_balancers", "LoadBalancers", 10 ** 6,
+        candidates, _ = self.take(self.aws_api.elbv2_client.yield_describe_load_balancers_raw(self.region), 10 ** 6,
                                   predicate=lambda item: self.contains(item["LoadBalancerName"], name_contains))
         tags = self.get_tags([item["LoadBalancerArn"] for item in candidates])
         load_balancers = []
@@ -82,11 +83,11 @@ class ELBInspectionAPI(InspectionAPI):
         """
 
         key = "TargetGroupArns" if target_group_arn_or_name.startswith("arn:") else "Names"
-        target_groups = self.call("elbv2", "describe_target_groups",
-                                  **{key: [target_group_arn_or_name]}).get("TargetGroups", [])
+        target_groups, _ = self.take(self.aws_api.elbv2_client.yield_describe_target_groups_raw(
+            self.region, {key: [target_group_arn_or_name]}), 1)
         if not target_groups:
-            raise AWSReadOnlyError("elbv2", "DescribeTargetGroups", "TargetGroupNotFound",
-                                   f"Target group {target_group_arn_or_name} not found in {self.region.region_mark}")
+            raise AWSAPIError("elbv2", "DescribeTargetGroups", "TargetGroupNotFound",
+                              f"Target group {target_group_arn_or_name} not found in {self.region.region_mark}")
         return target_groups[0]
 
     def get_target_health(self, target_group_arn_or_name: str) -> dict[str, Any]:
@@ -98,9 +99,8 @@ class ELBInspectionAPI(InspectionAPI):
         """
 
         target_group = self.get_target_group(target_group_arn_or_name)
-        target_group["TargetHealthDescriptions"] = self.call(
-            "elbv2", "describe_target_health",
-            TargetGroupArn=target_group["TargetGroupArn"]).get("TargetHealthDescriptions", [])
+        target_group["TargetHealthDescriptions"] = self.aws_api.elbv2_client.describe_target_health_raw(
+            self.region, {"TargetGroupArn": target_group["TargetGroupArn"]}).get("TargetHealthDescriptions", [])
         return target_group
 
     def get_load_balancer(self, load_balancer_name_or_arn: str) -> dict[str, Any]:
@@ -112,8 +112,9 @@ class ELBInspectionAPI(InspectionAPI):
         """
 
         key = "LoadBalancerArns" if load_balancer_name_or_arn.startswith("arn:") else "Names"
-        return self.call("elbv2", "describe_load_balancers",
-                         **{key: [load_balancer_name_or_arn]})["LoadBalancers"][0]
+        load_balancers, _ = self.take(self.aws_api.elbv2_client.yield_describe_load_balancers_raw(
+            self.region, {key: [load_balancer_name_or_arn]}), 1)
+        return load_balancers[0]
 
     def get_listener_rules(self, load_balancer_name_or_arn: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """
@@ -124,10 +125,11 @@ class ELBInspectionAPI(InspectionAPI):
         """
 
         load_balancer = self.get_load_balancer(load_balancer_name_or_arn)
-        listeners, _ = self.take("elbv2", "describe_listeners", "Listeners", 10 ** 6,
-                                 LoadBalancerArn=load_balancer["LoadBalancerArn"])
+        listeners = list(self.aws_api.elbv2_client.yield_describe_listeners_raw(
+            self.region, {"LoadBalancerArn": load_balancer["LoadBalancerArn"]}))
         for listener in listeners:
-            rules, _ = self.take("elbv2", "describe_rules", "Rules", 10 ** 6, ListenerArn=listener["ListenerArn"])
+            rules = list(self.aws_api.elbv2_client.yield_describe_rules_raw(
+                self.region, {"ListenerArn": listener["ListenerArn"]}))
             listener["Rules"] = sorted(rules, key=lambda rule: (rule.get("IsDefault", False),
                                                                 int(rule["Priority"]) if rule.get("Priority", "").isdigit()
                                                                 else 0))
@@ -143,15 +145,16 @@ class ELBInspectionAPI(InspectionAPI):
         """
 
         load_balancer = self.get_load_balancer(load_balancer_name_or_arn)
-        attributes = {item["Key"]: item.get("Value") for item in self.call(
-            "elbv2", "describe_load_balancer_attributes",
-            LoadBalancerArn=load_balancer["LoadBalancerArn"]).get("Attributes", [])}
-        target_groups, _ = self.take("elbv2", "describe_target_groups", "TargetGroups", 10 ** 6,
-                                     LoadBalancerArn=load_balancer["LoadBalancerArn"])
+        elbv2_client = self.aws_api.elbv2_client
+        attributes = {item["Key"]: item.get("Value") for item in elbv2_client.describe_load_balancer_attributes_raw(
+            self.region, {"LoadBalancerArn": load_balancer["LoadBalancerArn"]}).get("Attributes", [])}
+        target_groups = list(elbv2_client.yield_describe_target_groups_raw(
+            self.region, {"LoadBalancerArn": load_balancer["LoadBalancerArn"]}))
         for target_group in target_groups:
-            target_group["Attributes"] = {item["Key"]: item.get("Value") for item in self.call(
-                "elbv2", "describe_target_group_attributes",
-                TargetGroupArn=target_group["TargetGroupArn"]).get("Attributes", [])}
+            target_group["Attributes"] = {item["Key"]: item.get("Value") for item in
+                                          elbv2_client.describe_target_group_attributes_raw(
+                                              self.region, {"TargetGroupArn": target_group["TargetGroupArn"]}).get(
+                                              "Attributes", [])}
         return load_balancer, attributes, target_groups
 
     # pylint: disable= too-many-arguments
@@ -176,8 +179,8 @@ class ELBInspectionAPI(InspectionAPI):
             names = [summary.get("DomainName", "")] + summary.get("SubjectAlternativeNameSummaries", [])
             return any(self.contains(name, domain_contains) for name in names)
 
-        return self.take("acm", "list_certificates", "CertificateSummaryList", self.clamp_limit(limit),
-                         predicate=predicate, region=region, **request)
+        return self.take(self.aws_api.acm_client.yield_list_certificates_raw(self.get_region(region), request),
+                         self.clamp_limit(limit), predicate=predicate)
 
     def get_certificate(self, certificate_arn: str) -> dict[str, Any]:
         """
@@ -185,5 +188,5 @@ class ELBInspectionAPI(InspectionAPI):
         """
 
         region = certificate_arn.split(":")[3] if certificate_arn.startswith("arn:") else ""
-        return self.call("acm", "describe_certificate", region=region,
-                         CertificateArn=certificate_arn)["Certificate"]
+        return self.aws_api.acm_client.describe_certificate_raw(
+            self.get_region(region), {"CertificateArn": certificate_arn})["Certificate"]

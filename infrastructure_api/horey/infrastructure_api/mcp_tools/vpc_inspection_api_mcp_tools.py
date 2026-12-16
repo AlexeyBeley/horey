@@ -118,9 +118,8 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             (then ec2_list_route_tables). name_contains: Name tag substring. limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            subnets, truncated = api.list_resources("describe_subnets", "Subnets",
-                                                    api.filters(tags, vpc_id=vpc_id), name_contains=name_contains,
-                                                    limit=limit)
+            subnets, truncated = api.list_subnets(api.filters(tags, vpc_id=vpc_id), name_contains=name_contains,
+                                                  limit=limit)
             return page([generic_summary(subnet) for subnet in subnets], truncated)
 
         @self.registry.tool(read_only=True)
@@ -134,9 +133,8 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            tables, truncated = api.list_resources("describe_route_tables", "RouteTables",
-                                                   api.filters(vpc_id=vpc_id, association__subnet_id=subnet_id),
-                                                   limit=limit)
+            tables, truncated = api.list_route_tables(api.filters(vpc_id=vpc_id, association__subnet_id=subnet_id),
+                                                      limit=limit)
             return page([generic_summary(table) for table in tables], truncated)
 
         @self.registry.tool(read_only=True)
@@ -148,9 +146,8 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             ephemeral ports needs its own rule. limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            acls, truncated = api.list_resources("describe_network_acls", "NetworkAcls",
-                                                 api.filters(vpc_id=vpc_id, association__subnet_id=subnet_id),
-                                                 limit=limit)
+            acls, truncated = api.list_network_acls(api.filters(vpc_id=vpc_id, association__subnet_id=subnet_id),
+                                                    limit=limit)
             for acl in acls:
                 acl["Entries"] = sorted(acl.get("Entries", []), key=lambda entry: (entry.get("Egress"),
                                                                                    entry.get("RuleNumber")))
@@ -164,8 +161,7 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             DHCP options, tenancy, tags. limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            vpcs, truncated = api.list_resources("describe_vpcs", "Vpcs", api.filters(tags),
-                                                 name_contains=name_contains, limit=limit)
+            vpcs, truncated = api.list_vpcs(api.filters(tags), name_contains=name_contains, limit=limit)
             return page([generic_summary(vpc) for vpc in vpcs], truncated)
 
         @self.registry.tool(read_only=True)
@@ -177,8 +173,7 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            gateways, truncated = api.list_resources("describe_nat_gateways", "NatGateways",
-                                                     api.filters(vpc_id=vpc_id), limit=limit)
+            gateways, truncated = api.list_nat_gateways(api.filters(vpc_id=vpc_id), limit=limit)
             return page([generic_summary(gateway) for gateway in gateways], truncated)
 
         @self.registry.tool(read_only=True)
@@ -191,10 +186,8 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             service. service_name_contains: case-insensitive substring. limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            endpoints, truncated = api.take("ec2", "describe_vpc_endpoints", "VpcEndpoints", api.clamp_limit(limit),
-                                            predicate=lambda item: api.contains(item.get("ServiceName"),
-                                                                                service_name_contains),
-                                            Filters=api.filters(vpc_id=vpc_id))
+            endpoints, truncated = api.list_vpc_endpoints(api.filters(vpc_id=vpc_id),
+                                                          service_name_contains=service_name_contains, limit=limit)
             return page([generic_summary(endpoint) for endpoint in endpoints], truncated)
 
         @self.registry.tool(read_only=True)
@@ -266,9 +259,8 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            volumes, truncated = api.list_resources("describe_volumes", "Volumes",
-                                                    api.filters(attachment__instance_id=instance_id, status=state),
-                                                    limit=limit)
+            volumes, truncated = api.list_volumes(api.filters(attachment__instance_id=instance_id, status=state),
+                                                  limit=limit)
             return page([generic_summary(volume) for volume in volumes], truncated)
 
         @self.registry.tool(read_only=True)
@@ -280,7 +272,5 @@ class VPCInspectionAPIMCPTools(BaseMCPTools):
             state: pending, completed, error. limit: 1-500; truncated: more exist.
             """
             api = self.vpc(configuration_name)
-            snapshots, truncated = api.list_resources("describe_snapshots", "Snapshots",
-                                                      api.filters(volume_id=volume_id, status=state), limit=limit,
-                                                      OwnerIds=["self"])
+            snapshots, truncated = api.list_snapshots(api.filters(volume_id=volume_id, status=state), limit=limit)
             return page([generic_summary(snapshot) for snapshot in snapshots], truncated)

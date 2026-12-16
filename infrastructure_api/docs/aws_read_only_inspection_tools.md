@@ -7,27 +7,31 @@ Every tool:
 
 * takes an optional `configuration_name` (from `infrastructure_api_list_configurations`); the account and region
   come from that configuration;
-* calls only Describe/List/Get style operations through `horey.aws_api` `ReadOnlyClient`, which refuses anything
-  not allowlisted in the API class `AWS_OPERATIONS`, not read-only by name, or reading data
-  (`ReadOnlyClient.FORBIDDEN_OPERATIONS`);
+* calls only Describe/List/Get style operations, explicitly, with the environment's `horey.aws_api` clients:
+  `environment_api.aws_api.<service>_client.<operation>_raw(region, request)` for single calls and
+  `yield_<operation>_raw(region, request)` for lists (pages requested only while needed). There is no read-only guard
+  in the code: the IAM role the MCP service runs as is the guard (see IAM below);
 * returns JSON with snake_case keys and ISO 8601 UTC timestamps; list tools return
   `{"items": [...], "count": n, "truncated": bool}` and take `limit` (default 50, max 500);
 * reports AWS errors as `<AWS code> (<category>) calling <service> <operation>: <AWS message>`, category being
   `not_found`, `access_denied`, `throttling`, `invalid_request` or `other`, e.g.
   `LoadBalancerNotFound (not_found) ...` vs `AccessDenied (access_denied) ...`.
 
-Code: `horey/infrastructure_api/*_inspection_api.py` (AWS calls, redaction) and
-`horey/infrastructure_api/mcp_tools/*_inspection_api_mcp_tools.py` (formatting).
+AWS errors are `horey.aws_api` `AWSAPIError`, raised at once (no retries; botocore retries throttling).
+
+Code: `horey/infrastructure_api/*_inspection_api.py` and `cloudtrail_api.py` (AWS calls, redaction) and
+`horey/infrastructure_api/mcp_tools/*_inspection_api_mcp_tools.py`, `cloudtrail_api_mcp_tools.py` (formatting).
 
 ## IAM
 
-Attach [aws_read_only_inspection_policy.json](aws_read_only_inspection_policy.json) to the role of the MCP service.
-It lists exactly the actions the tools call (no wildcards) and is generated from the `AWS_OPERATIONS` of the
-inspection API classes; a unit test fails when it is out of date:
+The IAM role is the only read-only guard: attach [aws_read_only_inspection_policy.json](aws_read_only_inspection_policy.json)
+to the role of the MCP service. It lists exactly the actions the tools call (no wildcards) and is generated from the
+`AWS_OPERATIONS` of the inspection API classes and `CloudtrailAPI`. Unit tests fail when it is out of date, when an
+`AWS_OPERATIONS` entry contains a forbidden action, or when a test stubs an AWS call missing from it:
 
     python -m horey.infrastructure_api.inspection_apis > docs/aws_read_only_inspection_policy.json
 
-Never grant these for the inspection tools (the tools refuse them even when granted). They are not added as an
+Never grant these for the inspection tools (the policy generator refuses them). They are not added as an
 explicit `Deny` because other tools of the same MCP service may need some of them (e.g. `infrastructure_api_get_secret`
 needs `secretsmanager:GetSecretValue`):
 
@@ -101,8 +105,23 @@ Region-wide (any VPC), unlike the `ec2_*` tools of EC2API which work in the envi
 | `iam_list_roles`, `iam_list_instance_profiles` | names, ARNs, trust policies / roles | "what is the role's exact name?" |
 | `iam_get_account_summary()` | entity counts and quotas | "did we hit an IAM quota?" |
 | `iam_get_access_key_last_used(access_key_id)` | owner, last use (metadata only) | "whose key is this?" |
-| `cloudtrail_lookup_events(event_name, resource_name, username, event_source, start_time, end_time, include_request_parameters, limit, region)` | time, event, principal, source IP, resources, error; request parameters on demand (secrets redacted), never response elements | "who changed this, and when?" |
 | `resourcegroupstagging_get_resources(tag_filters, resource_types, limit, region)` | ARNs and tags | "what are all the resources of this component?" |
+
+## CloudTrail
+
+Management events only (no S3 object or Lambda invoke data events), 90 days of history, events appear 5-15 minutes
+after the call. LookupEvents filters on one attribute and allows 2 requests per second per region: the most selective
+given filter is sent, the others are applied to the results. `user_name` is the CloudTrail `Username`: the IAM user
+name, but the role session name for assumed roles. IAM, STS, CloudFront and Route 53 events are recorded in
+us-east-1.
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `cloudtrail_lookup_events(start_time, end_time, user_name, event_name, event_source, resource_name, resource_type, access_key_id, read_only, errors_only, limit, region)` | time, event, user name, principal ARN and type, session issuer, access key id, source IP, user agent, resources, error; never request/response bodies | "what did user X do in the last 20 minutes?", "who changed this, and when?" |
+| `cloudtrail_lookup_events_all_regions(... regions, limit_per_region)` | the same across regions (default all enabled), de-duplicated, plus `regions_with_events`, `skipped_regions`, `incomplete_regions` | "did this user do anything anywhere?" |
+| `cloudtrail_get_event(event_id, start_time, region, max_chars)` | one event with request parameters and response elements as JSON text, secrets redacted, truncated | "what exactly did this call change?" |
+| `cloudtrail_list_trails(region)` | trails, S3 bucket, CloudWatch Logs log group, logging status, last delivery | "can older events be queried with `run_insights_query`?" |
+| `cloudtrail_summarize_activity(user_name, access_key_id, event_source, start_time, end_time, limit, region)` | counts by service and event, read/write, errors by code, source IPs, user agents, principals, first/last time | "summarize what this user did today" |
 
 ## EKS (P2)
 
@@ -165,6 +184,14 @@ Never objects or keys (no ListBucket, GetObject, HeadObject, presigned URLs).
 * Bug fixes: `get_environment` reports subnet Name tag mismatches as `warnings` (the old error message had the actual
   tag and the template-generated name swapped); `get_load_balancer` reports `LoadBalancerNotFound` with the closest
   names or `LoadBalancerNotActive` with the state instead of "Could not update load balancer information".
-* P0, P1, P2 read-only inspection tools above, the generated IAM policy, `horey.aws_api` `ReadOnlyClient`.
+* P0, P1, P2 read-only inspection tools above, the generated IAM policy.
+* No `ReadOnlyClient` guard: the inspection APIs call explicit `*_raw` / `yield_*_raw` methods of the environment's
+  `horey.aws_api` clients (new `CloudTrailClient`, `ResourceGroupsTaggingAPIClient`, `Route53ResolverClient`); the
+  IAM role is the guard. Errors: `horey.aws_api` `AWSAPIError` (was `AWSReadOnlyError`). CloudTrail tools moved from
+  `IAMInspectionAPI` to `CloudtrailAPI`: `cloudtrail_lookup_events` takes `user_name` (was `username`),
+  `access_key_id`, `resource_type`, `read_only`, `errors_only`, returns `events`/`complete` and no request parameters
+  (see `cloudtrail_get_event`); new `cloudtrail_lookup_events_all_regions`, `cloudtrail_get_event`,
+  `cloudtrail_list_trails`, `cloudtrail_summarize_activity`. IAM policy: + `cloudtrail:DescribeTrails`,
+  `cloudtrail:GetTrailStatus`, `ec2:DescribeRegions`.
 * Tests: `infrastructure_api/tests/test_inspection_*.py` (botocore Stubber, no AWS calls). Tests against real AWS are
   marked `aws_live` and are not part of `-m unit`.

@@ -16,7 +16,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult
 
-from horey.aws_api.aws_clients.read_only_client import ReadOnlyClient
+from horey.aws_api.aws_clients.sessions_manager import SessionsManager
+from horey.infrastructure_api.inspection_apis import READ_ONLY_API_CLASSES
 from horey.infrastructure_api.mcp_tools import register_mcp_tools
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 
@@ -25,9 +26,16 @@ REGION = "us-east-1"
 NOW = datetime.datetime(2026, 12, 16, 10, 0, 0, tzinfo=datetime.timezone.utc)
 
 
+# Every (service, operation) the read-only APIs declare: the generated IAM policy. The code has no read-only guard,
+# the IAM role is the guard, so a call the policy misses would fail in AWS.
+DECLARED_OPERATIONS = {(service_name, operation) for api_class in READ_ONLY_API_CLASSES
+                       for service_name, operations in api_class.AWS_OPERATIONS.items() for operation in operations}
+
+
 class StubbedAWS:
     """
     One stubbed boto3 client per service; responses are consumed in the order they were added.
+    Only operations declared in an AWS_OPERATIONS (so in the IAM policy) can be stubbed.
     """
 
     def __init__(self) -> None:
@@ -56,6 +64,7 @@ class StubbedAWS:
         Expect a call, answer with response.
         """
 
+        assert (service_name, operation) in DECLARED_OPERATIONS, f"{service_name}.{operation} is not in AWS_OPERATIONS"
         self.client(service_name)
         self.regions.pop()
         self.stubbers[service_name].add_response(operation, response, expected_params)
@@ -66,6 +75,7 @@ class StubbedAWS:
         Expect a call, answer with an AWS error.
         """
 
+        assert (service_name, operation) in DECLARED_OPERATIONS, f"{service_name}.{operation} is not in AWS_OPERATIONS"
         self.client(service_name)
         self.regions.pop()
         self.stubbers[service_name].add_client_error(operation, service_error_code=code, service_message=message,
@@ -83,15 +93,16 @@ class StubbedAWS:
 @pytest.fixture(name="aws")
 def fixture_aws(monkeypatch: pytest.MonkeyPatch) -> Any:
     """
-    ReadOnlyClient sessions replaced by stubbed clients; all expected calls must be made.
+    The boto3 clients of the horey.aws_api clients (AWSAPI.<service>_client sessions) replaced by stubbed clients;
+    all expected calls must be made.
     """
 
     stubbed = StubbedAWS()
 
-    def get_session_client(self: ReadOnlyClient, region: Any = None) -> Any:
-        return stubbed.client(self.service_name, region.region_mark if region is not None else REGION)
+    def get_client(_self: SessionsManager, client_name: str, region: Any = None) -> Any:
+        return stubbed.client(client_name, region.region_mark if region is not None else REGION)
 
-    monkeypatch.setattr(ReadOnlyClient, "get_session_client", get_session_client)
+    monkeypatch.setattr(SessionsManager, "get_client", get_client)
     yield stubbed
     stubbed.verify()
 

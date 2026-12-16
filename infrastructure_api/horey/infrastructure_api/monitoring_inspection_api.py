@@ -46,7 +46,8 @@ class MonitoringInspectionAPI(InspectionAPI):
         if dimensions:
             request["Dimensions"] = [{"Name": name, **({"Value": value} if value else {})}
                                      for name, value in dimensions.items()]
-        return self.take("cloudwatch", "list_metrics", "Metrics", self.clamp_limit(limit), region=region, **request)
+        return self.take(self.aws_api.cloud_watch_client.yield_list_metrics_raw(self.get_region(region), request),
+                         self.clamp_limit(limit))
 
     def get_metric_data(self, namespace: str, metric_name: str, dimensions: dict[str, str] | None, *,
                         start_time: datetime.datetime, end_time: datetime.datetime, stat: str = "Average",
@@ -61,9 +62,9 @@ class MonitoringInspectionAPI(InspectionAPI):
                  "MetricStat": {"Metric": {"Namespace": namespace, "MetricName": metric_name,
                                            "Dimensions": self.dimensions_list(dimensions)},
                                 "Period": period, "Stat": stat}}
-        response = self.call("cloudwatch", "get_metric_data", region=region, MetricDataQueries=[query],
-                             StartTime=start_time, EndTime=end_time, ScanBy="TimestampAscending",
-                             MaxDatapoints=self.MAX_DATAPOINTS)
+        response = self.aws_api.cloud_watch_client.get_metric_data_page_raw(
+            self.get_region(region), {"MetricDataQueries": [query], "StartTime": start_time, "EndTime": end_time,
+                                      "ScanBy": "TimestampAscending", "MaxDatapoints": self.MAX_DATAPOINTS})
         result = (response.get("MetricDataResults") or [{}])[0]
         result["Truncated"] = bool(response.get("NextToken")) or result.get("StatusCode") == "PartialData"
         result["Messages"] = response.get("Messages", []) + result.get("Messages", [])
@@ -78,4 +79,5 @@ class MonitoringInspectionAPI(InspectionAPI):
         request: dict[str, Any] = {}
         if name_prefix:
             request["ParameterFilters"] = [{"Key": "Name", "Option": "BeginsWith", "Values": [name_prefix]}]
-        return self.take("ssm", "describe_parameters", "Parameters", self.clamp_limit(limit), region=region, **request)
+        return self.take(self.aws_api.ssm_client.yield_describe_parameters_raw(self.get_region(region), request),
+                         self.clamp_limit(limit))

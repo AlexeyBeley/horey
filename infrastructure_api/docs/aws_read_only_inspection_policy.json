@@ -24,6 +24,8 @@
       "Sid": "ReadOnlyCloudtrail",
       "Effect": "Allow",
       "Action": [
+        "cloudtrail:DescribeTrails",
+        "cloudtrail:GetTrailStatus",
         "cloudtrail:LookupEvents"
       ],
       "Resource": "*"
@@ -60,6 +62,7 @@
         "ec2:DescribeNetworkInsightsAnalyses",
         "ec2:DescribeNetworkInsightsPaths",
         "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeRegions",
         "ec2:DescribeRouteTables",
         "ec2:DescribeSecurityGroups",
         "ec2:DescribeSnapshots",

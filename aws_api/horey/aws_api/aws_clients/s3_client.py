@@ -1366,3 +1366,212 @@ class S3Client(Boto3Client):
 
         raise RuntimeError(
             f"Failed to put bucket notification configuration for bucket: {bucket.name}")
+
+    def yield_list_buckets_raw(self, region, filters_req=None):
+        """
+        ListBuckets "Buckets" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListBuckets request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_buckets, "Buckets",
+                                        filters_req=filters_req)
+
+    def get_bucket_location_raw(self, region, filters_req=None):
+        """
+        GetBucketLocation response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketLocation request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_location, filters_req=filters_req)
+
+    def get_bucket_policy_raw(self, region, filters_req=None):
+        """
+        GetBucketPolicy response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketPolicy request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_policy, filters_req=filters_req)
+
+    def get_bucket_policy_status_raw(self, region, filters_req=None):
+        """
+        GetBucketPolicyStatus response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketPolicyStatus request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_policy_status, filters_req=filters_req)
+
+    def get_public_access_block_raw(self, region, filters_req=None):
+        """
+        GetPublicAccessBlock response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetPublicAccessBlock request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_public_access_block, filters_req=filters_req)
+
+    def get_bucket_acl_raw(self, region, filters_req=None):
+        """
+        GetBucketAcl response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketAcl request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_acl, filters_req=filters_req)
+
+    def get_bucket_encryption_raw(self, region, filters_req=None):
+        """
+        GetBucketEncryption response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketEncryption request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_encryption, filters_req=filters_req)
+
+    def get_bucket_versioning_raw(self, region, filters_req=None):
+        """
+        GetBucketVersioning response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketVersioning request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_versioning, filters_req=filters_req)
+
+    def get_bucket_lifecycle_configuration_raw(self, region, filters_req=None):
+        """
+        GetBucketLifecycleConfiguration response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketLifecycleConfiguration request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_lifecycle_configuration,
+                             filters_req=filters_req)
+
+    def get_bucket_replication_raw(self, region, filters_req=None):
+        """
+        GetBucketReplication response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketReplication request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_replication, filters_req=filters_req)
+
+    def get_bucket_notification_configuration_raw(self, region, filters_req=None):
+        """
+        GetBucketNotificationConfiguration response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketNotificationConfiguration request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_notification_configuration,
+                             filters_req=filters_req)
+
+    def get_bucket_logging_raw(self, region, filters_req=None):
+        """
+        GetBucketLogging response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketLogging request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_logging, filters_req=filters_req)
+
+    def get_bucket_tagging_raw(self, region, filters_req=None):
+        """
+        GetBucketTagging response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketTagging request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_tagging, filters_req=filters_req)
+
+    def get_bucket_cors_raw(self, region, filters_req=None):
+        """
+        GetBucketCors response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketCors request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_cors, filters_req=filters_req)
+
+    def get_bucket_website_configuration_raw(self, region, filters_req=None):
+        """
+        GetBucketWebsite response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketWebsite request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_website, filters_req=filters_req)
+
+    def get_bucket_ownership_controls_raw(self, region, filters_req=None):
+        """
+        GetBucketOwnershipControls response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetBucketOwnershipControls request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_bucket_ownership_controls,
+                             filters_req=filters_req)
+
+    def get_object_lock_configuration_raw(self, region, filters_req=None):
+        """
+        GetObjectLockConfiguration response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetObjectLockConfiguration request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_object_lock_configuration,
+                             filters_req=filters_req)

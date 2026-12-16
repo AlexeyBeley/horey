@@ -285,3 +285,28 @@ class CloudWatchClient(Boto3Client):
             alarms_offset += 100
         self.clear_cache(CloudWatchAlarm)
         return True
+
+    def yield_list_metrics_raw(self, region, filters_req=None):
+        """
+        ListMetrics "Metrics" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListMetrics request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_metrics, "Metrics",
+                                        filters_req=filters_req)
+
+    def get_metric_data_page_raw(self, region, filters_req=None):
+        """
+        GetMetricData response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetMetricData request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_metric_data, filters_req=filters_req)

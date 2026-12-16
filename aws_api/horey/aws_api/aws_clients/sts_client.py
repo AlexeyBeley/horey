@@ -40,3 +40,16 @@ class STSClient(Boto3Client):
         for response in self.execute(self.get_session_client(region=region).decode_authorization_message,
                                      "DecodedMessage", filters_req=filters_req):
             return response
+
+    def decode_authorization_message_raw(self, region, filters_req=None):
+        """
+        DecodeAuthorizationMessage response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DecodeAuthorizationMessage request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).decode_authorization_message,
+                             filters_req=filters_req)

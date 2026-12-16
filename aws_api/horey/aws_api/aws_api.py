@@ -52,6 +52,9 @@ from horey.aws_api.aws_services_entities.rds_db_cluster_snapshot import (
 from horey.aws_api.aws_clients.iam_client import IamClient
 
 from horey.aws_api.aws_clients.cloud_watch_logs_client import CloudWatchLogsClient
+from horey.aws_api.aws_clients.cloudtrail_client import CloudTrailClient
+from horey.aws_api.aws_clients.resource_groups_tagging_api_client import ResourceGroupsTaggingAPIClient
+from horey.aws_api.aws_clients.route53resolver_client import Route53ResolverClient
 
 from horey.aws_api.aws_services_entities.cloud_watch_metric import CloudWatchMetric
 
@@ -125,6 +128,9 @@ class AWSAPI:
         self.rds_client = RDSClient(aws_account=aws_account)
         self.route53_client = Route53Client(aws_account=aws_account)
         self.cloud_watch_logs_client = CloudWatchLogsClient(aws_account=aws_account)
+        self.cloudtrail_client = CloudTrailClient(aws_account=aws_account)
+        self.resource_groups_tagging_api_client = ResourceGroupsTaggingAPIClient(aws_account=aws_account)
+        self.route53resolver_client = Route53ResolverClient(aws_account=aws_account)
         self.cloud_watch_client = CloudWatchClient(aws_account=aws_account)
         self.ecs_client = ECSClient(aws_account=aws_account)
         self.pricing_client = PricingClient(aws_account=aws_account)

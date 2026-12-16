@@ -52,7 +52,7 @@ class SESInspectionAPI(InspectionAPI):
         The contact details (additional contact email addresses) are removed.
         """
 
-        account = self.call("sesv2", "get_account", region=region)
+        account = self.aws_api.sesv2_client.get_account_raw(self.get_region(region))
         (account.get("Details") or {}).pop("AdditionalContactEmailAddresses", None)
         return self.mask_email(account)
 
@@ -62,9 +62,9 @@ class SESInspectionAPI(InspectionAPI):
         Identities (email identity names masked).
         """
 
-        identities, truncated = self.take("sesv2", "list_email_identities", "EmailIdentities", self.clamp_limit(limit),
-                                          predicate=lambda item: self.contains(item.get("IdentityName"), name_contains),
-                                          region=region)
+        identities, truncated = self.take(
+            self.aws_api.sesv2_client.yield_list_email_identities_raw(self.get_region(region)), self.clamp_limit(limit),
+            predicate=lambda item: self.contains(item.get("IdentityName"), name_contains))
         return self.mask_email(identities), truncated
 
     def get_email_identity(self, identity: str, region: str = "") -> dict[str, Any]:
@@ -72,7 +72,7 @@ class SESInspectionAPI(InspectionAPI):
         Identity verification, DKIM, MAIL FROM, configuration set, feedback forwarding; policy NAMES only.
         """
 
-        response = self.call("sesv2", "get_email_identity", region=region, EmailIdentity=identity)
+        response = self.aws_api.sesv2_client.get_email_identity_raw(self.get_region(region), {"EmailIdentity": identity})
         response["PolicyNames"] = sorted((response.pop("Policies", None) or {}).keys())
         dkim = response.get("DkimAttributes") or {}
         if "Tokens" in dkim:
@@ -85,17 +85,19 @@ class SESInspectionAPI(InspectionAPI):
         Configuration set names.
         """
 
-        return self.take("sesv2", "list_configuration_sets", "ConfigurationSets", self.clamp_limit(limit), region=region)
+        return self.take(self.aws_api.sesv2_client.yield_list_configuration_sets_raw(self.get_region(region)),
+                         self.clamp_limit(limit))
 
     def get_configuration_set(self, name: str, region: str = "") -> dict[str, Any]:
         """
         Configuration set options with "EventDestinations".
         """
 
-        configuration_set = self.call("sesv2", "get_configuration_set", region=region, ConfigurationSetName=name)
-        configuration_set["EventDestinations"] = self.call(
-            "sesv2", "get_configuration_set_event_destinations", region=region,
-            ConfigurationSetName=name).get("EventDestinations", [])
+        sesv2_client = self.aws_api.sesv2_client
+        configuration_set = sesv2_client.get_configuration_set_raw(self.get_region(region),
+                                                                   {"ConfigurationSetName": name})
+        configuration_set["EventDestinations"] = sesv2_client.get_configuration_set_event_destinations_raw(
+            self.get_region(region), {"ConfigurationSetName": name}).get("EventDestinations", [])
         return configuration_set
 
     def list_dedicated_ip_pools(self, region: str = "") -> list[str]:
@@ -103,7 +105,8 @@ class SESInspectionAPI(InspectionAPI):
         Dedicated IP pool names.
         """
 
-        pools, _ = self.take("sesv2", "list_dedicated_ip_pools", "DedicatedIpPools", self.MAX_LIMIT, region=region)
+        pools, _ = self.take(self.aws_api.sesv2_client.yield_list_dedicated_ip_pools_raw(self.get_region(region)),
+                             self.MAX_LIMIT)
         return pools
 
     def get_dedicated_ips(self, pool_name: str = "", region: str = "") -> list[dict[str, Any]]:
@@ -112,7 +115,8 @@ class SESInspectionAPI(InspectionAPI):
         """
 
         request = {"PoolName": pool_name} if pool_name else {}
-        ips, _ = self.take("sesv2", "get_dedicated_ips", "DedicatedIps", self.MAX_LIMIT, region=region, **request)
+        ips, _ = self.take(self.aws_api.sesv2_client.yield_get_dedicated_ips_raw(self.get_region(region), request),
+                           self.MAX_LIMIT)
         return ips
 
     def count_suppressed_destinations(self, max_scanned: int = 100000, region: str = "") -> dict[str, Any]:
@@ -125,8 +129,7 @@ class SESInspectionAPI(InspectionAPI):
         counts: dict[str, Any] = {}
         scanned = 0
         truncated = False
-        for summary in self.client("sesv2").yield_items("list_suppressed_destinations",
-                                                        "SuppressedDestinationSummaries", region=self.get_region(region)):
+        for summary in self.aws_api.sesv2_client.yield_list_suppressed_destinations_raw(self.get_region(region)):
             if scanned == max_scanned:
                 truncated = True
                 break
@@ -139,7 +142,7 @@ class SESInspectionAPI(InspectionAPI):
         Last two weeks of sending statistics (15-minute buckets), oldest first.
         """
 
-        points = self.call("ses", "get_send_statistics", region=region).get("SendDataPoints", [])
+        points = self.aws_api.ses_client.get_send_statistics_raw(self.get_region(region)).get("SendDataPoints", [])
         return sorted(points, key=lambda point: point["Timestamp"])
 
     def list_receipt_rule_sets(self, region: str = "") -> list[dict[str, Any]]:
@@ -147,7 +150,8 @@ class SESInspectionAPI(InspectionAPI):
         Receipt rule sets (name, created).
         """
 
-        rule_sets, _ = self.take("ses", "list_receipt_rule_sets", "RuleSets", self.MAX_LIMIT, region=region)
+        rule_sets, _ = self.take(self.aws_api.ses_client.yield_list_receipt_rule_sets_raw(self.get_region(region)),
+                                 self.MAX_LIMIT)
         return rule_sets
 
     def describe_active_receipt_rule_set(self, region: str = "") -> dict[str, Any]:
@@ -155,5 +159,5 @@ class SESInspectionAPI(InspectionAPI):
         The active receipt rule set and its rules (recipient and sender addresses masked).
         """
 
-        active = self.call("ses", "describe_active_receipt_rule_set", region=region)
+        active = self.aws_api.ses_client.describe_active_receipt_rule_set_raw(self.get_region(region))
         return self.mask_email({"Metadata": active.get("Metadata"), "Rules": active.get("Rules", [])})

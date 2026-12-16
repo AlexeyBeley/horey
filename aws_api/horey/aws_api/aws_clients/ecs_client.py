@@ -1201,3 +1201,106 @@ class ECSClient(Boto3Client):
         return list(
             self.execute(self.get_session_client(region=region).update_container_instances_state, "containerInstances",
                          filters_req=dict_request))
+
+    def yield_list_services_raw(self, region, filters_req=None):
+        """
+        ListServices "serviceArns" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListServices request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_services, "serviceArns",
+                                        filters_req=filters_req)
+
+    def describe_services_raw(self, region, filters_req=None):
+        """
+        DescribeServices response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeServices request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_services, filters_req=filters_req)
+
+    def yield_list_tasks_raw(self, region, filters_req=None):
+        """
+        ListTasks "taskArns" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListTasks request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_tasks, "taskArns",
+                                        filters_req=filters_req)
+
+    def describe_tasks_raw(self, region, filters_req=None):
+        """
+        DescribeTasks response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTasks request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_tasks, filters_req=filters_req)
+
+    def describe_task_definition_raw(self, region, filters_req=None):
+        """
+        DescribeTaskDefinition response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTaskDefinition request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_task_definition, filters_req=filters_req)
+
+    def yield_list_container_instances_raw(self, region, filters_req=None):
+        """
+        ListContainerInstances "containerInstanceArns" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListContainerInstances request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_container_instances, "containerInstanceArns",
+            filters_req=filters_req)
+
+    def describe_container_instances_raw(self, region, filters_req=None):
+        """
+        DescribeContainerInstances response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeContainerInstances request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_container_instances,
+                             filters_req=filters_req)
+
+    def yield_describe_capacity_providers_raw(self, region, filters_req=None):
+        """
+        DescribeCapacityProviders "capacityProviders" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeCapacityProviders request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_capacity_providers, "capacityProviders",
+            filters_req=filters_req)

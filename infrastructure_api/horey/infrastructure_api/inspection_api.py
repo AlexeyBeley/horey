@@ -1,10 +1,11 @@
 """
 Base of the read-only inspection APIs: debugging AWS infrastructure without changing it and without reading data.
 
-Each subclass declares the AWS operations it may call in AWS_OPERATIONS
-({boto3 client name: {boto3 operation: IAM action}}). The calls go through horey.aws_api ReadOnlyClient, which refuses
-anything not allowlisted, not read-only by name, or reading data (object contents, items, secret values).
-The same AWS_OPERATIONS generate the least-privilege IAM policy, see inspection_apis.get_read_only_iam_policy.
+The AWS calls are made explicitly with the environment's horey.aws_api clients
+(environment_api.aws_api.<service>_client.<operation>_raw / yield_<operation>_raw). There is no guard in the code:
+read-only access is enforced by the IAM role the code runs as. Each subclass declares the AWS operations it calls
+in AWS_OPERATIONS ({boto3 client name: {boto3 operation: IAM action}}): they generate that least-privilege IAM policy,
+see inspection_apis.get_read_only_iam_policy.
 
 Responses keep the AWS shapes (without ResponseMetadata); secrets are removed here, not in the callers.
 """
@@ -13,7 +14,7 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from horey.aws_api.aws_clients.read_only_client import AWSReadOnlyError, ReadOnlyClient
+from horey.aws_api.aws_clients.aws_api_error import AWSAPIError
 from horey.aws_api.base_entities.region import Region
 
 
@@ -48,7 +49,14 @@ class InspectionAPI:
         """
 
         self.environment_api = environment_api
-        self._clients: dict[str, ReadOnlyClient] = {}
+
+    @property
+    def aws_api(self) -> Any:
+        """
+        The environment's horey.aws_api AWSAPI: its <service>_client attributes make the AWS calls.
+        """
+
+        return self.environment_api.aws_api
 
     @property
     def region(self) -> Region:
@@ -70,75 +78,40 @@ class InspectionAPI:
             return self.region
         return region if isinstance(region, Region) else Region.get_region(region)
 
-    def client(self, service_name: str) -> ReadOnlyClient:
+    @staticmethod
+    def none_if_not_found(function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """
-        ReadOnlyClient allowed to call this class AWS_OPERATIONS of the service.
-
-        :param service_name: boto3 client name
-        :return:
-        """
-
-        if service_name not in self._clients:
-            if service_name not in self.AWS_OPERATIONS:
-                raise ValueError(f"{type(self).__name__} declares no {service_name} operations")
-            self._clients[service_name] = ReadOnlyClient(service_name, self.AWS_OPERATIONS[service_name],
-                                                         aws_account=getattr(self.environment_api.aws_api,
-                                                                             "aws_account", None))
-        return self._clients[service_name]
-
-    def call(self, service_name: str, operation: str, region: str | Region | None = None,
-             **kwargs: Any) -> dict[str, Any]:
-        """
-        One call of an allowed operation.
-
-        :param service_name: boto3 client name
-        :param operation: boto3 method name
-        :param region: default - the environment region
-        :param kwargs: the request
-        :return:
-        """
-
-        return self.client(service_name).call(operation, region=self.get_region(region), **kwargs)
-
-    def call_or_none(self, service_name: str, operation: str, region: str | Region | None = None,
-                     **kwargs: Any) -> dict[str, Any] | None:
-        """
-        One call; None when AWS answers "not found" (e.g. NoSuchBucketPolicy - not configured).
+        function(*args, **kwargs); None when AWS answers "not found" (e.g. NoSuchBucketPolicy - not configured).
         """
 
         try:
-            return self.call(service_name, operation, region=region, **kwargs)
-        except AWSReadOnlyError as error_inst:
+            return function(*args, **kwargs)
+        except AWSAPIError as error_inst:
             if error_inst.is_not_found:
                 return None
             raise
 
-    # pylint: disable= too-many-arguments
-    def take(self, service_name: str, operation: str, result_key: str, limit: int, *,
-             predicate: Callable[[Any], bool] | None = None, region: str | Region | None = None,
-             **kwargs: Any) -> tuple[list[Any], bool]:
+    @staticmethod
+    def take(items: Iterable[Any], limit: int,
+             predicate: Callable[[Any], bool] | None = None) -> tuple[list[Any], bool]:
         """
-        Up to limit items matching predicate, across the result pages. Pages are requested only while needed.
+        Up to limit items matching predicate. With a horey.aws_api yield_*_raw iterator, pages are requested only
+        while needed.
 
-        :param service_name: boto3 client name
-        :param operation: boto3 method name
-        :param result_key: the response list key
+        :param items: e.g. self.aws_api.ec2_client.yield_describe_vpcs_raw(self.region, filters_req)
         :param limit: max items, see clamp_limit
         :param predicate: filter on the AWS item, None - all
-        :param region: default - the environment region
-        :param kwargs: the request
         :return: items, truncated (more matching items exist)
         """
 
-        items: list[Any] = []
-        for item in self.client(service_name).yield_items(operation, result_key, region=self.get_region(region),
-                                                          **kwargs):
+        ret: list[Any] = []
+        for item in items:
             if predicate is not None and not predicate(item):
                 continue
-            if len(items) == limit:
-                return items, True
-            items.append(item)
-        return items, False
+            if len(ret) == limit:
+                return ret, True
+            ret.append(item)
+        return ret, False
 
     @classmethod
     def clamp_limit(cls, limit: int | None, default: int | None = None) -> int:

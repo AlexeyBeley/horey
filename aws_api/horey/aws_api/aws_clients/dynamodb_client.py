@@ -353,3 +353,78 @@ class DynamoDBClient(Boto3Client):
         for response in self.execute(self.get_session_client(region=table.region).delete_item, None, raw_data=True,
                                      filters_req=filters_req, instant_raise=True):
             return response
+
+    def yield_list_tables_raw(self, region, filters_req=None):
+        """
+        ListTables "TableNames" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListTables request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_tables, "TableNames",
+                                        filters_req=filters_req)
+
+    def describe_table_raw(self, region, filters_req=None):
+        """
+        DescribeTable response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTable request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_table, filters_req=filters_req)
+
+    def describe_continuous_backups_raw(self, region, filters_req=None):
+        """
+        DescribeContinuousBackups response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeContinuousBackups request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_continuous_backups,
+                             filters_req=filters_req)
+
+    def describe_time_to_live_raw(self, region, filters_req=None):
+        """
+        DescribeTimeToLive response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTimeToLive request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_time_to_live, filters_req=filters_req)
+
+    def yield_list_backups_raw(self, region, filters_req=None):
+        """
+        ListBackups "BackupSummaries" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListBackups request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_backups, "BackupSummaries",
+                                        filters_req=filters_req)
+
+    def describe_limits_raw(self, region, filters_req=None):
+        """
+        DescribeLimits response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeLimits request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_limits, filters_req=filters_req)

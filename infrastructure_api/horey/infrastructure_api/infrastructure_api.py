@@ -184,6 +184,23 @@ class InfrastructureAPI:
         return CloudwatchAPI(configuration, environment_api)
 
     @staticmethod
+    def get_cloudtrail_api(configuration, environment_api):
+        """
+        Get CloudTrail API
+
+        :param configuration:
+        :param environment_api:
+        :return:
+        """
+
+        from horey.infrastructure_api.cloudtrail_api import CloudtrailAPI
+        from horey.infrastructure_api.environment_api import EnvironmentAPI
+        if not isinstance(environment_api, EnvironmentAPI):
+            raise ValueError(f"{environment_api} not instance of EnvironmentAPI")
+
+        return CloudtrailAPI(configuration, environment_api)
+
+    @staticmethod
     def get_aws_iam_api(configuration, environment_api):
         """
         Get AWS iam API

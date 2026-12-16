@@ -868,3 +868,105 @@ class ELBV2Client(Boto3Client):
                 self.get_session_client(region=region).set_rule_priorities, "Rules", filters_req=request
         ):
             return response
+
+    def yield_describe_load_balancers_raw(self, region, filters_req=None):
+        """
+        DescribeLoadBalancers "LoadBalancers" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeLoadBalancers request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_load_balancers, "LoadBalancers",
+                                        filters_req=filters_req)
+
+    def describe_tags_raw(self, region, filters_req=None):
+        """
+        DescribeTags response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTags request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_tags, filters_req=filters_req)
+
+    def yield_describe_target_groups_raw(self, region, filters_req=None):
+        """
+        DescribeTargetGroups "TargetGroups" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTargetGroups request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_target_groups, "TargetGroups",
+                                        filters_req=filters_req)
+
+    def describe_target_health_raw(self, region, filters_req=None):
+        """
+        DescribeTargetHealth response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTargetHealth request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_target_health, filters_req=filters_req)
+
+    def yield_describe_listeners_raw(self, region, filters_req=None):
+        """
+        DescribeListeners "Listeners" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeListeners request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_listeners, "Listeners",
+                                        filters_req=filters_req)
+
+    def yield_describe_rules_raw(self, region, filters_req=None):
+        """
+        DescribeRules "Rules" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeRules request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_rules, "Rules",
+                                        filters_req=filters_req)
+
+    def describe_load_balancer_attributes_raw(self, region, filters_req=None):
+        """
+        DescribeLoadBalancerAttributes response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeLoadBalancerAttributes request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_load_balancer_attributes,
+                             filters_req=filters_req)
+
+    def describe_target_group_attributes_raw(self, region, filters_req=None):
+        """
+        DescribeTargetGroupAttributes response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeTargetGroupAttributes request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_target_group_attributes,
+                             filters_req=filters_req)

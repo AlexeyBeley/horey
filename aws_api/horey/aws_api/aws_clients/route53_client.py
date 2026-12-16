@@ -329,3 +329,93 @@ class Route53Client(Boto3Client):
             self.get_hosted_zone_full_information(hosted_zone)
 
         return True
+
+    def yield_list_hosted_zones_raw(self, region, filters_req=None):
+        """
+        ListHostedZones "HostedZones" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListHostedZones request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_hosted_zones, "HostedZones",
+                                        filters_req=filters_req)
+
+    def get_hosted_zone_raw(self, region, filters_req=None):
+        """
+        GetHostedZone response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetHostedZone request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_hosted_zone, filters_req=filters_req)
+
+    def yield_list_resource_record_sets_raw(self, region, filters_req=None):
+        """
+        ListResourceRecordSets "ResourceRecordSets" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListResourceRecordSets request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_resource_record_sets, "ResourceRecordSets",
+            filters_req=filters_req)
+
+    def yield_list_health_checks_raw(self, region, filters_req=None):
+        """
+        ListHealthChecks "HealthChecks" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListHealthChecks request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_health_checks, "HealthChecks",
+                                        filters_req=filters_req)
+
+    def get_health_check_status_raw(self, region, filters_req=None):
+        """
+        GetHealthCheckStatus response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetHealthCheckStatus request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_health_check_status, filters_req=filters_req)
+
+    def test_dns_answer_raw(self, region, filters_req=None):
+        """
+        TestDNSAnswer response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the TestDNSAnswer request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).test_dns_answer, filters_req=filters_req)
+
+    def yield_list_query_logging_configs_raw(self, region, filters_req=None):
+        """
+        ListQueryLoggingConfigs "QueryLoggingConfigs" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListQueryLoggingConfigs request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_query_logging_configs, "QueryLoggingConfigs",
+            filters_req=filters_req)

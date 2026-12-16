@@ -362,3 +362,41 @@ class SESClient(Boto3Client):
         ):
             self.clear_cache(SESIdentity)
             return dict_ret
+
+    def get_send_statistics_raw(self, region, filters_req=None):
+        """
+        GetSendStatistics response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetSendStatistics request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_send_statistics, filters_req=filters_req)
+
+    def yield_list_receipt_rule_sets_raw(self, region, filters_req=None):
+        """
+        ListReceiptRuleSets "RuleSets" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListReceiptRuleSets request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_receipt_rule_sets, "RuleSets",
+                                        filters_req=filters_req)
+
+    def describe_active_receipt_rule_set_raw(self, region, filters_req=None):
+        """
+        DescribeActiveReceiptRuleSet response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeActiveReceiptRuleSet request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_active_receipt_rule_set,
+                             filters_req=filters_req)

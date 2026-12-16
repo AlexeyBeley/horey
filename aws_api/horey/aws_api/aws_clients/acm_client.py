@@ -314,3 +314,29 @@ class ACMClient(Boto3Client):
                 self.get_session_client(region=region).import_certificate, "CertificateArn", filters_req=request_dict
         ):
             return response
+
+    def yield_list_certificates_raw(self, region, filters_req=None):
+        """
+        ListCertificates "CertificateSummaryList" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListCertificates request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_certificates, "CertificateSummaryList",
+            filters_req=filters_req)
+
+    def describe_certificate_raw(self, region, filters_req=None):
+        """
+        DescribeCertificate response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeCertificate request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_certificate, filters_req=filters_req)

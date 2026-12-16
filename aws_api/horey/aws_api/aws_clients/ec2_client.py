@@ -3491,3 +3491,202 @@ class EC2Client(Boto3Client):
             return response
 
         raise RuntimeError("get_flow_logs_integration_template returned no response")
+
+    def yield_describe_network_interfaces_raw(self, region, filters_req=None):
+        """
+        DescribeNetworkInterfaces "NetworkInterfaces" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeNetworkInterfaces request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_network_interfaces, "NetworkInterfaces",
+            filters_req=filters_req)
+
+    def yield_describe_security_groups_raw(self, region, filters_req=None):
+        """
+        DescribeSecurityGroups "SecurityGroups" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeSecurityGroups request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_security_groups, "SecurityGroups",
+            filters_req=filters_req)
+
+    def yield_describe_subnets_raw(self, region, filters_req=None):
+        """
+        DescribeSubnets "Subnets" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeSubnets request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_subnets, "Subnets",
+                                        filters_req=filters_req)
+
+    def yield_describe_route_tables_raw(self, region, filters_req=None):
+        """
+        DescribeRouteTables "RouteTables" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeRouteTables request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_route_tables, "RouteTables",
+                                        filters_req=filters_req)
+
+    def yield_describe_network_acls_raw(self, region, filters_req=None):
+        """
+        DescribeNetworkAcls "NetworkAcls" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeNetworkAcls request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_network_acls, "NetworkAcls",
+                                        filters_req=filters_req)
+
+    def yield_describe_vpcs_raw(self, region, filters_req=None):
+        """
+        DescribeVpcs "Vpcs" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeVpcs request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_vpcs, "Vpcs",
+                                        filters_req=filters_req)
+
+    def yield_describe_nat_gateways_raw(self, region, filters_req=None):
+        """
+        DescribeNatGateways "NatGateways" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeNatGateways request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_nat_gateways, "NatGateways",
+                                        filters_req=filters_req)
+
+    def yield_describe_vpc_endpoints_raw(self, region, filters_req=None):
+        """
+        DescribeVpcEndpoints "VpcEndpoints" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeVpcEndpoints request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_vpc_endpoints, "VpcEndpoints",
+                                        filters_req=filters_req)
+
+    def yield_describe_network_insights_analyses_raw(self, region, filters_req=None):
+        """
+        DescribeNetworkInsightsAnalyses "NetworkInsightsAnalyses" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeNetworkInsightsAnalyses request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_network_insights_analyses, "NetworkInsightsAnalyses",
+            filters_req=filters_req)
+
+    def yield_describe_network_insights_paths_raw(self, region, filters_req=None):
+        """
+        DescribeNetworkInsightsPaths "NetworkInsightsPaths" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeNetworkInsightsPaths request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_network_insights_paths, "NetworkInsightsPaths",
+            filters_req=filters_req)
+
+    def yield_describe_instance_status_raw(self, region, filters_req=None):
+        """
+        DescribeInstanceStatus "InstanceStatuses" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeInstanceStatus request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_instance_status, "InstanceStatuses",
+            filters_req=filters_req)
+
+    def get_console_output_raw(self, region, filters_req=None):
+        """
+        GetConsoleOutput response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetConsoleOutput request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_console_output, filters_req=filters_req)
+
+    def yield_describe_volumes_raw(self, region, filters_req=None):
+        """
+        DescribeVolumes "Volumes" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeVolumes request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_volumes, "Volumes",
+                                        filters_req=filters_req)
+
+    def yield_describe_snapshots_raw(self, region, filters_req=None):
+        """
+        DescribeSnapshots "Snapshots" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeSnapshots request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_snapshots, "Snapshots",
+                                        filters_req=filters_req)
+
+    def yield_describe_regions_raw(self, region, filters_req=None):
+        """
+        DescribeRegions "Regions" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeRegions request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_regions, "Regions",
+                                        filters_req=filters_req)

@@ -2,6 +2,8 @@
 AWS iam client to handle iam service API requests.
 """
 
+# pylint: disable= too-many-lines
+
 from horey.aws_api.aws_services_entities.iam_user import IamUser
 from horey.aws_api.aws_services_entities.iam_access_key import IamAccessKey
 from horey.aws_api.aws_services_entities.iam_policy import IamPolicy
@@ -893,3 +895,143 @@ class IamClient(Boto3Client):
                 self.get_session_client().delete_access_key, None, raw_data=True, filters_req=request_dict
         ):
             return response
+
+    def get_role_raw(self, region, filters_req=None):
+        """
+        GetRole response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetRole request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_role, filters_req=filters_req)
+
+    def yield_list_attached_role_policies_raw(self, region, filters_req=None):
+        """
+        ListAttachedRolePolicies "AttachedPolicies" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListAttachedRolePolicies request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_attached_role_policies, "AttachedPolicies",
+            filters_req=filters_req)
+
+    def yield_list_role_policies_raw(self, region, filters_req=None):
+        """
+        ListRolePolicies "PolicyNames" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListRolePolicies request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_role_policies, "PolicyNames",
+                                        filters_req=filters_req)
+
+    def get_policy_raw(self, region, filters_req=None):
+        """
+        GetPolicy response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetPolicy request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_policy, filters_req=filters_req)
+
+    def get_policy_version_raw(self, region, filters_req=None):
+        """
+        GetPolicyVersion response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetPolicyVersion request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_policy_version, filters_req=filters_req)
+
+    def get_role_policy_raw(self, region, filters_req=None):
+        """
+        GetRolePolicy response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetRolePolicy request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_role_policy, filters_req=filters_req)
+
+    def yield_simulate_principal_policy_raw(self, region, filters_req=None):
+        """
+        SimulatePrincipalPolicy "EvaluationResults" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the SimulatePrincipalPolicy request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).simulate_principal_policy, "EvaluationResults",
+            filters_req=filters_req)
+
+    def yield_list_roles_raw(self, region, filters_req=None):
+        """
+        ListRoles "Roles" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListRoles request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_roles, "Roles",
+                                        filters_req=filters_req)
+
+    def yield_list_instance_profiles_raw(self, region, filters_req=None):
+        """
+        ListInstanceProfiles "InstanceProfiles" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListInstanceProfiles request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_instance_profiles, "InstanceProfiles",
+            filters_req=filters_req)
+
+    def get_account_summary_raw(self, region, filters_req=None):
+        """
+        GetAccountSummary response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetAccountSummary request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_account_summary, filters_req=filters_req)
+
+    def get_access_key_last_used_raw(self, region, filters_req=None):
+        """
+        GetAccessKeyLastUsed response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetAccessKeyLastUsed request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_access_key_last_used, filters_req=filters_req)

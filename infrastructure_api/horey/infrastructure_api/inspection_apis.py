@@ -1,5 +1,6 @@
 """
-All the read-only inspection APIs and the least-privilege IAM policy covering exactly the AWS operations they call.
+All the read-only inspection APIs and the least-privilege IAM policy covering exactly the AWS operations they call
+(their AWS_OPERATIONS), CloudtrailAPI included.
 
 Regenerate the published policy (docs/aws_read_only_inspection_policy.json) after changing an AWS_OPERATIONS:
     python -m horey.infrastructure_api.inspection_apis > docs/aws_read_only_inspection_policy.json
@@ -8,6 +9,7 @@ Regenerate the published policy (docs/aws_read_only_inspection_policy.json) afte
 import json
 from typing import Any
 
+from horey.infrastructure_api.cloudtrail_api import CloudtrailAPI
 from horey.infrastructure_api.dynamodb_inspection_api import DynamoDBInspectionAPI
 from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
 from horey.infrastructure_api.eks_inspection_api import EKSInspectionAPI
@@ -25,6 +27,10 @@ INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspec
                                                      SESInspectionAPI, DynamoDBInspectionAPI, S3InspectionAPI,
                                                      MonitoringInspectionAPI]
 
+# Every class declaring AWS_OPERATIONS covered by the policy: the inspection APIs and the read-only APIs calling
+# horey.aws_api clients directly.
+READ_ONLY_API_CLASSES: list[type] = [*INSPECTION_API_CLASSES, CloudtrailAPI]
+
 # Data-plane and credential actions the policy must never contain. Not added as a Deny statement: the role of the
 # MCP service may need some of them for other tools (e.g. secretsmanager:GetSecretValue for get_secret).
 FORBIDDEN_IAM_ACTIONS = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:ListBucketVersions",
@@ -37,13 +43,13 @@ FORBIDDEN_IAM_ACTIONS = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket",
 
 def get_iam_actions_by_service() -> dict[str, list[str]]:
     """
-    IAM actions of all the inspection APIs, grouped by IAM service prefix.
+    IAM actions of all the READ_ONLY_API_CLASSES, grouped by IAM service prefix.
 
     :return: {"ecs": ["ecs:DescribeServices", ...]}
     """
 
     actions: dict[str, set[str]] = {}
-    for api_class in INSPECTION_API_CLASSES:
+    for api_class in READ_ONLY_API_CLASSES:
         for operations in api_class.AWS_OPERATIONS.values():
             for action in operations.values():
                 actions.setdefault(action.split(":", 1)[0], set()).add(action)
