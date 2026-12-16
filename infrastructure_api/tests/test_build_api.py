@@ -10,7 +10,7 @@ from horey.h_logger import get_logger
 from horey.infrastructure_api.infrastructure_api import InfrastructureAPI
 from horey.infrastructure_api.environment_api_configuration_policy import EnvironmentAPIConfigurationPolicy
 from horey.infrastructure_api.build_api import BuildAPI, BuildAPIConfigurationPolicy
-from horey.infrastructure_api.qa_api import QAAPI, QAAPIConfigurationPolicy
+from horey.infrastructure_api.qa_api import QAAPI
 from horey.configuration_policy.configuration_policy import ConfigurationPolicy
 logger = get_logger()
 
@@ -21,6 +21,10 @@ aws_api = AWSAPI()
 # pylint: disable= missing-function-docstring
 
 class Configuration(ConfigurationPolicy):
+    """
+    Tests configuration.
+    """
+
     TEST_CONFIG = None
     QA_API = None
 
@@ -106,9 +110,13 @@ def fixture_build_api():
 
 
 class Mocker:
+    """
+    Docker build mock counting the builds.
+    """
+
     BUILD_COUNTER = 0
 
-    # pylint: disable= unused-argument
+    # pylint: disable= unused-argument, redefined-builtin
     @staticmethod
     def build_mock(dir, tags, nocache=None, **kwargs):
         """
@@ -128,7 +136,7 @@ class Mocker:
         raise RuntimeError("authorization token has expired")
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_build_docker_image(build_api):
     build_api.docker_build_directory.mkdir(exist_ok=True)
     build_api.add_ecr_registry_credentials()
@@ -140,11 +148,13 @@ def test_build_docker_image(build_api):
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_get_ecr_registry_credentials(build_api):
     ret = build_api.get_ecr_registry_credentials()
     assert len(ret) == 3
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_trigger_github_action(build_api):
-    assert build_api.trigger_github_action(Configuration.QA_API.configuration.tests_data_directory_path/Configuration.TEST_CONFIG.secret_file_github_api_configuration_file_name, Configuration.TEST_CONFIG.github_repo_name, Configuration.TEST_CONFIG.github_action_name, Configuration.TEST_CONFIG.branch_name)
+    assert build_api.trigger_github_action(
+        Configuration.QA_API.configuration.tests_data_directory_path / Configuration.TEST_CONFIG.secret_file_github_api_configuration_file_name,
+        Configuration.TEST_CONFIG.github_repo_name, Configuration.TEST_CONFIG.github_action_name, Configuration.TEST_CONFIG.branch_name)

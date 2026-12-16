@@ -70,26 +70,26 @@ def fixture_email_api(env_api_integration):
     yield email_api
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_init_environment(email_api):
     ret = email_api.send_email("test.horey@horey.com")
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_get_suppressed_emails(email_api):
     ret = email_api.get_suppressed_emails()
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_unsupress_email(email_api):
     email_addr = "horey@horey.com"
     ret = email_api.unsupress_email(email_addr)
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_grep_suppressed_emails(email_api):
     ret = email_api.grep_suppressed_emails("horey")
     for x in ret:

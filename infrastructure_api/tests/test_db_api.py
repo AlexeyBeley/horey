@@ -146,13 +146,13 @@ def fixture_db_api(env_api_integration):
     db_api_configuration = DBAPIConfigurationPolicy()
     yield infrastructure_api.get_db_api(db_api_configuration, env_api_integration)
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_glue_database(db_api):
     db_test  = db_api.provision_glue_database("test")
     assert db_test
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_glue_database_tags(db_api):
     db_test  = db_api.provision_glue_database("test")
     db_test.tags = None
@@ -162,7 +162,7 @@ def test_provision_glue_database_tags(db_api):
     assert db_test.tags is not None
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_glue_table(db_api):
     storage_descriptor = {
             "Columns": [
@@ -203,27 +203,27 @@ def test_provision_glue_table(db_api):
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_dispose_glue_table(db_api):
     ret = db_api.dispose_glue_table("test", "test")
     assert ret
 
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_dispose_glue_database(db_api):
     ret = db_api.dispose_glue_database("test")
     assert ret
 
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_get_glue_table(db_api):
     ret = db_api.get_glue_table(Configuration.TEST_CONFIG.db_name, Configuration.TEST_CONFIG.table_name)
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_glue_table_from_secrets(db_api):
     storage_descriptor = json.loads(Configuration.TEST_CONFIG.storage_descriptor_json)
     partition_keys = json.loads(Configuration.TEST_CONFIG.partition_keys_json)
@@ -234,7 +234,7 @@ def test_provision_glue_table_from_secrets(db_api):
     assert db_table
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_compare_tables(db_api):
     compare = db_api.compare_objects(Configuration.TEST_CONFIG.db_name_compare_base,
                                            Configuration.TEST_CONFIG.table_name_compare_base,
@@ -244,13 +244,13 @@ def test_compare_tables(db_api):
     assert compare
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_elasticache_serverless(db_api):
     cache = db_api.provision_elasticache_serverless()
     assert cache
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_update_elasticache_serverless(db_api):
     cache = db_api.provision_elasticache_serverless()
     cache.description = "test change description"
@@ -259,7 +259,7 @@ def test_update_elasticache_serverless(db_api):
     assert cache
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_dispose_elasticache_serverless(db_api):
     compare = db_api.dispose_elasticache_serverless()
     assert compare

@@ -25,7 +25,7 @@ api_config_file_path = config_dir_path / "virtual_machine_api_configuration_x"
 
 
 @pytest.fixture(name="environment_configuration_test")
-def fixture_configuration():
+def fixture_environment_configuration_test():
     _configuration = EnvironmentAPIConfigurationPolicy()
     _configuration.project_name = "henvironment"
     _configuration.region = "il-central-1"
@@ -41,7 +41,7 @@ def fixture_configuration():
 
 
 @pytest.fixture(name="environment_api")
-def fixture_configuration():
+def fixture_environment_api():
     _configuration = EnvironmentAPIConfigurationPolicy()
     _configuration.configuration_file_full_path = env_config_file_path
     _configuration.init_from_file()
@@ -51,7 +51,7 @@ def fixture_configuration():
 
 
 @pytest.fixture(name="api")
-def fixture_configuration():
+def fixture_api():
     _configuration = EnvironmentAPIConfigurationPolicy()
     _configuration.configuration_file_full_path = env_config_file_path
     _configuration.init_from_file()
@@ -65,26 +65,26 @@ def fixture_configuration():
     yield VirtualMachineAPI(api_configuration, environment_api)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_get_ubuntu24_image(api):
     assert api.get_ubuntu24_image()
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision(api):
     assert api.provision_instance_profile()
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_ssh_key_pair(api):
     assert api.provision_ssh_key_pair()
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_security_group(api):
     assert api.provision_security_group()
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_instance(api):
     assert api.provision_instance()

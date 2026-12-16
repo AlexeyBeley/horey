@@ -8,7 +8,7 @@ import pytest
 from horey.infrastructure_api.infrastructure_api_actor import ecr_login
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_ecr_login():
     """
     Test basic init.
@@ -17,13 +17,17 @@ def test_ecr_login():
     """
 
     class arguments:
-       region = "us-west-2"
+        """
+        ecr_login arguments.
+        """
+
+        region = "us-west-2"
 
     assert ecr_login(arguments)
 
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_ecr_login_logout_false():
     """
     Test basic init.
@@ -32,7 +36,11 @@ def test_ecr_login_logout_false():
     """
 
     class arguments:
-       region = "us-west-2"
-       logout = "false"
+        """
+        ecr_login arguments.
+        """
+
+        region = "us-west-2"
+        logout = "false"
 
     assert ecr_login(arguments)

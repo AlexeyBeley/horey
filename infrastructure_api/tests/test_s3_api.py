@@ -106,7 +106,7 @@ def test_provision_glue_database(s3_api):
     assert db_test
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_bucket_notification_configuration_lambda(s3_api, lambda_api):
     bucket = S3Bucket({"Name": Configuration.TEST_CONFIG.event_configuration_bucket_name})
 
@@ -117,7 +117,7 @@ def test_provision_bucket_notification_configuration_lambda(s3_api, lambda_api):
     config = s3_api.provision_bucket_notification_configuration_lambda(bucket, aws_lambda)
     assert config
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_add_bucket_notification_configuration_lambda(s3_api, lambda_api):
     bucket = S3Bucket({"Name": Configuration.TEST_CONFIG.event_configuration_bucket_name})
 
