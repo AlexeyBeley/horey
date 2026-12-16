@@ -103,3 +103,68 @@ Region-wide (any VPC), unlike the `ec2_*` tools of EC2API which work in the envi
 | `iam_get_access_key_last_used(access_key_id)` | owner, last use (metadata only) | "whose key is this?" |
 | `cloudtrail_lookup_events(event_name, resource_name, username, event_source, start_time, end_time, include_request_parameters, limit, region)` | time, event, principal, source IP, resources, error; request parameters on demand (secrets redacted), never response elements | "who changed this, and when?" |
 | `resourcegroupstagging_get_resources(tag_filters, resource_types, limit, region)` | ARNs and tags | "what are all the resources of this component?" |
+
+## EKS (P2)
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `eks_list_clusters`, `eks_get_cluster(cluster_name)` | version, status, endpoint and public/private access, VPC config, logging, OIDC issuer, health issues, tags (no CA data) | "why can't kubectl connect?" |
+| `eks_list_nodegroups(cluster_name)`, `eks_get_nodegroup(cluster_name, nodegroup_name)` | status, AMI/capacity type, instance types, scaling, launch template, labels, taints, health issues | "why don't nodes join / scale?" |
+| `eks_list_fargate_profiles`, `eks_list_addons`, `eks_list_access_entries` | selectors and roles; add-on versions/health (no configuration values); principal to Kubernetes user/groups | "why are pods Pending, why Unauthorized?" |
+
+Kubernetes API tools (pods, logs, events, services) are not provided: the MCP service has no way to authenticate to
+cluster APIs. Adding them needs an EKS access entry for the MCP role and a Kubernetes RBAC "view"-like role without
+secrets.
+
+## SES (P2)
+
+Email addresses are never returned: email identities, receipt rule recipients and bounce senders are masked
+(`***@horey.com`), suppressed destinations are only counted, no templates, contacts or message contents.
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `sesv2_get_account` | sandbox or production, sending enabled, enforcement status, quota and sent count, suppression, VDM | "why can't we send?" |
+| `sesv2_list_email_identities`, `sesv2_get_email_identity(identity)` | type, verification, DKIM status and token count, MAIL FROM, configuration set, policy names | "is the domain verified, is DKIM OK?" |
+| `sesv2_list_configuration_sets`, `sesv2_get_configuration_set(name)` | options and event destinations (SNS / Firehose / CloudWatch / EventBridge, event types, targets) | "why don't bounce events arrive?" |
+| `sesv2_list_dedicated_ip_pools`, `sesv2_get_dedicated_ips(pool_name)` | IPs, warmup status | dedicated IP problems |
+| `sesv2_get_suppressed_destination_summary(max_scanned)` | counts by reason | "how many addresses are suppressed?" |
+| `ses_get_send_statistics` | two weeks of 15-minute buckets, totals, bounce/complaint rates | reputation problems |
+| `ses_list_receipt_rule_sets`, `ses_describe_active_receipt_rule_set` | inbound rules: recipients (domains), actions (S3, SNS, Lambda), TLS, enabled | "why doesn't inbound email arrive?" |
+
+## DynamoDB metadata (P2)
+
+Never items (no Scan, Query, GetItem, BatchGetItem, PartiQL).
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `dynamodb_list_tables`, `dynamodb_describe_table(table_name)` | keys, billing mode and capacity, GSIs/LSIs, approximate item count and size, stream, TTL, PITR, deletion protection, replicas, encryption | "how is the table configured?" |
+| `dynamodb_describe_continuous_backups`, `dynamodb_describe_time_to_live`, `dynamodb_list_backups`, `dynamodb_describe_limits` | PITR window, TTL attribute, backups, capacity quotas | backup / quota questions; throttling via `cloudwatch_get_metric_data` |
+
+## S3 bucket configuration (P2)
+
+Never objects or keys (no ListBucket, GetObject, HeadObject, presigned URLs).
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `s3_list_buckets(name_contains, limit)` | name, creation date, region | "which buckets exist?" |
+| `s3_get_bucket_config(bucket_name, sections)` | per section or `not_configured`: policy, policy status, public access block, ACL grantee types, encryption, versioning, lifecycle, replication, notifications, logging, tags, location, CORS, website, ownership, object lock | "why AccessDenied, is it public, why no events?" |
+
+## Route 53 extras, CloudWatch metrics, SSM (P2)
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `route53_list_health_checks`, `route53_get_health_check_status(health_check_id)` | health check config; per checker region status | "why did DNS fail over?" |
+| `route53_test_dns_answer(hosted_zone_id, record_name, record_type, resolver_ip, edns0_client_subnet_ip)` | what Route 53 answers | routing policy questions |
+| `route53_list_query_logging_configs(hosted_zone_id)` | query log groups | "where are the DNS query logs?" |
+| `route53resolver_list_rules(domain_contains)`, `route53resolver_list_endpoints` | forwarding rules with target IPs and VPC associations; endpoints with IPs | "why does a private domain resolve differently in the VPC?" |
+| `cloudwatch_list_metrics(namespace, metric_name, dimensions)`, `cloudwatch_get_metric_data(namespace, metric_name, dimensions, stat, period, start_time, end_time)` | metric dimensions; datapoints | ECS CPU/memory, ALB 5XX / response time / unhealthy hosts, DynamoDB throttles, SES reputation |
+| `ssm_list_parameter_metadata(name_prefix)` | name, type, version, tier, last modified (never values) | "does the parameter exist, who changed it?" |
+
+## Changelog
+
+* Bug fixes: `get_environment` reports subnet Name tag mismatches as `warnings` (the old error message had the actual
+  tag and the template-generated name swapped); `get_load_balancer` reports `LoadBalancerNotFound` with the closest
+  names or `LoadBalancerNotActive` with the state instead of "Could not update load balancer information".
+* P0, P1, P2 read-only inspection tools above, the generated IAM policy, `horey.aws_api` `ReadOnlyClient`.
+* Tests: `infrastructure_api/tests/test_inspection_*.py` (botocore Stubber, no AWS calls). Tests against real AWS are
+  marked `aws_live` and are not part of `-m unit`.

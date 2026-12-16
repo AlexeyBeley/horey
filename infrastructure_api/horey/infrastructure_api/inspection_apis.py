@@ -8,15 +8,22 @@ Regenerate the published policy (docs/aws_read_only_inspection_policy.json) afte
 import json
 from typing import Any
 
+from horey.infrastructure_api.dynamodb_inspection_api import DynamoDBInspectionAPI
 from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
+from horey.infrastructure_api.eks_inspection_api import EKSInspectionAPI
 from horey.infrastructure_api.elb_inspection_api import ELBInspectionAPI
 from horey.infrastructure_api.iam_inspection_api import IAMInspectionAPI
 from horey.infrastructure_api.inspection_api import InspectionAPI
+from horey.infrastructure_api.monitoring_inspection_api import MonitoringInspectionAPI
 from horey.infrastructure_api.route53_inspection_api import Route53InspectionAPI
+from horey.infrastructure_api.s3_inspection_api import S3InspectionAPI
+from horey.infrastructure_api.ses_inspection_api import SESInspectionAPI
 from horey.infrastructure_api.vpc_inspection_api import VPCInspectionAPI
 
 INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspectionAPI, Route53InspectionAPI,
-                                                     VPCInspectionAPI, IAMInspectionAPI]
+                                                     VPCInspectionAPI, IAMInspectionAPI, EKSInspectionAPI,
+                                                     SESInspectionAPI, DynamoDBInspectionAPI, S3InspectionAPI,
+                                                     MonitoringInspectionAPI]
 
 # Data-plane and credential actions the policy must never contain. Not added as a Deny statement: the role of the
 # MCP service may need some of them for other tools (e.g. secretsmanager:GetSecretValue for get_secret).

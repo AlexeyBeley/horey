@@ -230,8 +230,38 @@ class ReadOnlyClient(Boto3Client):
             if client.can_paginate(operation):
                 pages = client.get_paginator(operation).paginate(**kwargs)
             else:
-                pages = [getattr(client, operation)(**kwargs)]
+                pages = self.yield_token_pages(client, operation, kwargs)
             for page in pages:
                 yield from page.get(result_key) or []
         except Exception as error_inst:
             raise self.wrap_error(operation, error_inst) from error_inst
+
+    # response token key: request token key
+    TOKEN_KEYS = {"NextToken": "NextToken", "nextToken": "nextToken", "NextMarker": "Marker",
+                  "NextPageToken": "PageToken"}
+
+    def yield_token_pages(self, client: Any, operation: str, request: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        """
+        Pages of an operation boto3 has no paginator for: follow the response token while the request accepts it.
+
+        :param client: boto3 client
+        :param operation: boto3 method name
+        :param request:
+        :return:
+        """
+
+        input_shape = client.meta.service_model.operation_model(client.meta.method_to_api_mapping[operation]).input_shape
+        request_members = set(input_shape.members) if input_shape is not None else set()
+        seen_tokens = set()
+        request = dict(request)
+        while True:
+            page = getattr(client, operation)(**request)
+            yield page
+            for response_key, request_key in self.TOKEN_KEYS.items():
+                token = page.get(response_key)
+                if token and request_key in request_members and token not in seen_tokens:
+                    seen_tokens.add(token)
+                    request[request_key] = token
+                    break
+            else:
+                return

@@ -29,6 +29,28 @@
       "Resource": "*"
     },
     {
+      "Sid": "ReadOnlyCloudwatch",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData",
+        "cloudwatch:ListMetrics"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyDynamodb",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeLimits",
+        "dynamodb:DescribeTable",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:ListBackups",
+        "dynamodb:ListTables"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "ReadOnlyEc2",
       "Effect": "Allow",
       "Action": [
@@ -61,6 +83,23 @@
         "ecs:ListContainerInstances",
         "ecs:ListServices",
         "ecs:ListTasks"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyEks",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DescribeAccessEntry",
+        "eks:DescribeAddon",
+        "eks:DescribeCluster",
+        "eks:DescribeFargateProfile",
+        "eks:DescribeNodegroup",
+        "eks:ListAccessEntries",
+        "eks:ListAddons",
+        "eks:ListClusters",
+        "eks:ListFargateProfiles",
+        "eks:ListNodegroups"
       ],
       "Resource": "*"
     },
@@ -101,9 +140,75 @@
       "Sid": "ReadOnlyRoute53",
       "Effect": "Allow",
       "Action": [
+        "route53:GetHealthCheckStatus",
         "route53:GetHostedZone",
+        "route53:ListHealthChecks",
         "route53:ListHostedZones",
-        "route53:ListResourceRecordSets"
+        "route53:ListQueryLoggingConfigs",
+        "route53:ListResourceRecordSets",
+        "route53:TestDNSAnswer"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyRoute53Resolver",
+      "Effect": "Allow",
+      "Action": [
+        "route53resolver:ListResolverEndpointIpAddresses",
+        "route53resolver:ListResolverEndpoints",
+        "route53resolver:ListResolverRuleAssociations",
+        "route53resolver:ListResolverRules"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyS3",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketAcl",
+        "s3:GetBucketCORS",
+        "s3:GetBucketLocation",
+        "s3:GetBucketLogging",
+        "s3:GetBucketNotification",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:GetBucketOwnershipControls",
+        "s3:GetBucketPolicy",
+        "s3:GetBucketPolicyStatus",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketTagging",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketWebsite",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:GetReplicationConfiguration",
+        "s3:ListAllMyBuckets"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlySes",
+      "Effect": "Allow",
+      "Action": [
+        "ses:DescribeActiveReceiptRuleSet",
+        "ses:GetAccount",
+        "ses:GetConfigurationSet",
+        "ses:GetConfigurationSetEventDestinations",
+        "ses:GetDedicatedIps",
+        "ses:GetEmailIdentity",
+        "ses:GetSendStatistics",
+        "ses:ListConfigurationSets",
+        "ses:ListDedicatedIpPools",
+        "ses:ListEmailIdentities",
+        "ses:ListReceiptRuleSets",
+        "ses:ListSuppressedDestinations"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlySsm",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:DescribeParameters"
       ],
       "Resource": "*"
     },

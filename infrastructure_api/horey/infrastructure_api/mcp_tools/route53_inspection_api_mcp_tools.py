@@ -68,6 +68,7 @@ class Route53InspectionAPIMCPTools(BaseMCPTools):
 
         return Route53InspectionAPI(self.environment_api(configuration_name))
 
+    # pylint: disable= too-many-arguments, too-many-positional-arguments
     def register(self) -> None:
         """
         Register the tools.
@@ -105,3 +106,73 @@ class Route53InspectionAPIMCPTools(BaseMCPTools):
                 hosted_zone_id_or_name, name_contains=name_contains, record_type=type, limit=limit)
             return page([record_summary(record) for record in records], truncated,
                         hosted_zone=hosted_zone_summary(zone))
+
+        @self.registry.tool(read_only=True)
+        def route53_list_health_checks(limit: int = 50, configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            List the Route 53 health checks: id, type, target (IP / domain, port, resource path), interval, failure
+            threshold, regions, inverted, disabled, child checks or CloudWatch alarm. Status with
+            route53_get_health_check_status. limit: 1-500; truncated: more exist.
+            """
+            checks, truncated = self.route53(configuration_name).list_health_checks(limit=limit)
+            return page([{"id": check.get("Id"), "config": to_snake(check.get("HealthCheckConfig")),
+                          "cloud_watch_alarm_configuration": to_snake(check.get("CloudWatchAlarmConfiguration"))}
+                         for check in checks], truncated)
+
+        @self.registry.tool(read_only=True)
+        def route53_get_health_check_status(health_check_id: str,
+                                            configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Get the latest status of a Route 53 health check from each checker region: region, checker IP, status
+            text (e.g. "Success: HTTP Status Code 200" or "Failure: Connection timed out") and time; plus the healthy
+            count. Use it when DNS failover happens unexpectedly.
+            """
+            observations = self.route53(configuration_name).get_health_check_status(health_check_id)
+            items = [{"region": observation.get("Region"), "ip_address": observation.get("IPAddress"),
+                      "status": (observation.get("StatusReport") or {}).get("Status"),
+                      "checked_time": to_snake((observation.get("StatusReport") or {}).get("CheckedTime"))}
+                     for observation in observations]
+            return {"items": items,
+                    "healthy_count": sum(1 for item in items if str(item["status"]).startswith("Success"))}
+
+        @self.registry.tool(read_only=True)
+        def route53_test_dns_answer(hosted_zone_id: str, record_name: str, record_type: str, resolver_ip: str = "",
+                                    edns0_client_subnet_ip: str = "",
+                                    configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Ask Route 53 what it answers for a record in a hosted zone (as a resolver / client subnet would see it):
+            response code, record data, protocol. Use it for geolocation / latency / weighted routing questions.
+            """
+            return to_snake(self.route53(configuration_name).test_dns_answer(
+                hosted_zone_id, record_name, record_type, resolver_ip=resolver_ip,
+                edns0_client_subnet_ip=edns0_client_subnet_ip))
+
+        @self.registry.tool(read_only=True)
+        def route53_list_query_logging_configs(hosted_zone_id: str = "",
+                                               configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            List the DNS query logging configurations of public hosted zones: id, hosted zone id, CloudWatch Logs log
+            group ARN (read the queries with filter_log_events). hosted_zone_id: empty - all.
+            """
+            return {"items": to_snake(self.route53(configuration_name).list_query_logging_configs(
+                hosted_zone_id=hosted_zone_id))}
+
+        @self.registry.tool(read_only=True)
+        def route53resolver_list_rules(domain_contains: str = "", limit: int = 50, region: str = "",
+                                       configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            List the Route 53 Resolver rules of the environment region: id, name, domain, rule type (FORWARD, SYSTEM,
+            RECURSIVE), status, target IPs, resolver endpoint, owner, sharing, and the associated VPCs.
+            Use it when a private domain resolves differently inside the VPC. limit: 1-500; truncated: more exist.
+            """
+            rules, truncated = self.route53(configuration_name).list_resolver_rules(
+                domain_contains=domain_contains, limit=limit, region=region)
+            return page(to_snake(rules), truncated)
+
+        @self.registry.tool(read_only=True)
+        def route53resolver_list_endpoints(region: str = "", configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            List the Route 53 Resolver endpoints of the environment region: id, name, direction (INBOUND / OUTBOUND),
+            status and message, VPC, security groups, and their IP addresses (subnet, IP, status).
+            """
+            return {"items": to_snake(self.route53(configuration_name).list_resolver_endpoints(region=region))}

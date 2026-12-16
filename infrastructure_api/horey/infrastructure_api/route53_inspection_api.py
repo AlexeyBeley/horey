@@ -17,7 +17,16 @@ class Route53InspectionAPI(InspectionAPI):
     AWS_OPERATIONS = {
         "route53": {"list_hosted_zones": "route53:ListHostedZones",
                     "get_hosted_zone": "route53:GetHostedZone",
-                    "list_resource_record_sets": "route53:ListResourceRecordSets"},
+                    "list_resource_record_sets": "route53:ListResourceRecordSets",
+                    "list_health_checks": "route53:ListHealthChecks",
+                    "get_health_check_status": "route53:GetHealthCheckStatus",
+                    "test_dns_answer": "route53:TestDNSAnswer",
+                    "list_query_logging_configs": "route53:ListQueryLoggingConfigs"},
+        "route53resolver": {
+            "list_resolver_rules": "route53resolver:ListResolverRules",
+            "list_resolver_rule_associations": "route53resolver:ListResolverRuleAssociations",
+            "list_resolver_endpoints": "route53resolver:ListResolverEndpoints",
+            "list_resolver_endpoint_ip_addresses": "route53resolver:ListResolverEndpointIpAddresses"},
     }
 
     @staticmethod
@@ -108,3 +117,74 @@ class Route53InspectionAPI(InspectionAPI):
                                        self.clamp_limit(limit, default=200), predicate=predicate,
                                        HostedZoneId=self.zone_id(zone["Id"]))
         return zone, records, truncated
+
+    def list_health_checks(self, limit: int | None = None) -> tuple[list[dict[str, Any]], bool]:
+        """
+        Health checks with their configuration.
+        """
+
+        return self.take("route53", "list_health_checks", "HealthChecks", self.clamp_limit(limit))
+
+    def get_health_check_status(self, health_check_id: str) -> list[dict[str, Any]]:
+        """
+        The latest observation of each Route 53 checker region.
+        """
+
+        return self.call("route53", "get_health_check_status",
+                         HealthCheckId=health_check_id).get("HealthCheckObservations", [])
+
+    # pylint: disable= too-many-arguments
+    def test_dns_answer(self, hosted_zone_id: str, record_name: str, record_type: str, resolver_ip: str = "",
+                        edns0_client_subnet_ip: str = "") -> dict[str, Any]:
+        """
+        What Route 53 answers for a record (from a resolver / client subnet perspective).
+        """
+
+        request = {"HostedZoneId": self.zone_id(hosted_zone_id), "RecordName": record_name,
+                   "RecordType": record_type.upper()}
+        if resolver_ip:
+            request["ResolverIP"] = resolver_ip
+        if edns0_client_subnet_ip:
+            request["EDNS0ClientSubnetIP"] = edns0_client_subnet_ip
+        return self.call("route53", "test_dns_answer", **request)
+
+    def list_query_logging_configs(self, hosted_zone_id: str = "") -> list[dict[str, Any]]:
+        """
+        Public hosted zones' DNS query logging configurations.
+        """
+
+        request = {"HostedZoneId": self.zone_id(hosted_zone_id)} if hosted_zone_id else {}
+        configs, _ = self.take("route53", "list_query_logging_configs", "QueryLoggingConfigs", self.MAX_LIMIT,
+                               **request)
+        return configs
+
+    def list_resolver_rules(self, domain_contains: str = "", limit: int | None = None,
+                            region: str = "") -> tuple[list[dict[str, Any]], bool]:
+        """
+        Resolver rules with "Associations" (VPC ids).
+        """
+
+        rules, truncated = self.take("route53resolver", "list_resolver_rules", "ResolverRules", self.clamp_limit(limit),
+                                     predicate=lambda rule: self.contains(rule.get("DomainName"), domain_contains),
+                                     region=region)
+        associations: list[dict[str, Any]] = []
+        if rules:
+            associations, _ = self.take("route53resolver", "list_resolver_rule_associations",
+                                        "ResolverRuleAssociations", 10 ** 6, region=region)
+        for rule in rules:
+            rule["Associations"] = [association for association in associations
+                                    if association.get("ResolverRuleId") == rule.get("Id")]
+        return rules, truncated
+
+    def list_resolver_endpoints(self, region: str = "") -> list[dict[str, Any]]:
+        """
+        Resolver endpoints with "IpAddresses".
+        """
+
+        endpoints, _ = self.take("route53resolver", "list_resolver_endpoints", "ResolverEndpoints", self.MAX_LIMIT,
+                                 region=region)
+        for endpoint in endpoints:
+            endpoint["IpAddresses"], _ = self.take("route53resolver", "list_resolver_endpoint_ip_addresses",
+                                                   "IpAddresses", self.MAX_LIMIT, region=region,
+                                                   ResolverEndpointId=endpoint["Id"])
+        return endpoints
