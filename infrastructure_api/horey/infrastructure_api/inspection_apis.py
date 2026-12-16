@@ -1,0 +1,61 @@
+"""
+All the read-only inspection APIs and the least-privilege IAM policy covering exactly the AWS operations they call.
+
+Regenerate the published policy (docs/aws_read_only_inspection_policy.json) after changing an AWS_OPERATIONS:
+    python -m horey.infrastructure_api.inspection_apis > docs/aws_read_only_inspection_policy.json
+"""
+
+import json
+from typing import Any
+
+from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
+from horey.infrastructure_api.elb_inspection_api import ELBInspectionAPI
+from horey.infrastructure_api.inspection_api import InspectionAPI
+from horey.infrastructure_api.route53_inspection_api import Route53InspectionAPI
+
+INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspectionAPI, Route53InspectionAPI]
+
+# Data-plane and credential actions the policy must never contain. Not added as a Deny statement: the role of the
+# MCP service may need some of them for other tools (e.g. secretsmanager:GetSecretValue for get_secret).
+FORBIDDEN_IAM_ACTIONS = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:ListBucketVersions",
+                         "dynamodb:Scan", "dynamodb:Query", "dynamodb:GetItem", "dynamodb:BatchGetItem",
+                         "dynamodb:PartiQLSelect", "ssm:GetParameter", "ssm:GetParameters",
+                         "ssm:GetParametersByPath", "ssm:GetParameterHistory", "secretsmanager:GetSecretValue",
+                         "secretsmanager:BatchGetSecretValue", "iam:GetCredentialReport",
+                         "iam:GenerateCredentialReport", "ses:GetSuppressedDestination", "kms:Decrypt"]
+
+
+def get_iam_actions_by_service() -> dict[str, list[str]]:
+    """
+    IAM actions of all the inspection APIs, grouped by IAM service prefix.
+
+    :return: {"ecs": ["ecs:DescribeServices", ...]}
+    """
+
+    actions: dict[str, set[str]] = {}
+    for api_class in INSPECTION_API_CLASSES:
+        for operations in api_class.AWS_OPERATIONS.values():
+            for action in operations.values():
+                actions.setdefault(action.split(":", 1)[0], set()).add(action)
+    return {service: sorted(service_actions) for service, service_actions in sorted(actions.items())}
+
+
+def get_read_only_iam_policy() -> dict[str, Any]:
+    """
+    The least-privilege IAM policy for the inspection APIs: one Allow statement per service, explicit actions, no
+    wildcards. Raises if any FORBIDDEN_IAM_ACTIONS slipped into an AWS_OPERATIONS.
+
+    :return: IAM policy document
+    """
+
+    actions_by_service = get_iam_actions_by_service()
+    for action in FORBIDDEN_IAM_ACTIONS:
+        if action in actions_by_service.get(action.split(":", 1)[0], []):
+            raise ValueError(f"Forbidden action {action} in the inspection AWS_OPERATIONS")
+    statements = [{"Sid": f"ReadOnly{service.title().replace('-', '')}", "Effect": "Allow", "Action": actions,
+                   "Resource": "*"} for service, actions in actions_by_service.items()]
+    return {"Version": "2012-10-17", "Statement": statements}
+
+
+if __name__ == "__main__":
+    print(json.dumps(get_read_only_iam_policy(), indent=2))
