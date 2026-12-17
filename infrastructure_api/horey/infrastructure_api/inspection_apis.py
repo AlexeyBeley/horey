@@ -13,19 +13,22 @@ from horey.infrastructure_api.cloudtrail_api import CloudtrailAPI
 from horey.infrastructure_api.dynamodb_inspection_api import DynamoDBInspectionAPI
 from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
 from horey.infrastructure_api.eks_inspection_api import EKSInspectionAPI
+from horey.infrastructure_api.elasticache_inspection_api import ElastiCacheInspectionAPI
 from horey.infrastructure_api.elb_inspection_api import ELBInspectionAPI
 from horey.infrastructure_api.iam_inspection_api import IAMInspectionAPI
 from horey.infrastructure_api.inspection_api import InspectionAPI
 from horey.infrastructure_api.monitoring_inspection_api import MonitoringInspectionAPI
 from horey.infrastructure_api.route53_inspection_api import Route53InspectionAPI
 from horey.infrastructure_api.s3_inspection_api import S3InspectionAPI
+from horey.infrastructure_api.secrets_inspection_api import SecretsInspectionAPI
 from horey.infrastructure_api.ses_inspection_api import SESInspectionAPI
 from horey.infrastructure_api.vpc_inspection_api import VPCInspectionAPI
 
 INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspectionAPI, Route53InspectionAPI,
                                                      VPCInspectionAPI, IAMInspectionAPI, EKSInspectionAPI,
                                                      SESInspectionAPI, DynamoDBInspectionAPI, S3InspectionAPI,
-                                                     MonitoringInspectionAPI]
+                                                     MonitoringInspectionAPI, ElastiCacheInspectionAPI,
+                                                     SecretsInspectionAPI]
 
 # Every class declaring AWS_OPERATIONS covered by the policy: the inspection APIs and the read-only APIs calling
 # horey.aws_api clients directly.

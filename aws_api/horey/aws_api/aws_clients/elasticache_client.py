@@ -960,3 +960,55 @@ class ElasticacheClient(Boto3Client):
             if desired_user_group.get_status() != desired_user_group.Status.DELETING:
                 raise ValueError(desired_user_group.get_status())
         raise TimeoutError("User group deletion is taking too long")
+
+    def yield_describe_serverless_caches_raw(self, region, filters_req=None):
+        """
+        DescribeServerlessCaches "ServerlessCaches" items, page by page while iterated.
+        Errors raised at once as AWSAPIError (yield_serverless_caches_raw ignores ServerlessCacheNotFoundFault).
+
+        :param region:
+        :param filters_req: the DescribeServerlessCaches request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_serverless_caches,
+                                        "ServerlessCaches", filters_req=filters_req)
+
+    def yield_describe_user_groups_raw(self, region, filters_req=None):
+        """
+        DescribeUserGroups "UserGroups" items, page by page while iterated.
+        Errors raised at once as AWSAPIError (yield_user_groups_raw ignores UserGroupNotFoundFault).
+
+        :param region:
+        :param filters_req: the DescribeUserGroups request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_user_groups, "UserGroups",
+                                        filters_req=filters_req)
+
+    def yield_describe_users_raw(self, region, filters_req=None):
+        """
+        DescribeUsers "Users" items, page by page while iterated.
+        Errors raised at once as AWSAPIError (yield_users_raw ignores UserNotFoundFault).
+
+        :param region:
+        :param filters_req: the DescribeUsers request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_users, "Users",
+                                        filters_req=filters_req)
+
+    def yield_describe_events_raw(self, region, filters_req=None):
+        """
+        DescribeEvents "Events" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeEvents request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_events, "Events",
+                                        filters_req=filters_req)

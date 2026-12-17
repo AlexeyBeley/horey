@@ -107,6 +107,17 @@
       "Resource": "*"
     },
     {
+      "Sid": "ReadOnlyElasticache",
+      "Effect": "Allow",
+      "Action": [
+        "elasticache:DescribeEvents",
+        "elasticache:DescribeServerlessCaches",
+        "elasticache:DescribeUserGroups",
+        "elasticache:DescribeUsers"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "ReadOnlyElasticloadbalancing",
       "Effect": "Allow",
       "Action": [
@@ -185,6 +196,14 @@
         "s3:GetLifecycleConfiguration",
         "s3:GetReplicationConfiguration",
         "s3:ListAllMyBuckets"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlySecretsmanager",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:DescribeSecret"
       ],
       "Resource": "*"
     },

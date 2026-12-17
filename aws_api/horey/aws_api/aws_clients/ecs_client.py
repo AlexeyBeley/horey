@@ -1304,3 +1304,18 @@ class ECSClient(Boto3Client):
         yield from self.yield_items_raw(
             self.get_session_client(region=region).describe_capacity_providers, "capacityProviders",
             filters_req=filters_req)
+
+    def update_service_desired_count_raw(self, region, cluster, service, desired_count):
+        """
+        UpdateService changing only desiredCount, called once: errors raised at once as AWSAPIError, not retried
+        (update_service_raw retries).
+
+        :param region:
+        :param cluster: name or ARN
+        :param service: name or ARN
+        :param desired_count:
+        :return: UpdateService response without ResponseMetadata
+        """
+
+        return self.call_raw(self.get_session_client(region=region).update_service,
+                             filters_req={"cluster": cluster, "service": service, "desiredCount": desired_count})

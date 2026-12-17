@@ -179,12 +179,41 @@ Never objects or keys (no ListBucket, GetObject, HeadObject, presigned URLs).
 | `cloudwatch_list_metrics(namespace, metric_name, dimensions)`, `cloudwatch_get_metric_data(namespace, metric_name, dimensions, stat, period, start_time, end_time)` | metric dimensions; datapoints | ECS CPU/memory, ALB 5XX / response time / unhealthy hosts, DynamoDB throttles, SES reputation |
 | `ssm_list_parameter_metadata(name_prefix)` | name, type, version, tier, last modified (never values) | "does the parameter exist, who changed it?" |
 
+## ElastiCache and Secrets Manager metadata (P3)
+
+Never passwords or secret values in results. `elasticache_validate_user_auth` is the only inspection tool reading a
+secret value: it does so on the MCP server, like `infrastructure_api_get_secret`, so it needs
+`secretsmanager:GetSecretValue` (not in the read-only policy) and a network path (VPC, security group, TLS port) from
+the MCP server to the cache.
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `elasticache_list_serverless_caches(name_contains, limit)`, `elasticache_get_serverless_cache(name)` | status, engine, endpoint and reader endpoint, security groups, subnets, `user_group_id` and the attached `user_group` (members, status, pending changes) | "is the user group attached to the cache?" |
+| `elasticache_list_user_groups(limit)`, `elasticache_get_user_group(user_group_id)` | status, member user ids, pending changes, attached replication groups and serverless caches | "which users can reach the cache?" |
+| `elasticache_list_users(limit)`, `elasticache_get_user(user_id)` | user name, status, access string, authentication type and password count, user groups (AWS never returns passwords) | "is the user active, what may it run?" |
+| `elasticache_validate_user_auth(cache_name, user_id, secret_name, secret_key, secret_region)` | `ok` and the server error only (e.g. `WRONGPASS`), user status, whether the user is in the cache's user group; never the password | "does the password in the secret work?" |
+| `elasticache_describe_events(source_type, source_identifier, duration_minutes, limit)` | events of the last 1-20160 minutes | "what changed on the cache / user group?" |
+| `secretsmanager_describe_secret(secret_name, region)` | created, last changed, last accessed, last rotated dates, rotation, KMS key, version stages, replication, tags; never the value | "was the secret changed after the app started?" |
+
+## Write tools
+
+Not read-only: annotated `destructive`, so MCP clients ask for approval before each call. Their actions are not in
+the read-only policy; grant them to the MCP service role separately.
+
+| Tool | Does | IAM |
+|------|------|-----|
+| `ecs_set_desired_count(cluster_name, service_name, desired_count)` | sets only the desired count (0-1000), e.g. 0 to stop a crash loop; returns previous / new desired, running, pending counts and the Application Auto Scaling target with a warning when its capacity range would move the count back | `ecs:UpdateService` |
+
 ## Changelog
 
 * Bug fixes: `get_environment` reports subnet Name tag mismatches as `warnings` (the old error message had the actual
   tag and the template-generated name swapped); `get_load_balancer` reports `LoadBalancerNotFound` with the closest
   names or `LoadBalancerNotActive` with the state instead of "Could not update load balancer information".
 * P0, P1, P2 read-only inspection tools above, the generated IAM policy.
+* P3: ElastiCache serverless caches, users, user groups, events, AUTH check; `secretsmanager_describe_secret`;
+  write tool `ecs_set_desired_count`. IAM policy: + `elasticache:DescribeServerlessCaches`,
+  `elasticache:DescribeUserGroups`, `elasticache:DescribeUsers`, `elasticache:DescribeEvents`,
+  `secretsmanager:DescribeSecret`.
 * No `ReadOnlyClient` guard: the inspection APIs call explicit `*_raw` / `yield_*_raw` methods of the environment's
   `horey.aws_api` clients (new `CloudTrailClient`, `ResourceGroupsTaggingAPIClient`, `Route53ResolverClient`); the
   IAM role is the guard. Errors: `horey.aws_api` `AWSAPIError` (was `AWSReadOnlyError`). CloudTrail tools moved from

@@ -30,6 +30,8 @@ NOW = datetime.datetime(2026, 12, 16, 10, 0, 0, tzinfo=datetime.timezone.utc)
 # the IAM role is the guard, so a call the policy misses would fail in AWS.
 DECLARED_OPERATIONS = {(service_name, operation) for api_class in READ_ONLY_API_CLASSES
                        for service_name, operations in api_class.AWS_OPERATIONS.items() for operation in operations}
+# Operations of the write tools (not in the read-only policy).
+WRITE_OPERATIONS = {("ecs", "update_service")}
 
 
 class StubbedAWS:
@@ -64,7 +66,8 @@ class StubbedAWS:
         Expect a call, answer with response.
         """
 
-        assert (service_name, operation) in DECLARED_OPERATIONS, f"{service_name}.{operation} is not in AWS_OPERATIONS"
+        assert (service_name, operation) in DECLARED_OPERATIONS | WRITE_OPERATIONS, \
+            f"{service_name}.{operation} is not in AWS_OPERATIONS"
         self.client(service_name)
         self.regions.pop()
         self.stubbers[service_name].add_response(operation, response, expected_params)
@@ -75,7 +78,8 @@ class StubbedAWS:
         Expect a call, answer with an AWS error.
         """
 
-        assert (service_name, operation) in DECLARED_OPERATIONS, f"{service_name}.{operation} is not in AWS_OPERATIONS"
+        assert (service_name, operation) in DECLARED_OPERATIONS | WRITE_OPERATIONS, \
+            f"{service_name}.{operation} is not in AWS_OPERATIONS"
         self.client(service_name)
         self.regions.pop()
         self.stubbers[service_name].add_client_error(operation, service_error_code=code, service_message=message,
