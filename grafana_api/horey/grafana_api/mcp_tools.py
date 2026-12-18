@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.grafana_api_configuration_policy import GrafanaAPIConfigurationPolicy
+from horey.grafana_api.receiver import Receiver
 
 if TYPE_CHECKING:
     from horey.mcp.mcp_tools_registry import MCPToolsRegistry
@@ -116,6 +117,26 @@ def summarize_alert_rule(rule: AlertRule) -> dict[str, Any]:
                             for ref_id, expression in (spec.get("expressions") or {}).items()}}
 
 
+def summarize_receiver(receiver: Receiver) -> dict[str, Any]:
+    """
+    Contact point to a compact view: identity, provenance, usage and the integrations. The API never returns secret
+    setting values: secure_fields lists only the setting paths that have one stored.
+
+    :param receiver:
+    :return:
+    """
+
+    return {"uid": receiver.name, "title": receiver.title, "provenance": receiver.provenance or "none",
+            "in_use": {"routes": receiver.in_use_routes, "rules": receiver.in_use_rules},
+            "integrations": [{"uid": integration.get("uid"), "type": integration.get("type"),
+                              "version": integration.get("version"),
+                              "disable_resolve_message": bool(integration.get("disableResolveMessage")),
+                              "secure_fields": sorted(path for path, stored in (integration.get("secureFields") or {}).items()
+                                                      if stored is True),
+                              "settings": integration.get("settings") or {}}
+                             for integration in receiver.integrations]}
+
+
 def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     """
     Register the tools.
@@ -170,6 +191,37 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         if dict_src is None:
             raise ValueError(f"Alert rule not found: {uid}")
         return summarize_alert_rule(AlertRule(dict_src))
+
+    @registry.tool(read_only=True)
+    def list_contact_points(title: str = "", configuration_name: str | None = None) -> list[dict[str, Any]]:
+        """
+        List the Grafana contact points (alerting receivers), Grafana's default one included. Each: uid, title,
+        provenance ("none", "api", "file" or "converted_prometheus"), in_use (the number of notification policies
+        "routes" and alert rules "rules" using it) and the integrations (uid, type, version, disable_resolve_message,
+        settings). Optional exact title filter. Secret setting values are never returned: secure_fields lists the
+        setting paths that have a stored secret.
+        """
+        return [summarize_receiver(receiver) for receiver in grafana_api(configuration_name).init_receivers(title or None)]
+
+    @registry.tool(read_only=True)
+    def get_contact_point(uid: str = "", title: str = "", configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Get a Grafana contact point (alerting receiver) by uid or by exact title, exactly one of them. Returns the
+        list_contact_points item: uid, title, provenance, in_use counts and the integrations with their settings.
+        Secret setting values are never returned: secure_fields lists the setting paths that have a stored secret.
+        Alert rules reference contact points by title (notification_settings.receiver of get_alert_rule).
+        """
+        if bool(uid) == bool(title):
+            raise ValueError("Pass exactly one of uid and title")
+        api = grafana_api(configuration_name)
+        if uid:
+            dict_src = api.get_receiver_raw(uid)
+            receiver = None if dict_src is None else Receiver(dict_src)
+        else:
+            receiver = api.find_receiver_by_title(title)
+        if receiver is None:
+            raise ValueError(f"Contact point not found: {uid or title}")
+        return summarize_receiver(receiver)
 
     @registry.tool(read_only=True)
     def get_dashboard(uid: str, raw: bool = False, configuration_name: str | None = None) -> dict[str, Any]:

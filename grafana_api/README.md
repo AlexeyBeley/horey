@@ -1,14 +1,17 @@
 # horey.grafana_api
 
-Python client for the Grafana HTTP API: dashboards, folders, data sources and Grafana managed alert rules.
+Python client for the Grafana HTTP API: dashboards, folders, data sources, Grafana managed alert rules and contact
+points.
 
 ## Requirements
 
-- The latest Grafana release (verified against v13.4.0). Alert rules and folders use the Grafana App Platform
-  (Kubernetes style) APIs: `rules.alerting.grafana.app/v1beta1` and `folder.grafana.app/v1`. Older Grafana versions
-  and the legacy ruler and provisioning APIs are not supported: e.g. Grafana 13.0 serves only
-  `rules.alerting.grafana.app/v0alpha1`, every alert rule call returns 404 there.
-- A service account token allowed to read and write folders and alert rules.
+- The latest Grafana release (verified against v13.4.0). Alert rules, folders and contact points use the Grafana App
+  Platform (Kubernetes style) APIs: `rules.alerting.grafana.app/v1beta1`, `folder.grafana.app/v1` and
+  `notifications.alerting.grafana.app/v1beta1`. Older Grafana versions and the legacy ruler and provisioning APIs are
+  not supported: e.g. Grafana 13.0 serves only `rules.alerting.grafana.app/v0alpha1`, every alert rule call returns 404
+  there.
+- A service account token allowed to read and write folders, alert rules and contact points (and to test contact
+  points, for `test_receiver`).
 
 ## Configuration
 
@@ -83,7 +86,7 @@ Notes:
 - An empty list deletes the whole group (`delete_stale=True`, the default). `delete_stale=False` keeps the rules
   that are not in the list.
 - The folder and the contact point (`notificationSettings.receiver`) must exist. Neither is created by
-  `provision_alert_rules`.
+  `provision_alert_rules`: use `provision_folder` and `provision_receiver` (see Contact points).
 - The comparison ignores what the server adds or rewrites: server metadata and annotations, durations in another
   form (`"300s"` equals `"5m"`, `"10m0s"` equals `"10m"`), a dropped `"for": "0s"`, the `datasourceUID` the server
   omits for the server side expressions, default fields in the expression models. Re-provisioning the same
@@ -94,15 +97,81 @@ Notes:
   relative `request_path`. 500, 502, 503 and 504 are retried every `retry_sleep_time` seconds for up to
   `retry_timeout` seconds, then `TimeoutError` is raised.
 
+## Contact points
+
+A contact point (API resource `receivers`) has a title and a list of integrations, e.g. an Amazon SNS topic.
+`provision_receiver` creates it when no contact point has its title, updates it when it differs and leaves it untouched
+when it is equal. **The title is the identity**: alert rules reference a contact point by its title
+(`notificationSettings.receiver`), and so do notification policies. An existing contact point keeps its uid.
+`provision_receiver` never renames or deletes a contact point.
+
+```python
+from horey.grafana_api.grafana_api import GrafanaAPI
+from horey.grafana_api.receiver import Receiver
+
+# The message template renders a JSON document: coll.Dict builds it, data.ToJSON escapes the values.
+integration = GrafanaAPI.build_sns_integration(
+    "arn:aws:sns:us-east-1:123456789012:topic-horey",
+    subject="{{ .CommonLabels.alertname }}",
+    message='{{ coll.Dict "status" .Status "alerts" (len .Alerts) | data.ToJSON }}',
+)
+receiver = Receiver.new("contact-point-horey", [integration])
+
+# 1. Dry run first. Client side only: the server ignores dryRun for contact points (it would write), so the dry run
+#    reads and compares, logs what would happen and sends no write request.
+result = grafana_api.provision_receiver(receiver, dry_run=True)
+
+# 2. Apply.
+result = grafana_api.provision_receiver(receiver)
+# "created" the first time, "unchanged" when nothing differs, "updated" after a change, e.g. of the subject.
+
+# 3. Alert rules use the contact point by its title:
+#    "notificationSettings": {"type": "SimplifiedRouting", "receiver": "contact-point-horey"}
+
+# 4. Optional. WARNING: test_receiver sends a REAL notification (publishes to the topic), once per integration.
+results = grafana_api.test_receiver("contact-point-horey")
+# [{"status": "success", "duration": "..."}]: a failed delivery is "failure" with an "error", not an exception.
+```
+
+Notes:
+
+- SNS credentials: `build_sns_integration` deliberately has no access or secret key parameters. Grafana publishes
+  with the default AWS credentials chain of the Grafana server (environment, shared config, ECS task role, instance
+  profile) and, with `role_arn`, assumes that role through STS. The Grafana server needs permission to publish to the
+  topic.
+- `sigv4.region` must be the topic's region: SNS accepts a publish only in the topic's own region.
+  `build_sns_integration` takes the region from the ARN and rejects a different `region`.
+- Saving does not call AWS: Grafana accepts the ARN of a topic that does not exist. A wrong topic, region or
+  permission shows only when a notification is sent, or with `test_receiver`.
+- `Receiver.new(title, integrations, uid="contact-point-horey")` chooses the uid of a new contact point: a DNS-1123
+  subdomain of at most 40 characters. A uid used by a contact point with another title raises before anything is
+  written. Without a uid the server generates one.
+- Contact points provisioned from files or imported (provenance `file` or `converted_prometheus`) are never changed:
+  `provision_receiver` raises.
+- The comparison ignores what the server adds: the uid, annotations, integration uids, `secureFields`, empty settings
+  (missing, `null`, `""`, `{}` and `[]` are equal) and numbers in another form (`1` equals `1.0`). Only the paths of the
+  differences are logged, never the values.
+- Secret settings (e.g. `sigv4.secret_key`, if you set static keys yourself) can not be read back: a stored secret
+  counts as equal, so a change of only a secret value is not detected. Updates keep the stored secrets. Secret values
+  are never logged, put in errors or returned.
+- Single contact points: `find_receiver_by_title(title)`, `init_receivers(title=...)`, `get_receiver_raw(uid)`,
+  `delete_receiver(uid)` (one used by notification policies or alert rules can not be deleted: `GrafanaAPIError` 409)
+  and `test_receiver_integration(uid, integration)` (`None` instead of the uid tests an integration that is not saved,
+  also a REAL notification).
+
 ## Tests
 
 Offline unit tests, the Grafana API is mocked:
 
 ```bash
 build/_build/_venv/bin/python -m pytest -m unit grafana_api/tests/test_alert_rule.py \
-    grafana_api/tests/test_grafana_api_alert_rules.py grafana_api/tests/test_mcp_tools.py
+    grafana_api/tests/test_grafana_api_alert_rules.py grafana_api/tests/test_receiver.py \
+    grafana_api/tests/test_grafana_api_receivers.py grafana_api/tests/test_mcp_tools.py
 ```
 
 `tests/test_grafana_api.py` runs against a live Grafana configured in `grafana_api_configuration_values.py` in the
-`ignore` directory next to the repository. The live alert rule tests are skipped by default: run them only against a
-non production Grafana running the latest release.
+`ignore` directory next to the repository. Its dashboard, folder and data source tests are marked `grafana_live`, never
+`unit`: they read from that Grafana and create dashboards and folders there. Run them explicitly with
+`-m grafana_live`, only against a non production Grafana. The live alert rule and contact point tests are skipped by
+default: run them only against a non production Grafana running the latest release. The live contact point test creates, updates
+and deletes `contact-point-horey`. It never tests the contact point, because a test sends a real notification.

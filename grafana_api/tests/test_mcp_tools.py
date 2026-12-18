@@ -75,6 +75,37 @@ ALERT_RULE_UNGROUPED = {
              "execErrState": "Error", "expressions": {"A": {"datasourceUID": "__expr__", "source": True,
                                                             "model": {"refId": "A", "type": "math", "expression": "1 == 0"}}}}}
 
+RECEIVERS_PATH = "/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers"
+
+RECEIVER = {
+    "apiVersion": "notifications.alerting.grafana.app/v1beta1", "kind": "Receiver",
+    "metadata": {"name": "contact-point-horey", "resourceVersion": "version-horey-1",
+                 "annotations": {"grafana.com/access/canWrite": "true", "grafana.com/inUse/routes": "1",
+                                 "grafana.com/inUse/rules": "2", "grafana.com/canUse": "true"}},
+    "spec": {"title": "contact-point-horey", "integrations": [
+        {"uid": "integration-horey-1", "type": "sns", "version": "v1", "disableResolveMessage": False,
+         "settings": {"topic_arn": "arn:aws:sns:us-east-1:123456789012:topic-horey", "sigv4": {"region": "us-east-1"}},
+         "secureFields": {"sigv4.secret_key": True, "sigv4.access_key": True, "sigv4.profile": False}}]}}
+
+RECEIVER_FILE = {
+    "apiVersion": "notifications.alerting.grafana.app/v1beta1", "kind": "Receiver",
+    "metadata": {"name": "contact-point-horey-2", "annotations": {"grafana.com/provenance": "file"}},
+    "spec": {"title": "contact-point-horey-2", "integrations": [
+        {"uid": "integration-horey-2", "type": "email", "disableResolveMessage": True,
+         "settings": {"addresses": "user-horey@horey.com"}}]}}
+
+RECEIVER_SUMMARY = {
+    "uid": "contact-point-horey", "title": "contact-point-horey", "provenance": "none", "in_use": {"routes": 1, "rules": 2},
+    "integrations": [{"uid": "integration-horey-1", "type": "sns", "version": "v1", "disable_resolve_message": False,
+                      "secure_fields": ["sigv4.access_key", "sigv4.secret_key"],
+                      "settings": {"topic_arn": "arn:aws:sns:us-east-1:123456789012:topic-horey",
+                                   "sigv4": {"region": "us-east-1"}}}]}
+
+RECEIVER_FILE_SUMMARY = {
+    "uid": "contact-point-horey-2", "title": "contact-point-horey-2", "provenance": "file", "in_use": {"routes": 0, "rules": 0},
+    "integrations": [{"uid": "integration-horey-2", "type": "email", "version": None, "disable_resolve_message": True,
+                      "secure_fields": [], "settings": {"addresses": "user-horey@horey.com"}}]}
+
 
 def response(payload: Any, status_code: int = 200) -> MagicMock:
     ret = MagicMock()
@@ -126,7 +157,7 @@ def test_tools_registered(mcp_server: MCPServer) -> None:
     names = {tool.name for tool in asyncio.run(mcp_server.list_tools())}
     assert {"grafana_api_get_dashboard", "grafana_api_query_datasource", "grafana_api_get_panel_data",
             "grafana_api_list_alert_states", "grafana_api_get_dashboard_url", "grafana_api_list_alert_rules",
-            "grafana_api_get_alert_rule"} <= names
+            "grafana_api_get_alert_rule", "grafana_api_list_contact_points", "grafana_api_get_contact_point"} <= names
 
 
 @pytest.mark.unit
@@ -176,6 +207,52 @@ def test_get_alert_rule_not_found(mcp_server: MCPServer, http: dict[str, Any]) -
     with pytest.raises(ToolError, match="Alert rule not found: rule-horey-missing"):
         asyncio.run(mcp_server.call_tool("grafana_api_get_alert_rule", {"uid": "rule-horey-missing"}))
     assert http["gets"][0][0] == f"{URL}{ALERT_RULES_PATH}/rule-horey-missing"
+
+
+@pytest.mark.unit
+def test_list_contact_points(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    http["get"][RECEIVERS_PATH] = {"kind": "ReceiverList", "metadata": {}, "items": [RECEIVER, RECEIVER_FILE]}
+    assert call(mcp_server, "list_contact_points") == [RECEIVER_SUMMARY, RECEIVER_FILE_SUMMARY]
+    assert http["gets"] == [(f"{URL}{RECEIVERS_PATH}", {"limit": 500})]
+
+
+@pytest.mark.unit
+def test_list_contact_points_title_filter(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    # The mocked server ignores the selector: the result is filtered client side too.
+    http["get"][RECEIVERS_PATH] = {"kind": "ReceiverList", "metadata": {}, "items": [RECEIVER, RECEIVER_FILE]}
+    assert call(mcp_server, "list_contact_points", title="contact-point-horey-2") == [RECEIVER_FILE_SUMMARY]
+    assert call(mcp_server, "list_contact_points", title="contact-point-horey-missing") == []
+    assert [params for _, params in http["gets"]] == [
+        {"limit": 500, "fieldSelector": "spec.title=contact-point-horey-2"},
+        {"limit": 500, "fieldSelector": "spec.title=contact-point-horey-missing"}]
+
+
+@pytest.mark.unit
+def test_get_contact_point(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    http["get"][f"{RECEIVERS_PATH}/contact-point-horey"] = RECEIVER
+    http["get"][RECEIVERS_PATH] = {"kind": "ReceiverList", "metadata": {}, "items": [RECEIVER, RECEIVER_FILE]}
+    assert call(mcp_server, "get_contact_point", uid="contact-point-horey") == RECEIVER_SUMMARY
+    assert http["gets"] == [(f"{URL}{RECEIVERS_PATH}/contact-point-horey", None)]
+    assert call(mcp_server, "get_contact_point", title="contact-point-horey-2") == RECEIVER_FILE_SUMMARY
+    assert http["gets"][1] == (f"{URL}{RECEIVERS_PATH}", {"limit": 500, "fieldSelector": "spec.title=contact-point-horey-2"})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("arguments", [{}, {"uid": "contact-point-horey", "title": "contact-point-horey"}])
+def test_get_contact_point_needs_exactly_one_of_uid_and_title(mcp_server: MCPServer, http: dict[str, Any],
+                                                              arguments: dict[str, str]) -> None:
+    with pytest.raises(ToolError, match="ValueError: Pass exactly one of uid and title"):
+        asyncio.run(mcp_server.call_tool("grafana_api_get_contact_point", arguments))
+    assert not http["gets"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("arguments", [{"uid": "contact-point-horey-missing"}, {"title": "contact-point-horey-missing"}])
+def test_get_contact_point_not_found(mcp_server: MCPServer, http: dict[str, Any], arguments: dict[str, str]) -> None:
+    http["get"][RECEIVERS_PATH] = {"kind": "ReceiverList", "metadata": {}, "items": [RECEIVER]}
+    with pytest.raises(ToolError, match="Contact point not found: contact-point-horey-missing"):
+        asyncio.run(mcp_server.call_tool("grafana_api_get_contact_point", arguments))
+    assert len(http["gets"]) == 1
 
 
 @pytest.mark.unit

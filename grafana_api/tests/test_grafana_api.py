@@ -12,6 +12,7 @@ from horey.grafana_api.grafana_api_configuration_policy import (
 )
 from horey.grafana_api.dashboard import Dashboard
 from horey.grafana_api.panel import Panel
+from horey.grafana_api.receiver import Receiver
 
 ignore_dir_path = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "ignore"
@@ -120,7 +121,7 @@ def test_create_influxdb_monitor_dashboard(grafana_api):
     grafana_api.provision_dashboard(dashboard)
 
 
-@pytest.mark.unit
+@pytest.mark.grafana_live
 def test_create_dashboard_raw(grafana_api):
     """
     Test dashboard creation from raw dict
@@ -237,7 +238,7 @@ def test_provision_datasource(grafana_api):
     grafana_api.provision_datasource(dashboard)
 
 
-@pytest.mark.unit
+@pytest.mark.grafana_live
 def test_provision_dashboard(grafana_api):
     """
     Test dashboard creation from raw dict
@@ -418,7 +419,7 @@ def test_provision_dashboard(grafana_api):
     grafana_api.provision_dashboard(dashboard)
 
 
-@pytest.mark.unit
+@pytest.mark.grafana_live
 def test_init_dashboards(grafana_api):
     """
     Dashboard folders initiation
@@ -429,7 +430,7 @@ def test_init_dashboards(grafana_api):
     assert grafana_api.init_dashboards()
 
 
-@pytest.mark.unit
+@pytest.mark.grafana_live
 def test_init_folders(grafana_api):
     """
     Dashboard folders initiation
@@ -441,7 +442,7 @@ def test_init_folders(grafana_api):
     assert isinstance(grafana_api.dashboards, list)
 
 
-@pytest.mark.unit
+@pytest.mark.grafana_live
 def test_init_datasources(grafana_api):
     """
     Dashboard folders initiation
@@ -515,3 +516,45 @@ def test_provision_alert_rules_dry_run_live(grafana_api):
                                              dry_run=True)["created"] == [LIVE_RULE_NAME]
     assert grafana_api.get_alert_rule_raw(LIVE_RULE_NAME) is None
     assert not grafana_api.init_alert_rules(folder_uid=folder_uid, group=LIVE_GROUP)
+
+
+# Live contact point tests: a non production Grafana (latest), see README. Saving a contact point does not call AWS, so
+# the placeholder topic ARN works. They never call test_receiver or test_receiver_integration: those send a real
+# notification.
+LIVE_RECEIVER_TITLE = "contact-point-horey"
+LIVE_TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:topic-horey"
+
+
+def generate_live_receiver(subject="{{ .CommonLabels.alertname }}"):
+    """
+    SNS contact point publishing a JSON message to the placeholder topic.
+
+    @param subject:
+    @return:
+    """
+
+    return Receiver.new(LIVE_RECEIVER_TITLE, [GrafanaAPI.build_sns_integration(
+        LIVE_TOPIC_ARN, subject=subject, message='{{ coll.Dict "status" .Status "alerts" (len .Alerts) | data.ToJSON }}')])
+
+
+@pytest.mark.skip(reason="Requires a live Grafana (latest), see README")
+def test_provision_receiver_live(grafana_api):
+    """
+    Create, re-run unchanged, update the subject, dry run another change (nothing written), delete twice.
+
+    @return:
+    """
+
+    try:
+        assert grafana_api.provision_receiver(generate_live_receiver()) == "created"
+        assert grafana_api.provision_receiver(generate_live_receiver()) == "unchanged"
+        assert grafana_api.provision_receiver(generate_live_receiver("{{ .Status }}")) == "updated"
+        assert grafana_api.provision_receiver(generate_live_receiver("{{ .GroupLabels.alertname }}"), dry_run=True) == "updated"
+        current = grafana_api.find_receiver_by_title(LIVE_RECEIVER_TITLE)
+        assert current.integrations[0]["settings"]["subject"] == "{{ .Status }}"
+        assert grafana_api.delete_receiver(current.name) is True
+        assert grafana_api.delete_receiver(current.name) is False
+    finally:
+        current = grafana_api.find_receiver_by_title(LIVE_RECEIVER_TITLE)
+        if current is not None:
+            grafana_api.delete_receiver(current.name)

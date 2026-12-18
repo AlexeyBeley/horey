@@ -1,7 +1,9 @@
 """
 Grafana api
 """
+# pylint: disable= too-many-lines
 
+import copy
 import json
 import re
 import time
@@ -18,6 +20,7 @@ from horey.grafana_api.data_source import DataSource
 
 from horey.grafana_api.folder import Folder
 from horey.grafana_api.grafana_object import GrafanaObject
+from horey.grafana_api.receiver import Receiver
 from horey.replacement_engine.replacement_engine import ReplacementEngine
 
 logger = get_logger()
@@ -50,6 +53,9 @@ class GrafanaAPI:
     ALERT_REDUCE_MODES = (None, "dropNN", "replaceNN")
     ALERT_RANGE_EVALUATOR_TYPES = ("within_range", "outside_range", "within_range_included", "outside_range_included")
     ALERT_THRESHOLD_EVALUATOR_TYPES = ("gt", "lt", "eq", "ne", "gte", "lte") + ALERT_RANGE_EVALUATOR_TYPES
+    SNS_TOPIC_ARN_REGEX = re.compile(r"^arn:(aws|aws-cn|aws-us-gov):sns:([a-z0-9-]+):(\d{12}):([A-Za-z0-9_-]{1,256}(\.fifo)?)$",
+                                     re.ASCII)
+    IAM_ROLE_ARN_REGEX = re.compile(r"^arn:(aws|aws-cn|aws-us-gov):iam::\d{12}:role/[\w+=,.@/-]+$", re.ASCII)
 
     def __init__(self, configuration: GrafanaAPIConfigurationPolicy = None):
         self.dashboards = []
@@ -57,7 +63,8 @@ class GrafanaAPI:
         self.datasources = []
         self.namespace: str = "default"
         self.alert_rules: list[AlertRule] = []
-        # Seconds. 5xx retries of the alert rule and folder methods.
+        self.receivers: list[Receiver] = []
+        # Seconds. 5xx retries of the alert rule, folder and contact point methods.
         self.retry_timeout: int = 60
         self.retry_sleep_time: int = 5
 
@@ -456,6 +463,62 @@ class GrafanaAPI:
         model = {"type": "threshold", "expression": expression_ref,
                  "conditions": [{"evaluator": {"type": evaluator_type, "params": list(params)}}]}
         return AlertRule.build_server_side_expression(ref_id, model, source=source)
+
+    @staticmethod
+    def build_sns_integration(topic_arn: str, region: str | None = None, subject: str | None = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                              message: str | None = None, attributes: dict[str, str] | None = None,
+                              role_arn: str | None = None, api_url: str | None = None,
+                              disable_resolve_message: bool = False) -> dict[str, Any]:
+        """
+        Contact point integration publishing the notifications to an Amazon SNS topic, for Receiver.new(title, [...]).
+        There are deliberately no access_key and secret_key parameters: Grafana publishes with the default AWS
+        credentials chain of the Grafana server (environment, shared config, ECS task role, instance profile), and
+        assumes role_arn through STS with them when set. A caller that really needs static keys puts them in
+        settings["sigv4"] itself: the Receiver handles them as secrets.
+        Saving the contact point does not call AWS: a topic that does not exist is found only when publishing.
+
+        :param topic_arn: arn:<partition>:sns:<region>:<12 digit account id>:<topic name>, FIFO (".fifo") topics too.
+        :param region: SNS accepts a publish only in the topic's region. None - the ARN's region. Must equal it.
+        :param subject: template, e.g. "{{ .CommonLabels.alertname }}". None - Grafana's default title template.
+            SNS cuts it to 100 characters.
+        :param message: template, e.g. a JSON document: '{{ coll.Dict "status" .Status | data.ToJSON }}'.
+            None - Grafana's default message template.
+        :param attributes: SNS message attributes, keys and values are templates.
+        :param role_arn: IAM role to assume, e.g. "arn:aws:iam::123456789012:role/role-horey".
+        :param api_url: SNS endpoint override, https only.
+        :param disable_resolve_message: send no notification when the alerts resolve.
+        :return: {"type": "sns", "version": "v1", "disableResolveMessage": ..., "settings": {...}}
+        """
+
+        match = GrafanaAPI.SNS_TOPIC_ARN_REGEX.fullmatch(topic_arn) if isinstance(topic_arn, str) else None
+        if match is None:
+            raise ValueError(f"Invalid SNS topic ARN {topic_arn!r}: expected "
+                             f"arn:<aws|aws-cn|aws-us-gov>:sns:<region>:<12 digit account id>:<topic name>")
+        topic_region = match.group(2)
+        if region is not None and region != topic_region:
+            raise ValueError(f"SNS region {region!r} differs from the region {topic_region!r} of the topic ARN "
+                             f"{topic_arn!r}: SNS accepts a publish only in the topic's region")
+        if role_arn is not None and (not isinstance(role_arn, str) or GrafanaAPI.IAM_ROLE_ARN_REGEX.fullmatch(role_arn) is None):
+            raise ValueError(f"Invalid IAM role ARN {role_arn!r}: expected "
+                             f"arn:<aws|aws-cn|aws-us-gov>:iam::<12 digit account id>:role/<role name>")
+        if api_url is not None and (not isinstance(api_url, str) or not api_url.startswith("https://")):
+            raise ValueError("SNS api_url must start with https://")
+        for key, value in [("subject", subject), ("message", message)]:
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ValueError(f"SNS {key} must be a non-empty string, None for Grafana's default template")
+        if attributes is not None and (not isinstance(attributes, dict) or
+                                       not all(isinstance(item, str) for pair in attributes.items() for item in pair)):
+            raise ValueError("SNS attributes must be a dict of strings")
+
+        sigv4 = {"region": topic_region}
+        if role_arn is not None:
+            sigv4["role_arn"] = role_arn
+        settings: dict[str, Any] = {"topic_arn": topic_arn, "sigv4": sigv4}
+        settings.update({key: value for key, value in [("api_url", api_url), ("subject", subject), ("message", message),
+                                                       ("attributes", None if attributes is None else dict(attributes))]
+                         if value is not None})
+        return {"type": "sns", "version": Receiver.DEFAULT_INTEGRATION_VERSION,
+                "disableResolveMessage": disable_resolve_message, "settings": settings}
 
     @staticmethod
     def iterate_panels(panels):
@@ -987,3 +1050,308 @@ class GrafanaAPI:
         self._call_with_retries(f"create folder {uid}", lambda: self.post(self._folders_path(), request))
         logger.info(f"Created folder '{title}' uid '{uid}'")
         return uid
+
+    # Contact points: notifications.alerting.grafana.app/v1beta1 receivers. The server ignores dryRun for receivers
+    # (it writes), so these methods never send it: their dry_run is client side only.
+
+    def _receivers_path(self, name: str | None = None) -> str:
+        """
+        Relative contact points (receivers) path, or the contact point's path. The name goes into the path, so it is
+        validated: any uid the server may return (Receiver.PATH_UID_REGEX), but not the "." and ".." path segments,
+        which would address another resource.
+
+        :param name: receiver uid (metadata.name)
+        :return:
+        """
+
+        if name is not None and (not isinstance(name, str) or Receiver.PATH_UID_REGEX.fullmatch(name) is None or
+                                 name in (".", "..")):
+            raise ValueError(f"Invalid contact point uid {name!r}: expected 1 to 253 characters matching "
+                             f"{Receiver.PATH_UID_REGEX.pattern}, not '.' or '..'")
+        return f"{Receiver.API_VERSION}/namespaces/{self.namespace}/receivers" + (f"/{name}" if name else "")
+
+    @staticmethod
+    def escape_field_selector_value(value: str) -> str:
+        r"""
+        Kubernetes field selector value: "\" becomes "\\", "," becomes "\," and "=" becomes "\=".
+
+        :param value:
+        :return:
+        """
+
+        return value.replace("\\", "\\\\").replace(",", "\\,").replace("=", "\\=")
+
+    def init_receivers(self, title: str | None = None) -> list[Receiver]:
+        """
+        Init contact points, all the pages. The list includes Grafana's own default contact point.
+
+        :param title: only the contact point with this exact title. Sent as a spec.title fieldSelector and checked
+            again client side: a server ignoring the selector never widens the result.
+        :return:
+        """
+
+        params = None if title is None else {"fieldSelector": f"spec.title={self.escape_field_selector_value(title)}"}
+        items = self._call_with_retries("list contact points",
+                                        lambda: self.get_paginated_items(self._receivers_path(), params=params))
+        self.receivers = [receiver for receiver in (Receiver(dict_src) for dict_src in items)
+                          if title is None or receiver.title == title]
+        return self.receivers
+
+    def find_receiver_by_title(self, title: str) -> Receiver | None:
+        """
+        The contact point with the exact title. Titles are unique in Grafana: more than one raises.
+
+        :param title:
+        :return: None if there is none.
+        """
+
+        matches = self.init_receivers(title)
+        if len(matches) > 1:
+            raise RuntimeError(f"Found {len(matches)} contact points titled '{title}': "
+                               f"{[receiver.name for receiver in matches]}, titles must be unique in Grafana")
+        return matches[0] if matches else None
+
+    def get_receiver_raw(self, name: str) -> dict[str, Any] | None:
+        """
+        Contact point by uid.
+
+        :param name: receiver uid (metadata.name)
+        :return: None if the contact point does not exist.
+        """
+
+        path = self._receivers_path(name)
+        try:
+            return self._call_with_retries(f"get contact point {name}", lambda: self.get(path))
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 404:
+                return None
+            raise
+
+    def create_receiver_raw(self, dict_request: dict[str, Any]) -> dict[str, Any]:
+        """
+        Create contact point from raw dict.
+
+        :param dict_request: Receiver.generate_create_request()
+        :return: the created contact point
+        """
+
+        title = (dict_request.get("spec") or {}).get("title")
+        response = self._call_with_retries(f"create contact point '{title}'",
+                                           lambda: self.post(self._receivers_path(), dict_request))
+        logger.info(f"Created contact point '{title}' uid '{(response.get('metadata') or {}).get('name')}'")
+        return response
+
+    def update_receiver_raw(self, dict_request: dict[str, Any]) -> dict[str, Any]:
+        """
+        Replace contact point from raw dict.
+
+        :param dict_request: Receiver.generate_update_request(), carries metadata.name and metadata.resourceVersion.
+        :return: the updated contact point
+        """
+
+        metadata = dict_request.get("metadata") or {}
+        title = (dict_request.get("spec") or {}).get("title")
+        if not metadata.get("name") or not metadata.get("resourceVersion"):
+            raise ValueError(f"Contact point '{title}' update request must carry metadata.name and metadata.resourceVersion")
+        path = self._receivers_path(metadata["name"])
+        response = self._call_with_retries(f"update contact point '{title}'", lambda: self.put(path, dict_request))
+        logger.info(f"Updated contact point '{title}'")
+        return response
+
+    def delete_receiver(self, name: str, dry_run: bool = False) -> bool:
+        """
+        Delete contact point. One used by notification policies or alert rules can not be deleted: GrafanaAPIError
+        409, its message says what uses it.
+
+        :param name: receiver uid (metadata.name)
+        :param dry_run: client side only (the server ignores dryRun for receivers): log it, send no request.
+        :return: False if the contact point did not exist.
+        """
+
+        path = self._receivers_path(name)
+        if dry_run:
+            logger.info(f"Dry run: would delete contact point '{name}'")
+            return True
+        try:
+            self._call_with_retries(f"delete contact point {name}", lambda: self.delete(path))
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+            logger.info(f"Contact point '{name}' does not exist, nothing to delete")
+            return False
+        logger.info(f"Deleted contact point '{name}'")
+        return True
+
+    def provision_receiver(self, desired: Receiver, dry_run: bool = False) -> str:
+        """
+        Idempotent create or update of one contact point, identified by its title: alert rules and notification
+        policies reference contact points by title. Never deletes, never renames, never takes over another contact
+        point's uid and never changes a contact point owned by file provisioning or an import. A 409 Conflict
+        (created or changed concurrently) is retried after re-reading the contact point,
+        ALERT_RULE_WRITE_ATTEMPTS attempts in total.
+
+        :param desired: e.g. Receiver.new(title, [GrafanaAPI.build_sns_integration(...)]). Validated first.
+            Updated from the server copy, unless dry run.
+        :param dry_run: client side only (the server ignores dryRun for receivers): compare and log, send no write
+            request.
+        :return: "created", "updated" or "unchanged"
+        """
+
+        desired.validate()
+        attempt = 1
+        while True:
+            try:
+                return self._provision_receiver_attempt(desired, dry_run)
+            except GrafanaAPIError as error_inst:
+                if error_inst.status_code != 409 or attempt >= self.ALERT_RULE_WRITE_ATTEMPTS:
+                    raise
+            attempt += 1
+            logger.info(f"Contact point '{desired.title}' was created or changed concurrently (409 Conflict), re-reading "
+                        f"it. Attempt {attempt}/{self.ALERT_RULE_WRITE_ATTEMPTS}")
+
+    def _provision_receiver_attempt(self, desired: Receiver, dry_run: bool) -> str:
+        """
+        Find the contact point by title, create it if missing, update it if different.
+
+        :param desired:
+        :param dry_run:
+        :return: "created", "updated" or "unchanged"
+        """
+
+        # desired.validate() checked the title: a non-empty string.
+        current = self.find_receiver_by_title(desired.title or "")
+        if current is None:
+            return self._create_receiver(desired, dry_run)
+        return self._update_receiver(desired, current, dry_run)
+
+    def _create_receiver(self, desired: Receiver, dry_run: bool) -> str:
+        """
+        Create the contact point: no contact point has its title. Its uid, when set, must not be used.
+
+        :param desired:
+        :param dry_run:
+        :return: "created"
+        """
+
+        if desired.name is not None:
+            existing = self.get_receiver_raw(desired.name)
+            if existing is not None:
+                raise RuntimeError(f"Contact point uid '{desired.name}' is used by contact point "
+                                   f"'{Receiver(existing).title}': not creating contact point '{desired.title}' with it")
+        if dry_run:
+            logger.info(f"Dry run: would create contact point '{desired.title}'")
+            return "created"
+        desired.update_from_raw_response(self.create_receiver_raw(desired.generate_create_request()))
+        return "created"
+
+    def _update_receiver(self, desired: Receiver, current: Receiver, dry_run: bool) -> str:
+        """
+        Update the contact point with the desired title if it differs. Only paths are logged, never setting values.
+
+        :param desired:
+        :param current: the server copy with the desired title
+        :param dry_run:
+        :return: "updated" or "unchanged"
+        """
+
+        if current.provenance in Receiver.UNMANAGEABLE_PROVENANCES:
+            raise RuntimeError(f"Contact point '{desired.title}' has provenance '{current.provenance}': it is managed by "
+                               f"file provisioning or an imported configuration, not changing it")
+        if desired.name is not None and desired.name != current.name:
+            logger.warning(f"Contact point '{desired.title}' exists with uid '{current.name}', not '{desired.name}': "
+                           f"keeping the existing uid, contact points are identified by title")
+        differences = desired.get_differences(current)
+        if not differences:
+            logger.info(f"Contact point '{desired.title}' is unchanged")
+            desired.update_from_raw_response(current.dict_src)
+            return "unchanged"
+
+        logger.info(f"Contact point '{desired.title}' differs in: {', '.join(differences)}")
+        removed_types = desired.get_removed_integration_types(current)
+        if removed_types:
+            logger.info(f"Contact point '{desired.title}' update removes integrations of types: {', '.join(removed_types)}")
+        if dry_run:
+            logger.info(f"Dry run: would update contact point '{desired.title}'")
+            return "updated"
+        desired.update_from_raw_response(self.update_receiver_raw(desired.generate_update_request(current)))
+        return "updated"
+
+    def test_receiver_integration(self, receiver_name: str | None, integration: dict[str, Any],
+                                  alert_labels: dict[str, str] | None = None,
+                                  alert_annotations: dict[str, str] | None = None) -> dict[str, Any]:
+        """
+        Test a contact point integration. THE CALL SENDS A REAL NOTIFICATION (e.g. publishes to the SNS topic).
+        Never retried: a retry could send a duplicate notification.
+
+        :param receiver_name: uid of the saved contact point the integration belongs to. To reuse its stored secrets,
+            pass the integration's uid and secureFields {path: True}. None - test an integration that is not saved:
+            then without uid and secureFields.
+        :param integration: type, settings, optional uid, version (default "v1"), disableResolveMessage, secureFields.
+        :param alert_labels: labels of the test alert.
+        :param alert_annotations: annotations of the test alert.
+        :return: {"status": "success" or "failure", "duration": ..., "error": ...}: a failed delivery is returned, not
+            raised. HTTP errors raise GrafanaAPIError.
+        """
+
+        request_integration = self._test_request_integration(receiver_name, integration)
+        path = self._receivers_path(Receiver.NEW_RECEIVER_TEST_UID if receiver_name is None else receiver_name) + "/test"
+        response = self.post(path, {"integration": request_integration,
+                                    "alert": {"labels": alert_labels or {}, "annotations": alert_annotations or {}}})
+        logger.info(f"Tested {request_integration['type']} integration of contact point "
+                    f"'{Receiver.NEW_RECEIVER_TEST_UID if receiver_name is None else receiver_name}': "
+                    f"status '{response.get('status')}', duration '{response.get('duration')}'")
+        return response
+
+    @staticmethod
+    def _test_request_integration(receiver_name: str | None, integration: dict[str, Any]) -> dict[str, Any]:
+        """
+        The integration of a test request, checked as the server checks it.
+
+        :param receiver_name: None - an integration that is not saved.
+        :param integration:
+        :return:
+        """
+
+        if not isinstance(integration, dict) or not isinstance(integration.get("type"), str) or not integration["type"] \
+                or not isinstance(integration.get("settings"), dict):
+            raise ValueError("The tested contact point integration needs a type and a settings dict")
+        uid, secure_fields = integration.get("uid"), integration.get("secureFields")
+        if receiver_name is None and (uid or secure_fields):
+            raise ValueError("An integration that is not saved is tested without uid and secureFields: stored secrets "
+                             "belong to a saved contact point, pass its receiver_name")
+        if secure_fields and not uid:
+            raise ValueError("secureFields reuse the stored secrets of a saved integration: pass its uid too")
+        ret: dict[str, Any] = {"type": integration["type"],
+                               "version": integration.get("version") or Receiver.DEFAULT_INTEGRATION_VERSION,
+                               "settings": copy.deepcopy(integration["settings"])}
+        if uid:
+            ret["uid"] = uid
+        if integration.get("disableResolveMessage") is not None:
+            ret["disableResolveMessage"] = integration["disableResolveMessage"]
+        if secure_fields:
+            ret["secureFields"] = copy.deepcopy(secure_fields)
+        return ret
+
+    def test_receiver(self, title: str, alert_labels: dict[str, str] | None = None,
+                      alert_annotations: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        """
+        Test every integration of a saved contact point with its stored settings and secrets.
+        EACH INTEGRATION SENDS A REAL NOTIFICATION (e.g. publishes to the SNS topic).
+
+        :param title:
+        :param alert_labels: labels of the test alert.
+        :param alert_annotations: annotations of the test alert.
+        :return: the test_receiver_integration results in integration order.
+        """
+
+        current = self.find_receiver_by_title(title)
+        if current is None:
+            raise ValueError(f"Contact point not found: {title}")
+        return [self.test_receiver_integration(current.name, {"uid": integration.get("uid"),
+                                                              "type": integration.get("type"),
+                                                              "version": integration.get("version"),
+                                                              "disableResolveMessage": integration.get("disableResolveMessage"),
+                                                              "settings": integration.get("settings"),
+                                                              "secureFields": integration.get("secureFields")},
+                                               alert_labels=alert_labels, alert_annotations=alert_annotations)
+                for integration in current.integrations]
