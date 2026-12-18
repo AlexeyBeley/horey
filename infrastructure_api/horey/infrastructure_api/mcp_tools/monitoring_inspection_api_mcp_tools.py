@@ -38,7 +38,7 @@ class MonitoringInspectionAPIMCPTools(BaseMCPTools):
             """
             List CloudWatch metrics with data in the last two weeks: namespace, metric name, dimensions.
             Use it to find the exact dimensions for cloudwatch_get_metric_data.
-            namespace: e.g. AWS/ApplicationELB, AWS/ECS, AWS/DynamoDB, AWS/SES. dimensions: {"name": "value"},
+            namespace: e.g. AWS/ApplicationELB, AWS/ECS, AWS/DynamoDB, AWS/SES, AWS/ES. dimensions: {"name": "value"},
             "" - any value, e.g. {"ServiceName": "", "ClusterName": "cluster-horey"}. limit: 1-500; truncated: more exist.
             """
             metrics, truncated = self.monitoring(configuration_name).list_metrics(
@@ -57,7 +57,9 @@ class MonitoringInspectionAPIMCPTools(BaseMCPTools):
             Typical: AWS/ECS CPUUtilization / MemoryUtilization {ClusterName, ServiceName}; AWS/ApplicationELB
             HTTPCode_Target_5XX_Count, TargetResponseTime, UnHealthyHostCount {LoadBalancer: "app/<name>/<id>",
             TargetGroup: "targetgroup/<name>/<id>"}; AWS/DynamoDB ThrottledRequests {TableName, Operation};
-            AWS/SES Reputation.BounceRate. Dimensions must match exactly (see cloudwatch_list_metrics).
+            AWS/SES Reputation.BounceRate; AWS/ES (OpenSearch Service domains) ClusterStatus.green|yellow|red, Nodes,
+            CPUUtilization, JVMMemoryPressure, FreeStorageSpace {DomainName, ClientId: <account id>} in the domain's
+            region. Dimensions must match exactly (see cloudwatch_list_metrics).
             stat: Average, Sum, Minimum, Maximum, SampleCount, p99... period: seconds (60 multiples).
             start_time / end_time: durations before now (15m, 1h, 7d) or ISO 8601; end_time empty - now.
             """

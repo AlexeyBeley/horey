@@ -74,6 +74,7 @@ from horey.aws_api.aws_clients.secrets_manager_client import SecretsManagerClien
 from horey.aws_api.aws_clients.servicediscovery_client import ServicediscoveryClient
 
 from horey.aws_api.aws_clients.elasticsearch_client import ElasticsearchClient
+from horey.aws_api.aws_clients.opensearch_client import OpensearchClient
 
 from horey.aws_api.aws_clients.elasticache_client import ElasticacheClient
 from horey.aws_api.aws_clients.sqs_client import SQSClient
@@ -146,6 +147,7 @@ class AWSAPI:
         self.secretsmanager_client = SecretsManagerClient(aws_account=aws_account)
         self.servicediscovery_client = ServicediscoveryClient(aws_account=aws_account)
         self.elasticsearch_client = ElasticsearchClient(aws_account=aws_account)
+        self.opensearch_client = OpensearchClient(aws_account=aws_account)
         self.ecr_client = ECRClient(aws_account=aws_account)
         self.acm_client = ACMClient(aws_account=aws_account)
         self.kms_client = KMSClient(aws_account=aws_account)

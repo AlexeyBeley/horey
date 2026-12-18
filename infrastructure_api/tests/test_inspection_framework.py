@@ -41,14 +41,14 @@ IAM_ACTION_EXCEPTIONS = {
     ("s3", "get_object_lock_configuration"): "s3:GetBucketObjectLockConfiguration",
     ("cloudwatch", "get_metric_data"): "cloudwatch:GetMetricData",
 }
-IAM_PREFIXES = {"elbv2": "elasticloadbalancing", "sesv2": "ses", "resourcegroupstaggingapi": "tag"}
+IAM_PREFIXES = {"elbv2": "elasticloadbalancing", "sesv2": "ses", "resourcegroupstaggingapi": "tag", "opensearch": "es"}
 
 # boto3 client name -> AWSAPI client attribute.
 AWS_API_CLIENTS = {"acm": "acm_client", "application-autoscaling": "application_autoscaling_client",
                    "cloudtrail": "cloudtrail_client", "cloudwatch": "cloud_watch_client",
                    "dynamodb": "dynamodb_client", "ec2": "ec2_client", "ecs": "ecs_client", "eks": "eks_client",
                    "elasticache": "elasticache_client",
-                   "elbv2": "elbv2_client", "iam": "iam_client",
+                   "elbv2": "elbv2_client", "iam": "iam_client", "opensearch": "opensearch_client",
                    "resourcegroupstaggingapi": "resource_groups_tagging_api_client", "route53": "route53_client",
                    "route53resolver": "route53resolver_client", "s3": "s3_client",
                    "secretsmanager": "secretsmanager_client", "ses": "ses_client",
@@ -66,7 +66,7 @@ INSPECTION_TOOL_PREFIXES = ("elb_", "ecs_", "route53_", "route53resolver_", "acm
                             "ec2_get_console_output", "ec2_list_volumes", "ec2_list_snapshots", "iam_", "sts_",
                             "cloudtrail_", "resourcegroupstagging_", "eks_", "sesv2_", "ses_", "dynamodb_", "s3_",
                             "cloudwatch_list_metrics", "cloudwatch_get_metric_data", "ssm_", "elasticache_",
-                            "secretsmanager_")
+                            "secretsmanager_", "opensearch_")
 # Write tools sharing an inspection prefix: annotated destructive instead.
 WRITE_TOOLS = {"ecs_set_desired_count"}
 

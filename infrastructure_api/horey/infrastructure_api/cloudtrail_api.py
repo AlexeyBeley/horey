@@ -9,6 +9,7 @@ import concurrent.futures
 import datetime
 import json
 from collections import Counter
+from collections.abc import Callable
 from typing import Any
 
 from horey.aws_api.aws_clients.cloudtrail_client import CloudTrailClient
@@ -141,10 +142,11 @@ class CloudtrailAPI:
     # pylint: disable= too-many-arguments, too-many-positional-arguments
     def lookup_events(self, start_time: datetime.datetime, end_time: datetime.datetime | None = None,
                       attributes: dict[str, str] | None = None, read_only: bool | None = None,
-                      errors_only: bool = False, limit: int = 50,
-                      region: str | Region | None = None) -> tuple[list[dict[str, Any]], bool]:
+                      errors_only: bool = False, limit: int = 50, region: str | Region | None = None,
+                      include_bodies: bool = False,
+                      predicate: Callable[[dict[str, Any]], bool] | None = None) -> tuple[list[dict[str, Any]], bool]:
         """
-        Management events, newest first (see parse_event), never the request/response bodies.
+        Management events, newest first (see parse_event), the request/response bodies only with include_bodies.
 
         :param start_time:
         :param end_time: None - now
@@ -154,6 +156,9 @@ class CloudtrailAPI:
         :param errors_only: only the events with an error code (e.g. AccessDenied)
         :param limit: max events
         :param region: default the environment region
+        :param include_bodies: also the request parameters and response elements, secret values redacted
+        :param predicate: only the events it is true for (called with the parse_event result), before the limit:
+            filters on fields LookupEvents has no attribute for, e.g. a request parameter
         :return: events, complete (False - the limit stopped the lookup, older matching events exist)
         """
 
@@ -165,8 +170,10 @@ class CloudtrailAPI:
         events: list[dict[str, Any]] = []
         for item in self.cloudtrail_client.yield_events_matching_raw(self.get_region(region), start_time, end_time,
                                                                      attributes=attributes):
-            event = self.parse_event(item)
+            event = self.parse_event(item, include_bodies=include_bodies)
             if errors_only and not event["error_code"]:
+                continue
+            if predicate is not None and not predicate(event):
                 continue
             if len(events) == limit:
                 return events, False

@@ -133,6 +133,29 @@
       "Resource": "*"
     },
     {
+      "Sid": "ReadOnlyEs",
+      "Effect": "Allow",
+      "Action": [
+        "es:DescribeDomain",
+        "es:DescribeDomainAutoTunes",
+        "es:DescribeDomainChangeProgress",
+        "es:DescribeDomainConfig",
+        "es:DescribeDomainHealth",
+        "es:DescribeDomainNodes",
+        "es:DescribeDomains",
+        "es:DescribeDryRunProgress",
+        "es:GetCompatibleVersions",
+        "es:GetDomainMaintenanceStatus",
+        "es:GetUpgradeHistory",
+        "es:GetUpgradeStatus",
+        "es:ListDomainMaintenances",
+        "es:ListDomainNames",
+        "es:ListScheduledActions",
+        "es:ListVersions"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "ReadOnlyIam",
       "Effect": "Allow",
       "Action": [

@@ -44,6 +44,7 @@ needs `secretsmanager:GetSecretValue`):
 | `iam:GetCredentialReport`, `iam:GenerateCredentialReport` | credential report |
 | `ses:GetSuppressedDestination` | email addresses |
 | `kms:Decrypt` | decrypted data |
+| `es:ESHttpGet`, `es:ESHttpPost`, `es:ESHttpPut`, `es:ESHttpDelete`, `es:ESHttpHead`, `es:ESHttpPatch`, `es:ESCrossClusterGet` | OpenSearch data plane: index contents, search, the cluster REST API (`ESHttpGet`, `ESHttpHead` and `ESCrossClusterGet` have the IAM access level Read) |
 
 ## Finding a service address (P0)
 
@@ -195,6 +196,41 @@ the MCP server to the cache.
 | `elasticache_describe_events(source_type, source_identifier, duration_minutes, limit)` | events of the last 1-20160 minutes | "what changed on the cache / user group?" |
 | `secretsmanager_describe_secret(secret_name, region)` | created, last changed, last accessed, last rotated dates, rotation, KMS key, version stages, replication, tags; never the value | "was the secret changed after the app started?" |
 
+## OpenSearch Service domains (P4)
+
+The AWS control plane of Amazon OpenSearch Service (boto3 `opensearch`, IAM prefix `es:`): domain status,
+configuration, configuration changes and how long they took, engine upgrades. Never the data plane (indices,
+documents, search, cluster REST API: the `opensearch_api_*` tools), never a write operation. Every tool takes
+`region` (default the environment region): a domain often lives in another region than the environment, e.g. one
+domain shared by several environments. Durations are `duration_seconds` and `duration_human` (`1h 23m 05s`) with
+the `start_time` and `end_time` they come from; a change still running is measured until now with
+`in_progress: true`; when AWS gives no end time, `duration_seconds` is null and `reason` says why.
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `opensearch_get_update_durations(domain_name, start_time, end_time, include_service_initiated, limit, region)` | every update of the domain in the window, newest first: change id, API call, initiated by (CUSTOMER / SERVICE), principal, requested option names (never values), status, start, end, duration, in progress, blue/green; calls that changed nothing (failed, dry runs, eligibility checks) in `skipped_events` | "how long did the last update of domain X take, what changed, who started it, is it finished?" |
+| `opensearch_list_domains(name_contains, engine_type, limit, region)` | name, ARN, engine version, processing flags and status, endpoints, cluster summary, service software, latest change | "which domains are there, is one being modified?" |
+| `opensearch_describe_domain(domain_name, region)` | the full domain status: latest change, properties changing now, service software, off-peak window, Auto-Tune, cluster, EBS, VPC, access policy text, advanced options (no password) | "how is the domain configured, what is changing now?" |
+| `opensearch_get_change_progress(domain_name, change_id, region)` | one configuration change: status, stages, completed/pending properties, duration, approximate stage timeline, blue/green | "where is this change, which stage took long?" |
+| `opensearch_get_upgrade_history(domain_name, limit, region)` | engine upgrades and eligibility checks (AWS keeps 10): steps, status, issues; duration only while running | "when was the engine upgraded, did it fail?" |
+| `opensearch_describe_domain_config(domain_name, region)` | every option with its status and `recently_updated` (options by update date) | "which setting changed last?" |
+| `opensearch_describe_domain_health(domain_name, region)`, `opensearch_describe_domain_nodes(domain_name, limit, region)` | cluster health, node and shard counts per AZ; nodes with type, AZ, instance type, status, storage and counts | "is the domain healthy, did a blue/green change double the nodes?" |
+| `opensearch_list_scheduled_actions`, `opensearch_list_domain_maintenances`, `opensearch_get_domain_maintenance_status`, `opensearch_get_dry_run_progress`, `opensearch_list_versions`, `opensearch_get_compatible_versions`, `opensearch_describe_domain_auto_tunes` | scheduled service software updates and Auto-Tune actions; node reboots and process restarts with durations; whether a planned change needs blue/green; versions and upgrade paths | "why did the domain update when nobody changed it?", "will this change be blue/green?" |
+
+`opensearch_get_update_durations` joins three sources, de-duplicated by change id: CloudTrail calls on the domain
+(`UpdateDomainConfig`, `UpgradeDomain`, `StartServiceSoftwareUpdate`, `AssociatePackage(s)` and the legacy
+Elasticsearch names; the change id is in the response elements) joined to `DescribeDomainChangeProgress`; the latest
+change of `DescribeDomain` (the only source of changes AWS starts itself); `GetUpgradeHistory`. Records of one update
+without a common change id are merged when their start times are at most 5 minutes apart (`matched_by_time`): an
+upgrade history entry and its `UpgradeDomain` call, a call returning no change id (`StartServiceSoftwareUpdate`) and
+the latest change. Known gaps: CloudTrail keeps 90 days (an older `start_time` is clamped and flagged); AWS-started
+changes other than the latest one are not visible (no AWS API lists past changes); `GetUpgradeHistory` gives no end
+time; EventBridge "Amazon OpenSearch Service" notifications cannot be read back.
+
+Metrics: `cloudwatch_get_metric_data` with `AWS/ES` (`ClusterStatus.green|yellow|red`, `Nodes`, `CPUUtilization`,
+`JVMMemoryPressure`, `FreeStorageSpace`; dimensions `DomainName` and `ClientId` = the account id) in the domain's
+region.
+
 ## Write tools
 
 Not read-only: annotated `destructive`, so MCP clients ask for approval before each call. Their actions are not in
@@ -214,6 +250,13 @@ the read-only policy; grant them to the MCP service role separately.
   write tool `ecs_set_desired_count`. IAM policy: + `elasticache:DescribeServerlessCaches`,
   `elasticache:DescribeUserGroups`, `elasticache:DescribeUsers`, `elasticache:DescribeEvents`,
   `secretsmanager:DescribeSecret`.
+* P4: OpenSearch Service domains (`opensearch_*`, `OpenSearchInspectionAPI`, new `horey.aws_api` `OpensearchClient`
+  for the boto3 `opensearch` client; `ElasticsearchClient` unchanged). `CloudtrailAPI.lookup_events` takes
+  `include_bodies` and `predicate`. IAM policy: + `es:ListDomainNames`, `es:DescribeDomains`, `es:DescribeDomain`,
+  `es:DescribeDomainConfig`, `es:DescribeDomainChangeProgress`, `es:GetUpgradeHistory`, `es:GetUpgradeStatus`,
+  `es:DescribeDomainHealth`, `es:DescribeDomainNodes`, `es:ListScheduledActions`, `es:ListDomainMaintenances`,
+  `es:GetDomainMaintenanceStatus`, `es:DescribeDryRunProgress`, `es:ListVersions`, `es:GetCompatibleVersions`,
+  `es:DescribeDomainAutoTunes`; the `es:ESHttp*` and `es:ESCrossClusterGet` data-plane actions are forbidden.
 * No `ReadOnlyClient` guard: the inspection APIs call explicit `*_raw` / `yield_*_raw` methods of the environment's
   `horey.aws_api` clients (new `CloudTrailClient`, `ResourceGroupsTaggingAPIClient`, `Route53ResolverClient`); the
   IAM role is the guard. Errors: `horey.aws_api` `AWSAPIError` (was `AWSReadOnlyError`). CloudTrail tools moved from
