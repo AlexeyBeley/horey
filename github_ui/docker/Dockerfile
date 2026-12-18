@@ -4,18 +4,10 @@
 #
 # Build from the horey repository root:
 #   docker build -f github_ui/docker/Dockerfile -t horey-github-ui .
-#   docker run --rm -p 8080:8080 \
-#       -e GITHUB_API_CONFIGURATION_SECRET_NAME=<secret name> \
-#       -e GITHUB_API_CONFIGURATION_SECRET_REGION=<region> \
-#       -e POSTGRES_API_CONFIGURATION_SECRET_NAME=<secret name> \
-#       -e POSTGRES_API_CONFIGURATION_SECRET_REGION=<region> \
-#       -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
-#       horey-github-ui
-#
-# The GitHub UI configuration (github_ui_configuration.json) is baked into the image and
-# GITHUB_UI_CONFIGURATION_FILE_PATH points to it. It only holds the paths of the GitHub API and Postgres API
-# configurations, which hold the token (pat) and the password. Those files are never part of the image: run.sh downloads them from
-# AWS Secrets Manager (horey.infrastructure_api.secrets_api_actor) when the container starts, then starts the server.
+# Run (see github_ui/Makefile "run"): the configuration comes only from GITHUB_UI_* environment variables,
+# passed by name, and the port is published on 127.0.0.1 only:
+#   docker run --rm -d --name horey-github-ui -p 127.0.0.1:8080:8080 \
+#       -e GITHUB_UI_GITHUB_OWNER -e GITHUB_UI_GITHUB_PAT -e GITHUB_UI_CONTROL_TOKEN horey-github-ui
 
 FROM python:3.14-slim-trixie AS horey_base
 
@@ -54,20 +46,15 @@ COPY --from=horey_dependencies /horey_required/horey /horey
 
 RUN python /horey/h_packager/horey/h_packager/h_packager.py install horey.${HOREY_PACKAGE} --pip_api_configuration /horey/pip_api_docker_configuration.py
 
-# GitHub UI configuration, loaded by server.py from GITHUB_UI_CONFIGURATION_FILE_PATH.
-# Its github_api_configuration_file_path and postgres_api_configuration_file_path are where run.sh stores the downloaded configurations.
-ARG GITHUB_UI_CONFIGURATION_FILE=github_ui/docker/github_ui_configuration.json
-ENV GITHUB_UI_CONFIGURATION_FILE_PATH=/opt/horey/config/github_ui_configuration.json
-COPY ${GITHUB_UI_CONFIGURATION_FILE} ${GITHUB_UI_CONFIGURATION_FILE_PATH}
-
-# Entry point: downloads the GitHub API configuration secret, then starts the server.
 COPY github_ui/docker/run.sh /opt/horey/run.sh
-RUN chmod +x /opt/horey/run.sh
+RUN chmod 755 /opt/horey/run.sh
 
-# Alembic migrations, run by "make alembic_migrate": alembic -c /opt/horey/github_ui/alembic.ini upgrade head
-COPY github_ui/alembic.ini /opt/horey/github_ui/alembic.ini
-COPY github_ui/alembic /opt/horey/github_ui/alembic
+RUN useradd --system --create-home --uid 10001 github_ui
+USER github_ui
 
 EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health-check', timeout=4).status == 200 else 1)"]
 
 ENTRYPOINT ["/opt/horey/run.sh"]

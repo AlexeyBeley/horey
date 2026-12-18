@@ -16,5 +16,13 @@ wip: FORCE build_ng
 	source ${VENV_DIR}/bin/activate &&\
 	python -m pytest -m wip ${CURRENT_DIR}/ -v -s
 
+unit: FORCE build_ng
+	source ${VENV_DIR}/bin/activate &&\
+	python -m pytest -m unit ${CURRENT_DIR}/ -q
+
+integration: FORCE build_ng
+	source ${VENV_DIR}/bin/activate &&\
+	python -m pytest -m integration ${CURRENT_DIR}/ -v
+
 test:
 	echo ${CURRENT_DIR}

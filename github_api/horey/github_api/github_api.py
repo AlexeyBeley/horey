@@ -77,6 +77,42 @@ class GithubAPI:
         except Exception:
             return response.text
 
+    def get_conditional(self, request_path: str, params: dict = None, etag: str = None,
+                        timeout: int = 60) -> tuple[int, str | None, dict | str | None, dict]:
+        """
+        Compose and send a conditional GET request (If-None-Match).
+
+        :param request_path:
+        :param params: query parameters.
+        :param etag: ETag of the previous response. None - unconditional request.
+        :param timeout: seconds.
+        :return: (status_code, etag, body, headers). 304 -> body None. Raises on other non-2xx.
+        """
+
+        request = self.create_request(request_path)
+
+        headers = {"Authorization": f"Bearer {self.configuration.pat}"}
+        if etag:
+            headers["If-None-Match"] = etag
+        response = requests.get(request, headers=headers, timeout=timeout, params=params)
+        response_headers = dict(response.headers)
+        response_etag = response.headers.get("ETag") or etag
+
+        if response.status_code == 304:
+            return response.status_code, response_etag, None, response_headers
+
+        try:
+            response.raise_for_status()
+        except Exception:
+            logger.error(f"{response.status_code}: {response.text[:500]}")
+            raise
+
+        try:
+            body = response.json()
+        except Exception:
+            body = response.text
+        return response.status_code, response_etag, body, response_headers
+
 
     def post(self, request_path, data):
         """
