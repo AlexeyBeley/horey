@@ -5,19 +5,38 @@ Grafana api
 import json
 import re
 import time
+from typing import Any, Callable, TypeVar
 
 import requests
 from horey.h_logger import get_logger
 from horey.grafana_api.grafana_api_configuration_policy import (
     GrafanaAPIConfigurationPolicy,
 )
+from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.dashboard import Dashboard
 from horey.grafana_api.data_source import DataSource
 
 from horey.grafana_api.folder import Folder
+from horey.grafana_api.grafana_object import GrafanaObject
 from horey.replacement_engine.replacement_engine import ReplacementEngine
 
 logger = get_logger()
+
+ReturnType = TypeVar("ReturnType")
+
+
+class GrafanaAPIError(RuntimeError):
+    """
+    Grafana API returned an unexpected status code.
+    request_path is the relative path: the full URL may hold credentials, it is never logged or put in errors.
+    """
+
+    def __init__(self, status_code: int, response_text: str, method: str, request_path: str):
+        self.status_code = status_code
+        self.response_text = response_text
+        self.method = method
+        self.request_path = request_path
+        super().__init__(f"Request to grafana api returned an error {status_code}, the response is:\n{response_text}")
 
 
 class GrafanaAPI:
@@ -25,13 +44,25 @@ class GrafanaAPI:
     API to work with Grafana 8 API
     """
 
+    RETRY_STATUS_CODES = (500, 502, 503, 504)
+    ALERT_RULE_WRITE_ATTEMPTS = 3
+    ALERT_REDUCERS = ("last", "mean", "min", "max", "sum", "count")
+    ALERT_REDUCE_MODES = (None, "dropNN", "replaceNN")
+    ALERT_RANGE_EVALUATOR_TYPES = ("within_range", "outside_range", "within_range_included", "outside_range_included")
+    ALERT_THRESHOLD_EVALUATOR_TYPES = ("gt", "lt", "eq", "ne", "gte", "lte") + ALERT_RANGE_EVALUATOR_TYPES
+
     def __init__(self, configuration: GrafanaAPIConfigurationPolicy = None):
         self.dashboards = []
         self.folders = []
         self.datasources = []
-        self.rule_namespaces = {}
+        self.namespace: str = "default"
+        self.alert_rules: list[AlertRule] = []
+        # Seconds. 5xx retries of the alert rule and folder methods.
+        self.retry_timeout: int = 60
+        self.retry_sleep_time: int = 5
 
-        self.base_address = configuration.server_address
+        # A trailing "/" would make the request paths start with "//", which Grafana answers with 404.
+        self.base_address = configuration.server_address.rstrip("/")
         # Without the credentials, to build links.
         self.public_address = configuration.server_address.rstrip("/")
         self.token = configuration.token
@@ -45,86 +76,124 @@ class GrafanaAPI:
 
         self.replacement_engine = ReplacementEngine()
 
-    def get(self, request_path, old_style=False):
+    def get(self, request_path, old_style=False, params=None):
         """
         Execute get call
         @param request_path:
+        @param old_style: /api/ instead of /apis/
+        @param params: URL query parameters
         @return:
         """
-        request = self.create_request(request_path, old_style=old_style)
-        headers = {"Content-Type": "application/json"}
-
-        if self.token is not None:
-            headers["Authorization"] = f"Bearer {self.token}"
-
-        response = requests.get(request, headers=headers, timeout=60)
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to grafana api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
+        response = self._request("get", request_path, old_style=old_style, params=params)
         logger.info(f"Response.Raw: '{response.raw}'")
         return response.json()
 
-    def post(self, request_path, data, old_style=False):
+    def post(self, request_path, data, old_style=False, params=None):
         """
         Execute post call
         @param request_path:
         @param data:
         @param old_style: /api/ instead of /apis/
+        @param params: URL query parameters
         @return:
         """
-        request = self.create_request(request_path, old_style=old_style)
-        headers = {"Content-Type": "application/json"}
+        return self._request("post", request_path, data=data, old_style=old_style, params=params,
+                             expected=(200, 201, 202)).json()
 
-        if self.token is not None:
-            headers["Authorization"] = f"Bearer {self.token}"
-
-        response = requests.post(request, data=json.dumps(data), headers=headers, timeout=60)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to grafana api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response.json()
-
-    def put(self, request_path, data):
+    def put(self, request_path, data, params=None):
         """
         Execute post call
         @param request_path:
+        @param params: URL query parameters
         @return:
         """
-        request = self.create_request(request_path)
-        headers = {"Content-Type": "application/json"}
+        return self._request("put", request_path, data=data, params=params).json()
 
-        if self.token is not None:
-            headers["Authorization"] = f"Bearer {self.token}"
-
-        response = requests.put(request, data=json.dumps(data), headers=headers, timeout=60)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to grafana api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response.json()
-
-    def delete(self, request_path):
+    def delete(self, request_path, params=None):
         """
         Execute delete call
         @param request_path:
+        @param params: URL query parameters
         @return:
         """
-        request = self.create_request(request_path)
-        headers = {"Content-Type": "application/json"}
+        return self._request("delete", request_path, params=params, expected=(200, 202)).json()
 
+    def _request(self, method: str, request_path: str, data: Any = None, old_style: bool = False,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                 params: dict[str, Any] | None = None, expected: tuple[int, ...] = (200, 201)) -> requests.Response:
+        """
+        Send the request, raise GrafanaAPIError on an unexpected status code.
+
+        :param method: get, post, put or delete
+        :param request_path: relative path. Errors and logs get only it, the full URL may hold credentials.
+        :param data: JSON body of post and put.
+        :param old_style: /api/ instead of /apis/
+        :param params: URL query parameters, sent with requests' params.
+        :param expected: accepted status codes
+        :return:
+        """
+
+        headers = {"Content-Type": "application/json"}
         if self.token is not None:
             headers["Authorization"] = f"Bearer {self.token}"
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": 60, "params": params}
+        if method in ["post", "put"]:
+            kwargs["data"] = json.dumps(data)
+        response = getattr(requests, method)(self.create_request(request_path, old_style=old_style), **kwargs)
+        if response.status_code not in expected:
+            raise GrafanaAPIError(response.status_code, response.text, method.upper(), request_path.lstrip("/"))
+        return response
 
-        response = requests.delete(request, headers=headers, timeout=60)
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to grafana api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response.json()
+    def get_paginated_items(self, request_path: str, params: dict[str, Any] | None = None,
+                            page_size: int = 500) -> list[dict[str, Any]]:
+        """
+        All items of a Kubernetes style list: GET with limit, following metadata.continue until it is empty.
+
+        :param request_path: e.g. folder.grafana.app/v1/namespaces/default/folders
+        :param params: more URL query parameters, e.g. {"labelSelector": ...}
+        :param page_size: limit per request
+        :return: the items of all the pages
+        """
+
+        items: list[dict[str, Any]] = []
+        continue_token = None
+        while True:
+            page_params = {"limit": page_size, **(params or {})}
+            if continue_token:
+                page_params["continue"] = continue_token
+            response = self.get(request_path, params=page_params)
+            items.extend(response.get("items") or [])
+            next_continue_token = (response.get("metadata") or {}).get("continue")
+            if not next_continue_token:
+                return items
+            if next_continue_token == continue_token:
+                raise RuntimeError(f"Listing {request_path} returned the same continue token twice")
+            continue_token = next_continue_token
+
+    def _call_with_retries(self, description: str, function: Callable[[], ReturnType]) -> ReturnType:
+        """
+        Call the function, on 500, 502, 503 or 504 sleep retry_sleep_time and retry until retry_timeout seconds
+        have passed, then raise TimeoutError. Other errors (4xx too) are raised as is.
+
+        :param description: for the logs and the error, e.g. "get alert rule rule-horey-1"
+        :param function: sends the request(s)
+        :return: the function's return value
+        """
+
+        start_time = time.monotonic()
+        slept_time = 0
+        while True:
+            try:
+                return function()
+            except GrafanaAPIError as error_inst:
+                if error_inst.status_code not in self.RETRY_STATUS_CODES:
+                    raise
+                if max(time.monotonic() - start_time, slept_time) + self.retry_sleep_time > self.retry_timeout:
+                    raise TimeoutError(f"Grafana API {description} did not succeed in {self.retry_timeout} seconds, "
+                                       f"last error: {error_inst}") from error_inst
+                logger.info(f"Grafana API {description}: {error_inst.method} {error_inst.request_path} returned "
+                            f"{error_inst.status_code}, retrying in {self.retry_sleep_time} seconds")
+            time.sleep(self.retry_sleep_time)
+            slept_time += self.retry_sleep_time
 
     def provision_organisation(self, org_name):
         """
@@ -211,16 +280,6 @@ class GrafanaAPI:
         self.datasources = [DataSource(dict_src) for dict_src in ret]
         return self.datasources
 
-    def init_rule_namespaces(self):
-        """
-        Init rule namespaces (folders?) and the rules in them.
-        @return:
-        """
-        # The ruler API is served under /api/, not the Kubernetes style /apis/.
-        for name, dict_src in self.get("ruler/grafana/api/v1/rules", old_style=True).items():
-            self.rule_namespaces[name] = dict_src
-        return self.rule_namespaces
-
     def get_alert_rule_states(self):
         """
         Grafana managed alert rules evaluation state (Prometheus compatible API): rule groups with their rules,
@@ -306,6 +365,97 @@ class GrafanaAPI:
             ret["query"] = query
         ret.update(extra or {})
         return ret
+
+    @staticmethod
+    def build_alert_query_expression(datasource: dict[str, Any], query: str, ref_id: str, relative_time_from: str,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                                     relative_time_to: str = "0s", extra: dict[str, Any] | None = None,
+                                     source: bool = False) -> dict[str, Any]:
+        """
+        Alert rule data source query: spec["expressions"][ref_id]. The model is build_query's.
+
+        :param datasource: data source dict, uid and type used.
+        :param query: SQL, InfluxQL/Flux, PromQL...
+        :param ref_id:
+        :param relative_time_from: queried time range start, before now, e.g. "10m".
+        :param relative_time_to: time range end, before now, less than relative_time_from.
+        :param extra: more data source specific model fields.
+        :param source: this expression is the alert condition (non-zero - firing).
+        :return:
+        """
+
+        if AlertRule.parse_duration(relative_time_from) <= AlertRule.parse_duration(relative_time_to):
+            raise ValueError(f"Expression {ref_id}: relative_time_from {relative_time_from!r} must be greater than "
+                             f"relative_time_to {relative_time_to!r}")
+        ret = {"datasourceUID": datasource["uid"], "relativeTimeRange": {"from": relative_time_from, "to": relative_time_to},
+               "model": GrafanaAPI.build_query(datasource, query, ref_id=ref_id, extra=extra)}
+        if source:
+            ret["source"] = True
+        return ret
+
+    @staticmethod
+    def build_alert_reduce_expression(ref_id: str, expression_ref: str, reducer: str = "last",  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                                      mode: str | None = "replaceNN", replace_with_value: float = 0,
+                                      source: bool = False) -> dict[str, Any]:
+        """
+        Alert rule server side reduce expression: series of expression_ref to one number per series.
+
+        :param ref_id:
+        :param expression_ref: refId of the reduced expression.
+        :param reducer: last, mean, min, max, sum or count.
+        :param mode: None - strict, a non-number poisons the result. "dropNN" - non-numbers dropped.
+            "replaceNN" - non-numbers replaced with replace_with_value.
+        :param replace_with_value:
+        :param source: this expression is the alert condition (non-zero - firing).
+        :return:
+        """
+
+        if reducer not in GrafanaAPI.ALERT_REDUCERS:
+            raise ValueError(f"Expression {ref_id}: reducer must be one of {GrafanaAPI.ALERT_REDUCERS}, got {reducer!r}")
+        if mode not in GrafanaAPI.ALERT_REDUCE_MODES:
+            raise ValueError(f"Expression {ref_id}: mode must be one of {GrafanaAPI.ALERT_REDUCE_MODES}, got {mode!r}")
+        model: dict[str, Any] = {"type": "reduce", "expression": expression_ref, "reducer": reducer}
+        if mode is not None:
+            model["settings"] = {"mode": mode, "replaceWithValue": replace_with_value} if mode == "replaceNN" else {"mode": mode}
+        return AlertRule.build_server_side_expression(ref_id, model, source=source)
+
+    @staticmethod
+    def build_alert_math_expression(ref_id: str, expression: str, source: bool = False) -> dict[str, Any]:
+        """
+        Alert rule server side math expression.
+
+        :param ref_id:
+        :param expression: math on other expressions' results, e.g. "$B < 1 && $D > 0"
+        :param source: this expression is the alert condition (non-zero - firing).
+        :return:
+        """
+
+        return AlertRule.build_server_side_expression(ref_id, {"type": "math", "expression": expression}, source=source)
+
+    @staticmethod
+    def build_alert_threshold_expression(ref_id: str, expression_ref: str, evaluator_type: str, params: list[float],
+                                         source: bool = False) -> dict[str, Any]:
+        """
+        Alert rule server side threshold expression: 1 where expression_ref's value meets the evaluator, else 0.
+
+        :param ref_id:
+        :param expression_ref: refId of the checked expression.
+        :param evaluator_type: gt, lt, eq, ne, gte, lte - one param.
+            within_range, outside_range, within_range_included, outside_range_included - two params.
+        :param params: threshold value(s)
+        :param source: this expression is the alert condition (non-zero - firing).
+        :return:
+        """
+
+        if evaluator_type not in GrafanaAPI.ALERT_THRESHOLD_EVALUATOR_TYPES:
+            raise ValueError(f"Expression {ref_id}: evaluator_type must be one of "
+                             f"{GrafanaAPI.ALERT_THRESHOLD_EVALUATOR_TYPES}, got {evaluator_type!r}")
+        params_count = 2 if evaluator_type in GrafanaAPI.ALERT_RANGE_EVALUATOR_TYPES else 1
+        if len(params) != params_count or not all(isinstance(param, (int, float)) and not isinstance(param, bool)
+                                                  for param in params):
+            raise ValueError(f"Expression {ref_id}: evaluator {evaluator_type!r} needs {params_count} number(s), got {params!r}")
+        model = {"type": "threshold", "expression": expression_ref,
+                 "conditions": [{"evaluator": {"type": evaluator_type, "params": list(params)}}]}
+        return AlertRule.build_server_side_expression(ref_id, model, source=source)
 
     @staticmethod
     def iterate_panels(panels):
@@ -472,7 +622,7 @@ class GrafanaAPI:
         for folder in folders:
             if folder.spec["title"] == desired_dashboard.metadata["annotations"]["grafana.app/folder"]:
                 return folder.metadata["name"]
-        raise NotImplementedError("New folder creation")
+        return self.provision_folder(desired_dashboard.metadata["annotations"]["grafana.app/folder"])
 
     def create_dashboard_raw(self, dict_dashboard):
         """
@@ -503,15 +653,6 @@ class GrafanaAPI:
                 time.sleep(sleep_time)
 
         raise TimeoutError(f"Could not update dashboard: {dict_dashboard['metadata']['name']}")
-
-    def create_rule_raw(self, dict_request, namespace):
-        """
-        Create the dashboard from raw dict
-        @param dict_dashboard:
-        @return: None
-        """
-        self.post(f"ruler/grafana/api/v1/rules/{namespace}", dict_request)
-        logger.info(f"Created Alerts '{'a'}'")
 
     def provision_datasource(self, datasource: DataSource):
         """
@@ -556,10 +697,293 @@ class GrafanaAPI:
 
     def init_folders(self) -> list[Folder]:
         """
-        Init dashboards
+        Init folders, all the pages.
         @return:
         """
 
-        ret = self.get("folder.grafana.app/v1beta1/namespaces/default/folders")
-        self.folders = [Folder(dict_src) for dict_src in ret["items"]]
+        self.folders = [Folder(dict_src) for dict_src in self.get_paginated_items(self._folders_path())]
         return self.folders
+
+    def _folders_path(self, name: str | None = None) -> str:
+        """
+        Relative folders path, or the folder's path. The name goes into the path, so it is validated.
+
+        :param name: folder uid (metadata.name)
+        :return:
+        """
+
+        if name is not None:
+            GrafanaObject.validate_uid(name, "folder uid")
+        return f"{Folder.API_VERSION}/namespaces/{self.namespace}/folders" + (f"/{name}" if name else "")
+
+    def _alert_rules_path(self, name: str | None = None) -> str:
+        """
+        Relative alert rules path, or the rule's path. The name goes into the path, so it is validated.
+
+        :param name: rule uid (metadata.name)
+        :return:
+        """
+
+        if name is not None:
+            GrafanaObject.validate_uid(name, "alert rule name")
+        return f"{AlertRule.API_VERSION}/namespaces/{self.namespace}/alertrules" + (f"/{name}" if name else "")
+
+    def init_alert_rules(self, folder_uid: str | None = None, group: str | None = None) -> list[AlertRule]:
+        """
+        Init alert rules, optionally of one folder and/or group. The server side labelSelector is checked again
+        client side: a server ignoring the selector never widens the result.
+
+        :param folder_uid:
+        :param group:
+        :return:
+        """
+
+        selectors = []
+        for key, value, description in [(AlertRule.FOLDER_LABEL_KEY, folder_uid, "folder_uid"),
+                                        (AlertRule.GROUP_LABEL_KEY, group, "group")]:
+            if value is not None:
+                AlertRule.validate_label_value(value, description)
+                selectors.append(f"{key}={value}")
+        params = {"labelSelector": ",".join(selectors)} if selectors else None
+        items = self._call_with_retries("list alert rules",
+                                        lambda: self.get_paginated_items(self._alert_rules_path(), params=params))
+        self.alert_rules = [rule for rule in (AlertRule(dict_src) for dict_src in items)
+                            if (folder_uid is None or rule.folder_uid == folder_uid) and (group is None or rule.group == group)]
+        return self.alert_rules
+
+    def get_alert_rule_raw(self, name: str) -> dict[str, Any] | None:
+        """
+        Alert rule by name (uid).
+
+        :param name:
+        :return: None if the rule does not exist.
+        """
+
+        path = self._alert_rules_path(name)
+        try:
+            return self._call_with_retries(f"get alert rule {name}", lambda: self.get(path))
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 404:
+                return None
+            raise
+
+    def create_alert_rule_raw(self, dict_request: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+        """
+        Create alert rule from raw dict.
+
+        :param dict_request: AlertRule.generate_create_request()
+        :param dry_run: the server validates the request but stores nothing.
+        :return: the created rule
+        """
+
+        name, title = (dict_request.get("metadata") or {}).get("name"), (dict_request.get("spec") or {}).get("title")
+        params = {"dryRun": "All"} if dry_run else None
+        response = self._call_with_retries(f"create alert rule {name}",
+                                           lambda: self.post(self._alert_rules_path(), dict_request, params=params))
+        logger.info(f"{'Dry run: would create' if dry_run else 'Created'} alert rule '{name}' '{title}'")
+        return response
+
+    def update_alert_rule_raw(self, dict_request: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+        """
+        Replace alert rule from raw dict.
+
+        :param dict_request: AlertRule.generate_update_request(), carries metadata.resourceVersion.
+        :param dry_run: the server validates the request but stores nothing.
+        :return: the updated rule
+        """
+
+        metadata = dict_request.get("metadata") or {}
+        name = metadata.get("name")
+        if not metadata.get("resourceVersion"):
+            raise ValueError(f"Alert rule '{name}' update request must carry metadata.resourceVersion")
+        path = self._alert_rules_path(name)
+        params = {"dryRun": "All"} if dry_run else None
+        response = self._call_with_retries(f"update alert rule {name}", lambda: self.put(path, dict_request, params=params))
+        logger.info(f"{'Dry run: would update' if dry_run else 'Updated'} alert rule '{name}' "
+                    f"'{(dict_request.get('spec') or {}).get('title')}'")
+        return response
+
+    def delete_alert_rule(self, name: str, dry_run: bool = False) -> bool:
+        """
+        Delete alert rule.
+
+        :param name:
+        :param dry_run: the server validates the request but deletes nothing.
+        :return: False if the rule did not exist.
+        """
+
+        path = self._alert_rules_path(name)
+        params = {"dryRun": "All"} if dry_run else None
+        try:
+            self._call_with_retries(f"delete alert rule {name}", lambda: self.delete(path, params=params))
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+            logger.info(f"Alert rule '{name}' does not exist, nothing to delete")
+            return False
+        logger.info(f"{'Dry run: would delete' if dry_run else 'Deleted'} alert rule '{name}'")
+        return True
+
+    def provision_alert_rule(self, desired: AlertRule, dry_run: bool = False) -> str:
+        """
+        Idempotent create or update of one alert rule by its name. A 409 Conflict (changed concurrently) is retried
+        after re-reading the rule, ALERT_RULE_WRITE_ATTEMPTS attempts in total.
+
+        :param desired: validated first. Updated from the server response, unless dry run.
+        :param dry_run: the server validates the writes but stores nothing.
+        :return: "created", "updated" or "unchanged"
+        """
+
+        desired.validate()
+        attempt = 1
+        while True:
+            try:
+                return self._provision_alert_rule_attempt(desired, dry_run)
+            except GrafanaAPIError as error_inst:
+                if error_inst.status_code != 409 or attempt >= self.ALERT_RULE_WRITE_ATTEMPTS:
+                    raise
+            attempt += 1
+            logger.info(f"Alert rule '{desired.name}' changed concurrently (409 Conflict), re-reading it. "
+                        f"Attempt {attempt}/{self.ALERT_RULE_WRITE_ATTEMPTS}")
+
+    def _provision_alert_rule_attempt(self, desired: AlertRule, dry_run: bool) -> str:
+        """
+        Read the rule, create it if missing, update it if different.
+
+        :param desired:
+        :param dry_run:
+        :return: "created", "updated" or "unchanged"
+        """
+
+        current_dict = self.get_alert_rule_raw(desired.name)
+        if current_dict is None:
+            response = self.create_alert_rule_raw(desired.generate_create_request(), dry_run=dry_run)
+            if not dry_run:
+                desired.update_from_raw_response(response)
+            return "created"
+
+        current = AlertRule(current_dict)
+        differences = desired.get_differences(current)
+        if not differences:
+            logger.info(f"Alert rule '{desired.name}' is unchanged")
+            desired.update_from_raw_response(current_dict)
+            return "unchanged"
+
+        if (current.folder_uid, current.group) != (desired.folder_uid, desired.group):
+            logger.info(f"Moving rule {desired.name} from folder/group {current.folder_uid}/{current.group} to "
+                        f"{desired.folder_uid}/{desired.group}")
+        logger.info(f"Alert rule '{desired.name}' differs in: {', '.join(differences)}")
+        response = self.update_alert_rule_raw(desired.generate_update_request(current), dry_run=dry_run)
+        if not dry_run:
+            desired.update_from_raw_response(response)
+        return "updated"
+
+    def provision_alert_rules(self, desired_rules: list[AlertRule], folder_uid: str, group: str,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                              delete_stale: bool = True, dry_run: bool = False) -> dict[str, list[str]]:
+        """
+        Reconcile all the rules of one folder and group: the group is the ownership boundary, only its rules are
+        created, updated or deleted. The folder must exist (provision_folder), the contact points too.
+
+        :param desired_rules: the complete set, the group index follows the list order. Folder and group are set here.
+            Empty with delete_stale - delete the whole group.
+        :param folder_uid:
+        :param group: the group's rules have the same trigger.interval.
+        :param delete_stale: delete the group's rules missing in desired_rules.
+        :param dry_run: the server validates the writes but stores nothing.
+        :return: {"created": [names], "updated": [...], "unchanged": [...], "deleted": [...]}
+        """
+
+        AlertRule.validate_label_value(folder_uid, "folder_uid", allow_empty=False)
+        AlertRule.validate_label_value(group, "group", allow_empty=False)
+        if not desired_rules and not delete_stale:
+            raise ValueError("desired_rules is empty: pass delete_stale=True to delete the whole group")
+        AlertRule.validate_group_rules(desired_rules)
+        for index, rule in enumerate(desired_rules):
+            rule.set_folder_uid(folder_uid)
+            rule.set_group(group, index)
+            rule.validate()
+
+        current_rules = self.init_alert_rules(folder_uid=folder_uid, group=group)
+        self._check_alert_rules_ownership(desired_rules, current_rules, folder_uid, group)
+
+        ret: dict[str, list[str]] = {"created": [], "updated": [], "unchanged": [], "deleted": []}
+        for rule in desired_rules:
+            ret[self.provision_alert_rule(rule, dry_run=dry_run)].append(rule.name)
+
+        if delete_stale:
+            desired_names = {rule.name for rule in desired_rules}
+            stale_rules = [rule for rule in current_rules if rule.name not in desired_names]
+            if not desired_rules:
+                logger.warning(f"No desired alert rules for folder={folder_uid} group={group}: deleting all "
+                               f"{len(stale_rules)} rules of the group")
+            for rule in stale_rules:
+                # Checked again just before the call: never delete a rule of another folder or group.
+                if (rule.folder_uid, rule.group) != (folder_uid, group):
+                    logger.warning(f"Not deleting alert rule '{rule.name}': it is in folder/group "
+                                   f"{rule.folder_uid}/{rule.group}, not in {folder_uid}/{group}")
+                elif self.delete_alert_rule(rule.name, dry_run=dry_run):
+                    ret["deleted"].append(rule.name)
+
+        logger.info(f"Provisioned alert rules folder={folder_uid} group={group}: "
+                    f"{' '.join(f'{key}={len(names)}' for key, names in ret.items())}")
+        return ret
+
+    def _check_alert_rules_ownership(self, desired_rules: list[AlertRule], current_rules: list[AlertRule],
+                                     folder_uid: str, group: str) -> None:
+        """
+        Never take over a rule of another folder or group, ungrouped included: raise before any write.
+
+        :param desired_rules:
+        :param current_rules: the folder's group's rules
+        :param folder_uid:
+        :param group:
+        :return:
+        """
+
+        owned_names = {rule.name for rule in current_rules}
+        for rule in desired_rules:
+            current_dict = None if rule.name in owned_names else self.get_alert_rule_raw(rule.name)
+            current = AlertRule(current_dict) if current_dict is not None else None
+            if current is not None and (current.folder_uid, current.group) != (folder_uid, group):
+                raise RuntimeError(f"Alert rule '{rule.name}' exists in folder '{current.folder_uid}' group "
+                                   f"'{current.group}', not in folder '{folder_uid}' group '{group}': not taking it over")
+
+    def provision_folder(self, title: str, uid: str | None = None, parent_uid: str | None = None,
+                         description: str | None = None) -> str:
+        """
+        Find the folder by title and parent, create it if missing. Existing folders are never renamed or moved.
+
+        :param title:
+        :param uid: uid for a new folder. Default: generated from the title.
+        :param parent_uid: None - top level folder.
+        :param description: for a new folder.
+        :return: folder uid
+        """
+
+        matches = [folder for folder in self._call_with_retries("list folders", self.init_folders)
+                   if folder.title == title and folder.parent_uid == (parent_uid or None)]
+        if len(matches) > 1:
+            raise RuntimeError(f"Found {len(matches)} folders titled '{title}' in parent '{parent_uid}': "
+                               f"{[folder.metadata['name'] for folder in matches]}")
+        if matches:
+            if uid is not None and uid != matches[0].metadata["name"]:
+                logger.warning(f"Folder '{title}' exists with uid '{matches[0].metadata['name']}', not '{uid}'")
+            return matches[0].metadata["name"]
+
+        uid = uid or GrafanaObject.generate_uid(title)
+        path = self._folders_path(uid)
+        try:
+            existing = Folder(self._call_with_retries(f"get folder {uid}", lambda: self.get(path)))
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+        else:
+            if existing.title != title or existing.parent_uid != (parent_uid or None):
+                raise RuntimeError(f"Folder uid '{uid}' is used by folder '{existing.title}' in parent "
+                                   f"'{existing.parent_uid}', can not create folder '{title}' in parent '{parent_uid}'")
+            return uid
+
+        request = Folder.new(title, uid, parent_uid=parent_uid, description=description).generate_create_request()
+        self._call_with_retries(f"create folder {uid}", lambda: self.post(self._folders_path(), request))
+        logger.info(f"Created folder '{title}' uid '{uid}'")
+        return uid

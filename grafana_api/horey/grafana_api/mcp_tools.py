@@ -4,6 +4,7 @@ MCP tools of horey.grafana_api. Loaded by horey.mcp, see mcp/README.md.
 
 from typing import TYPE_CHECKING, Any
 
+from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.grafana_api_configuration_policy import GrafanaAPIConfigurationPolicy
 
@@ -93,6 +94,28 @@ def summarize_dashboard(dashboard: dict[str, Any], meta: dict[str, Any], url: st
             "variables": variables, "panels": panels}
 
 
+def summarize_alert_rule(rule: AlertRule) -> dict[str, Any]:
+    """
+    Alert rule to a compact view: identity, folder, group, evaluation settings and the expressions.
+
+    :param rule:
+    :return:
+    """
+
+    spec = rule.spec or {}
+    return {"uid": rule.name, "title": rule.title, "folder_uid": rule.folder_uid, "group": rule.group,
+            "group_index": rule.group_index, "paused": bool(spec.get("paused")),
+            "interval": (spec.get("trigger") or {}).get("interval"), "for": spec.get("for"),
+            "no_data_state": spec.get("noDataState"), "exec_err_state": spec.get("execErrState"),
+            "labels": spec.get("labels") or {}, "annotations": spec.get("annotations") or {},
+            "notification_settings": spec.get("notificationSettings"),
+            "expressions": {ref_id: {"datasource_uid": expression.get("datasourceUID"),
+                                     "source": bool(expression.get("source")),
+                                     "relative_time_range": expression.get("relativeTimeRange"),
+                                     "model": expression.get("model")}
+                            for ref_id, expression in (spec.get("expressions") or {}).items()}}
+
+
 def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     """
     Register the tools.
@@ -123,20 +146,30 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
                 for datasource in grafana_api(configuration_name).init_datasources()]
 
     @registry.tool(read_only=True)
-    def list_alert_rules(configuration_name: str | None = None) -> dict[str, list[dict[str, Any]]]:
-        """List the Grafana managed alert rules per folder: group name, rule title, uid, paused."""
-        api = grafana_api(configuration_name)
-        api.init_rule_namespaces()
-        ret = {}
-        for namespace, groups in api.rule_namespaces.items():
-            rules = []
-            for group in groups:
-                for rule in group.get("rules", []):
-                    alert = rule.get("grafana_alert") or {}
-                    rules.append({"group": group.get("name"), "title": alert.get("title"), "uid": alert.get("uid"),
-                                  "paused": alert.get("is_paused")})
-            ret[namespace] = rules
+    def list_alert_rules(folder_uid: str = "", group: str = "",
+                         configuration_name: str | None = None) -> dict[str, list[dict[str, Any]]]:
+        """
+        List the Grafana managed alert rules per folder uid: group name, rule title, uid, paused.
+        Optional exact match filters: folder_uid (get the uids with list_folders) and group name. Empty - all.
+        """
+        ret: dict[str, list[dict[str, Any]]] = {}
+        for rule in grafana_api(configuration_name).init_alert_rules(folder_uid or None, group or None):
+            ret.setdefault(rule.folder_uid or "", []).append({"group": rule.group, "title": rule.title, "uid": rule.name,
+                                                              "paused": bool((rule.spec or {}).get("paused"))})
         return ret
+
+    @registry.tool(read_only=True)
+    def get_alert_rule(uid: str, configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Get a Grafana managed alert rule by uid: title, folder, group, evaluation interval, pending period ("for"),
+        no data and error states, labels, annotations, notification settings and the expressions (data source
+        queries with their relative time ranges and server side expressions; source=true is the alert condition).
+        Get the uids with list_alert_rules.
+        """
+        dict_src = grafana_api(configuration_name).get_alert_rule_raw(uid)
+        if dict_src is None:
+            raise ValueError(f"Alert rule not found: {uid}")
+        return summarize_alert_rule(AlertRule(dict_src))
 
     @registry.tool(read_only=True)
     def get_dashboard(uid: str, raw: bool = False, configuration_name: str | None = None) -> dict[str, Any]:

@@ -4,12 +4,13 @@ build-backend = "uv_build"
 
 [project]
 name = "horey.grafana_api"
-version = "1.0.5"
+version = "1.0.6"
 description = "Horey grafana_api package"
 readme = "README.md"
 license-files = ["LICENSE"]
 authors = [{ name = "Horey", email = "user-horey@horey.com" }]
 dependencies = [
+    "horey.common_utils>=1.0.0",
     "horey.configuration_policy>=1.0.0",
     "horey.h_logger>=1.0.0",
     "horey.replacement_engine>=1.0.0",

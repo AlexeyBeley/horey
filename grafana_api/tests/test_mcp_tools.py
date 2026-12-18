@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.mcp_tools import register_mcp_tools
@@ -46,6 +47,34 @@ FRAME_RESPONSE = {"results": {"A": {"frames": [{
                                           {"name": "await", "type": "number", "labels": {"host": "host-horey-1"}}]},
     "data": {"values": [[1000, 2000, 3000], [5.0, 30.0, 10.0]]}}]}}}
 
+ALERT_RULES_PATH = "/apis/rules.alerting.grafana.app/v1beta1/namespaces/default/alertrules"
+
+ALERT_RULE = {
+    "apiVersion": "rules.alerting.grafana.app/v1beta1", "kind": "AlertRule",
+    "metadata": {"name": "rule-horey-1", "uid": "uid-horey-1", "resourceVersion": "42",
+                 "annotations": {"grafana.app/folder": "folder-horey", "grafana.com/provenance": "api"},
+                 "labels": {"grafana.app/folder": "folder-horey", "grafana.com/group": "group-horey",
+                            "grafana.com/group-index": "0"}},
+    "spec": {"title": "Disk latency", "trigger": {"interval": "5m"}, "for": "0s", "noDataState": "Ok",
+             "execErrState": "Error", "labels": {"severity": "critical"},
+             "annotations": {"summary": "Disk latency on host-horey-1"},
+             "notificationSettings": {"type": "SimplifiedRouting", "receiver": "contact-point-horey"},
+             "expressions": {
+                 "A": {"datasourceUID": "ds-horey", "relativeTimeRange": {"from": "10m", "to": "0s"},
+                       "model": {"refId": "A", "query": 'SELECT mean("await") FROM "disk" WHERE $timeFilter'}},
+                 "B": {"datasourceUID": "__expr__", "source": True,
+                       "model": {"refId": "B", "type": "threshold", "expression": "A",
+                                 "conditions": [{"evaluator": {"type": "gt", "params": [20]}}]}}}},
+    "status": {"health": "ok"}}
+
+ALERT_RULE_UNGROUPED = {
+    "apiVersion": "rules.alerting.grafana.app/v1beta1", "kind": "AlertRule",
+    "metadata": {"name": "rule-horey-2", "annotations": {"grafana.app/folder": "folder-horey-2"},
+                 "labels": {"grafana.app/folder": "folder-horey-2"}},
+    "spec": {"title": "CPU", "paused": True, "trigger": {"interval": "1m"}, "noDataState": "NoData",
+             "execErrState": "Error", "expressions": {"A": {"datasourceUID": "__expr__", "source": True,
+                                                            "model": {"refId": "A", "type": "math", "expression": "1 == 0"}}}}}
+
 
 def response(payload: Any, status_code: int = 200) -> MagicMock:
     ret = MagicMock()
@@ -57,9 +86,10 @@ def response(payload: Any, status_code: int = 200) -> MagicMock:
 
 @pytest.fixture(name="http")
 def fixture_http(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    http = {"get": {}, "posts": []}
+    http = {"get": {}, "gets": [], "posts": []}
 
-    def get(url, **_):
+    def get(url, params=None, **_):
+        http["gets"].append((url, params))
         for suffix, payload in http["get"].items():
             if url.endswith(suffix):
                 return response(payload)
@@ -95,15 +125,57 @@ def call(mcp_server: MCPServer, tool_name: str, **arguments: Any) -> Any:
 def test_tools_registered(mcp_server: MCPServer) -> None:
     names = {tool.name for tool in asyncio.run(mcp_server.list_tools())}
     assert {"grafana_api_get_dashboard", "grafana_api_query_datasource", "grafana_api_get_panel_data",
-            "grafana_api_list_alert_states", "grafana_api_get_dashboard_url"} <= names
+            "grafana_api_list_alert_states", "grafana_api_get_dashboard_url", "grafana_api_list_alert_rules",
+            "grafana_api_get_alert_rule"} <= names
 
 
 @pytest.mark.unit
-def test_list_alert_rules_uses_api_path(mcp_server: MCPServer, http: dict[str, Any]) -> None:
-    http["get"]["/api/ruler/grafana/api/v1/rules"] = {"folder-horey": [{"name": "group-horey", "rules": [
-        {"grafana_alert": {"title": "Disk latency", "uid": "rule-horey", "is_paused": False}}]}]}
+def test_list_alert_rules(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    http["get"][ALERT_RULES_PATH] = {"apiVersion": "rules.alerting.grafana.app/v1beta1", "kind": "AlertRuleList",
+                                     "metadata": {}, "items": [ALERT_RULE, ALERT_RULE_UNGROUPED]}
     assert call(mcp_server, "list_alert_rules") == {
-        "folder-horey": [{"group": "group-horey", "title": "Disk latency", "uid": "rule-horey", "paused": False}]}
+        "folder-horey": [{"group": "group-horey", "title": "Disk latency", "uid": "rule-horey-1", "paused": False}],
+        "folder-horey-2": [{"group": None, "title": "CPU", "uid": "rule-horey-2", "paused": True}]}
+    assert http["gets"] == [(f"{URL}{ALERT_RULES_PATH}", {"limit": 500})]
+
+
+@pytest.mark.unit
+def test_list_alert_rules_filters(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    # The mocked server ignores the selector: the result is filtered client side too.
+    http["get"][ALERT_RULES_PATH] = {"kind": "AlertRuleList", "metadata": {}, "items": [ALERT_RULE, ALERT_RULE_UNGROUPED]}
+    assert call(mcp_server, "list_alert_rules", folder_uid="folder-horey", group="group-horey") == {
+        "folder-horey": [{"group": "group-horey", "title": "Disk latency", "uid": "rule-horey-1", "paused": False}]}
+    assert call(mcp_server, "list_alert_rules", folder_uid="folder-horey-2") == {
+        "folder-horey-2": [{"group": None, "title": "CPU", "uid": "rule-horey-2", "paused": True}]}
+    assert call(mcp_server, "list_alert_rules", group="group-horey-other") == {}
+    assert [params for _, params in http["gets"]] == [
+        {"limit": 500, "labelSelector": "grafana.app/folder=folder-horey,grafana.com/group=group-horey"},
+        {"limit": 500, "labelSelector": "grafana.app/folder=folder-horey-2"},
+        {"limit": 500, "labelSelector": "grafana.com/group=group-horey-other"}]
+
+
+@pytest.mark.unit
+def test_get_alert_rule(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    http["get"][f"{ALERT_RULES_PATH}/rule-horey-1"] = ALERT_RULE
+    assert call(mcp_server, "get_alert_rule", uid="rule-horey-1") == {
+        "uid": "rule-horey-1", "title": "Disk latency", "folder_uid": "folder-horey", "group": "group-horey",
+        "group_index": 0, "paused": False, "interval": "5m", "for": "0s", "no_data_state": "Ok",
+        "exec_err_state": "Error", "labels": {"severity": "critical"},
+        "annotations": {"summary": "Disk latency on host-horey-1"},
+        "notification_settings": {"type": "SimplifiedRouting", "receiver": "contact-point-horey"},
+        "expressions": {
+            "A": {"datasource_uid": "ds-horey", "source": False, "relative_time_range": {"from": "10m", "to": "0s"},
+                  "model": {"refId": "A", "query": 'SELECT mean("await") FROM "disk" WHERE $timeFilter'}},
+            "B": {"datasource_uid": "__expr__", "source": True, "relative_time_range": None,
+                  "model": {"refId": "B", "type": "threshold", "expression": "A",
+                            "conditions": [{"evaluator": {"type": "gt", "params": [20]}}]}}}}
+
+
+@pytest.mark.unit
+def test_get_alert_rule_not_found(mcp_server: MCPServer, http: dict[str, Any]) -> None:
+    with pytest.raises(ToolError, match="Alert rule not found: rule-horey-missing"):
+        asyncio.run(mcp_server.call_tool("grafana_api_get_alert_rule", {"uid": "rule-horey-missing"}))
+    assert http["gets"][0][0] == f"{URL}{ALERT_RULES_PATH}/rule-horey-missing"
 
 
 @pytest.mark.unit

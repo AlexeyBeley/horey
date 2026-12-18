@@ -5,6 +5,7 @@ import os
 import json
 import pytest
 
+from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.grafana_api_configuration_policy import (
     GrafanaAPIConfigurationPolicy,
@@ -19,7 +20,6 @@ cache_dir = os.path.join(ignore_dir_path, "grafana_api_cache")
 os.makedirs(cache_dir, exist_ok=True)
 dashboards_cache_file = os.path.join(cache_dir, "dashboards.json")
 folders_cache_file = os.path.join(cache_dir, "folders.json")
-rules_cache_file = os.path.join(cache_dir, "rules.json")
 dashboards_datasource_file = os.path.join(cache_dir, "datasources.json")
 
 configuration = GrafanaAPIConfigurationPolicy()
@@ -161,16 +161,6 @@ def test_create_dashboard_raw(grafana_api):
 
 
 @pytest.mark.skip(reason="Can not test")
-def test_create_rule_raw(grafana_api):
-    request = {}
-    # with open(os.path.join(cache_dir, "dashboards.json"), encoding="utf-8") as file_handler:
-    #    pass
-
-    namespace = "critical_alerts"
-    grafana_api.create_rule_raw(request, namespace)
-
-
-@pytest.mark.skip(reason="Can not test")
 def test_create_dashboard_generated_raw(grafana_api):
     """
     Test dashboard creation from generated parts.
@@ -245,17 +235,6 @@ def test_provision_datasource(grafana_api):
     dashboard = Dashboard({})
     dashboard.title = "test dashboard1"
     grafana_api.provision_datasource(dashboard)
-
-
-@pytest.mark.skip(reason="Can not test")
-def test_init_rule_namespaces(grafana_api):
-    """
-    Namespace and rules initiation
-    @return:
-    """
-    grafana_api.init_rule_namespaces()
-    with open(rules_cache_file, "w", encoding="UTF-8") as file_handler:
-        json.dump(grafana_api.rule_namespaces, file_handler, indent=4)
 
 
 @pytest.mark.unit
@@ -472,3 +451,67 @@ def test_init_datasources(grafana_api):
 
     assert grafana_api.init_datasources()
     assert isinstance(grafana_api.datasources, list)
+
+
+# Live alert rule tests: a test folder and group on a non production Grafana (latest), see README.
+LIVE_FOLDER_TITLE = "Folder Horey Alert Rules Test"
+LIVE_GROUP = "group-horey"
+LIVE_RULE_NAME = "rule-horey-1"
+
+
+def generate_live_alert_rule(title="Rule Horey 1"):
+    """
+    Portable rule: its only expression is math, no data source and no contact point needed. Never fires.
+
+    @param title:
+    @return:
+    """
+
+    return AlertRule({"metadata": {"name": LIVE_RULE_NAME},
+                      "spec": {"title": title, "trigger": {"interval": "1m"}, "noDataState": "Ok",
+                               "execErrState": "Error",
+                               "expressions": {"A": GrafanaAPI.build_alert_math_expression("A", "1 == 0", source=True)}}})
+
+
+@pytest.mark.skip(reason="Requires a live Grafana (latest), see README")
+def test_provision_folder_live(grafana_api):
+    """
+    Test folder: created once, found afterwards.
+
+    @return:
+    """
+
+    folder_uid = grafana_api.provision_folder(LIVE_FOLDER_TITLE)
+    assert grafana_api.provision_folder(LIVE_FOLDER_TITLE) == folder_uid
+
+
+@pytest.mark.skip(reason="Requires a live Grafana (latest), see README")
+def test_provision_alert_rules_live(grafana_api):
+    """
+    Create, re-run unchanged, update the title, delete with an empty list.
+
+    @return:
+    """
+
+    folder_uid = grafana_api.provision_folder(LIVE_FOLDER_TITLE)
+    assert grafana_api.provision_alert_rules([generate_live_alert_rule()], folder_uid, LIVE_GROUP)["created"] == [LIVE_RULE_NAME]
+    assert grafana_api.provision_alert_rules([generate_live_alert_rule()], folder_uid, LIVE_GROUP)["unchanged"] == [LIVE_RULE_NAME]
+    assert grafana_api.provision_alert_rules([generate_live_alert_rule("Rule Horey 1 renamed")], folder_uid,
+                                             LIVE_GROUP)["updated"] == [LIVE_RULE_NAME]
+    assert grafana_api.provision_alert_rules([], folder_uid, LIVE_GROUP)["deleted"] == [LIVE_RULE_NAME]
+    assert grafana_api.get_alert_rule_raw(LIVE_RULE_NAME) is None
+
+
+@pytest.mark.skip(reason="Requires a live Grafana (latest), see README")
+def test_provision_alert_rules_dry_run_live(grafana_api):
+    """
+    Dry run: validated by the server, nothing written.
+
+    @return:
+    """
+
+    folder_uid = grafana_api.provision_folder(LIVE_FOLDER_TITLE)
+    assert grafana_api.provision_alert_rules([generate_live_alert_rule()], folder_uid, LIVE_GROUP,
+                                             dry_run=True)["created"] == [LIVE_RULE_NAME]
+    assert grafana_api.get_alert_rule_raw(LIVE_RULE_NAME) is None
+    assert not grafana_api.init_alert_rules(folder_uid=folder_uid, group=LIVE_GROUP)
