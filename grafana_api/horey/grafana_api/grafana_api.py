@@ -20,7 +20,10 @@ from horey.grafana_api.data_source import DataSource
 
 from horey.grafana_api.folder import Folder
 from horey.grafana_api.grafana_object import GrafanaObject
+from horey.grafana_api.notification_policy import NotificationPolicyTree
 from horey.grafana_api.receiver import Receiver
+from horey.grafana_api.template_variables import ALL_VALUE, TemplateVariables, datasource_kind, parse_custom_query
+from horey.grafana_api.time_utils import check_time_range, parse_time, to_iso, to_query_time
 from horey.replacement_engine.replacement_engine import ReplacementEngine
 
 logger = get_logger()
@@ -56,6 +59,13 @@ class GrafanaAPI:
     SNS_TOPIC_ARN_REGEX = re.compile(r"^arn:(aws|aws-cn|aws-us-gov):sns:([a-z0-9-]+):(\d{12}):([A-Za-z0-9_-]{1,256}(\.fifo)?)$",
                                      re.ASCII)
     IAM_ROLE_ARN_REGEX = re.compile(r"^arn:(aws|aws-cn|aws-us-gov):iam::\d{12}:role/[\w+=,.@/-]+$", re.ASCII)
+    EXPRESSION_DATASOURCE = {"uid": "__expr__", "type": "__expr__", "name": "Expression"}
+    EXPRESSION_TYPES = ("math", "reduce", "resample", "threshold", "classic_conditions", "sql")
+    CLOUDWATCH_STATISTICS = ("Average", "Maximum", "Minimum", "Sum", "SampleCount")
+    # The default notification policy tree of the RoutingTree resource.
+    ROUTING_TREE_NAME = "user-defined"
+    # How /api/v1/provisioning/contact-points returns secure settings.
+    PROVISIONING_SECRET_VALUE = "[REDACTED]"
 
     def __init__(self, configuration: GrafanaAPIConfigurationPolicy = None):
         self.dashboards = []
@@ -332,18 +342,54 @@ class GrafanaAPI:
 
         return self.get(f"datasources/uid/{uid}", old_style=True)
 
-    def query_datasources(self, queries, time_from="now-1h", time_to="now"):
+    def query_datasources(self, queries, time_from="now-1h", time_to="now", allow_partial=False):
         """
         Run queries through the data source backends: POST /api/ds/query.
 
         @param queries: query dicts, each with refId and datasource {"uid": ...} and the data source specific fields.
-        @param time_from: epoch ms or relative, e.g. "now-6h".
+            Server side expressions: build_expression_query.
+        @param time_from: relative ("now-6h", Grafana's own syntax), epoch ms or ISO 8601, see time_utils.
         @param time_to:
+        @param allow_partial: when some queries fail Grafana answers an error status (400, or 207) with the results of
+            every refId: return that body, the failed refIds carry "error", instead of raising.
         @return: {"results": {refId: {"frames": [...], "error": ...}}}
         """
 
-        return self.post("ds/query", {"queries": queries, "from": str(time_from), "to": str(time_to)},
-                         old_style=True)
+        body = {"queries": queries, "from": to_query_time(time_from), "to": to_query_time(time_to)}
+        try:
+            return self.post("ds/query", body, old_style=True)
+        except GrafanaAPIError as error_inst:
+            payload = self.error_payload(error_inst) if allow_partial else {}
+            if isinstance(payload.get("results"), dict):
+                return payload
+            raise
+
+    @staticmethod
+    def error_payload(error_inst: GrafanaAPIError) -> dict[str, Any]:
+        """
+        The JSON body of an error response.
+
+        :param error_inst:
+        :return: {} when it is not a JSON object
+        """
+
+        try:
+            payload = json.loads(error_inst.response_text)
+        except (TypeError, ValueError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    @staticmethod
+    def error_message(error_inst: GrafanaAPIError) -> str:
+        """
+        The message of an error response: its JSON "message" or "error", else the text, cut to 500 characters.
+
+        :param error_inst:
+        :return:
+        """
+
+        payload = GrafanaAPI.error_payload(error_inst)
+        return str(payload.get("message") or payload.get("error") or error_inst.response_text)[:500]
 
     @staticmethod
     def build_query(datasource, query, ref_id="A", extra=None):
@@ -536,67 +582,40 @@ class GrafanaAPI:
     @staticmethod
     def get_variable_values(dashboard, overrides=None):
         """
-        Template variables values: the dashboard's current values, overridden by the given ones.
+        Template variables values: the dashboard's current values, overridden by the given ones. $__all is the
+        variable's allValue, a custom variable's options, or the saved options. A query variable at $__all without saved
+        options raises ValueError: its values come from its data source, see get_variable_options and
+        get_panel_data_details (TemplateVariables with a resolver).
 
         @param dashboard: dashboard JSON model.
         @param overrides: {name: value or [values]}
         @return: {name: value or [values]}
         """
 
-        ret = {}
-        for variable in (dashboard.get("templating") or {}).get("list", []):
-            current = (variable.get("current") or {}).get("value")
-            if current in ["$__all", ["$__all"]]:
-                current = variable.get("allValue") or [option.get("value") for option in variable.get("options", [])
-                                                       if option.get("value") != "$__all"]
-            ret[variable["name"]] = current
-        ret.update(overrides or {})
-        return ret
+        return TemplateVariables(dashboard, overrides).values()
 
     @staticmethod
     def interpolate(text, variables, sql=False):
         """
         Replace $name, ${name}, ${name:format} and [[name]] with the values. Grafana's own $__ macros are kept,
-        the data source backend expands them.
+        the data source backend expands them. Format modifiers as in Grafana (csv, pipe, regex, singlequote,
+        doublequote, sqlstring, json, raw, text, queryparam), see TemplateVariables, which also formats for CloudWatch.
 
         @param text: string, or dict/list - interpolated recursively.
         @param variables: {name: value or [values]}
-        @param sql: multi values formatted as 'a','b' instead of the regex (a|b).
+        @param sql: multi values formatted as 'a','b' (quotes escaped) instead of the escaped regex (a|b).
         @return:
         """
 
-        if isinstance(text, dict):
-            return {key: GrafanaAPI.interpolate(value, variables, sql=sql) for key, value in text.items()}
-        if isinstance(text, list):
-            return [GrafanaAPI.interpolate(value, variables, sql=sql) for value in text]
-        if not isinstance(text, str):
-            return text
-
-        def format_value(value):
-            if not isinstance(value, list):
-                return str(value)
-            if len(value) == 1:
-                return str(value[0])
-            if sql:
-                return ",".join(f"'{item}'" for item in value)
-            return "(" + "|".join(str(item) for item in value) + ")"
-
-        for name in sorted(variables, key=len, reverse=True):
-            if name.startswith("__"):
-                continue
-            value = format_value(variables[name])
-            text = re.sub(r"\$\{" + re.escape(name) + r"(:[^}]*)?\}", lambda _, value=value: value, text)
-            text = text.replace(f"[[{name}]]", value)
-            text = re.sub(r"\$" + re.escape(name) + r"\b", lambda _, value=value: value, text)
-        return text
+        return TemplateVariables(overrides=variables).interpolate(text, "sql" if sql else "influxdb")
 
     def resolve_datasource(self, datasource_ref, variables):
         """
         Data source dict from a panel/target reference: {"uid": ..., "type": ...}, a uid or name string,
-        or a template variable ("${DS}").
+        or a template variable ("${DS}"). "__expr__" is the server side expressions pseudo data source.
 
         @param datasource_ref:
-        @param variables:
+        @param variables: {name: value} or TemplateVariables
         @return:
         """
 
@@ -604,7 +623,12 @@ class GrafanaAPI:
             datasource_ref = datasource_ref.get("uid")
         if datasource_ref is None:
             raise ValueError("The panel has no data source, the default data source is not resolved")
-        datasource_ref = self.interpolate(datasource_ref, variables)
+        if isinstance(variables, TemplateVariables):
+            datasource_ref = variables.single_value(str(datasource_ref), "data source")
+        else:
+            datasource_ref = self.interpolate(datasource_ref, variables)
+        if datasource_ref in AlertRule.EXPRESSION_DATASOURCE_UIDS:
+            return dict(self.EXPRESSION_DATASOURCE)
         if not self.datasources:
             self.init_datasources()
         for datasource in self.datasources:
@@ -623,31 +647,66 @@ class GrafanaAPI:
         @param time_to:
         @param variables: {name: value or [values]} overriding the dashboard's current values.
         @param max_data_points:
-        @return: (panel dict, queries sent, ds/query response)
+        @return: (panel dict, queries sent, ds/query response), see get_panel_data_details.
+        """
+
+        details = self.get_panel_data_details(dashboard_uid, panel_id, time_from=time_from, time_to=time_to,
+                                              variables=variables, max_data_points=max_data_points)
+        return details["panel"], details["queries"], details["response"]
+
+    def get_panel_data_details(self, dashboard_uid: str, panel_id: int, time_from: str | int = "now-1h",  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                               time_to: str | int = "now", variables: dict[str, Any] | None = None,
+                               max_data_points: int = 1000) -> dict[str, Any]:
+        """
+        Run a dashboard panel's queries with the dashboard variables, formatted for each target's data source
+        (TemplateVariables: e.g. CloudWatch dimensions get value lists, InfluxQL escaped regexes, SQL quoted lists).
+        Variables at $__all are resolved before any query is sent: allValue, custom options, query variables through
+        their data source as get_variable_options does. An unresolvable value raises ValueError, nothing is sent.
+        When some targets fail, the results of the others are kept: the failed refIds carry "error".
+
+        :param dashboard_uid:
+        :param panel_id:
+        :param time_from: see time_utils
+        :param time_to:
+        :param variables: {name: value or [values]} overriding the dashboard's current values.
+        :param max_data_points:
+        :return: {"panel", "queries": the queries sent, "response": the /api/ds/query body, "resolved_variables": {name:
+            value used}, "warnings": [...]}
         """
 
         dashboard = self.get_dashboard(dashboard_uid)["dashboard"]
-        for panel in self.iterate_panels(dashboard.get("panels")):
-            if panel.get("id") == panel_id:
-                break
-        else:
-            raise ValueError(f"Panel {panel_id} not found in dashboard {dashboard_uid}")
-
-        variable_values = self.get_variable_values(dashboard, variables)
+        panel = self.find_panel(dashboard, panel_id, dashboard_uid)
+        template = TemplateVariables(dashboard, variables, resolver=self.variable_options_resolver(dashboard))
         queries = []
         for target in panel.get("targets") or []:
             if target.get("hide"):
                 continue
-            datasource = self.resolve_datasource(target.get("datasource") or panel.get("datasource"),
-                                                 variable_values)
-            is_sql = "sql" in (datasource.get("type") or "") or datasource.get("type") in ["postgres", "mssql"]
-            query = self.interpolate(target, variable_values, sql=is_sql)
+            datasource = self.resolve_datasource(target.get("datasource") or panel.get("datasource"), template)
+            query = template.interpolate_target(target, datasource.get("type"))
             query["datasource"] = {"uid": datasource["uid"], "type": datasource.get("type")}
             query["maxDataPoints"] = max_data_points
             queries.append(query)
         if not queries:
             raise ValueError(f"Panel {panel_id} has no queries")
-        return panel, queries, self.query_datasources(queries, time_from=time_from, time_to=time_to)
+        response = self.query_datasources(queries, time_from=time_from, time_to=time_to, allow_partial=True)
+        return {"panel": panel, "queries": queries, "response": response, "resolved_variables": template.used,
+                "warnings": template.warnings}
+
+    @staticmethod
+    def find_panel(dashboard: dict[str, Any], panel_id: int, dashboard_uid: str) -> dict[str, Any]:
+        """
+        A panel of a dashboard model, nested in rows too.
+
+        :param dashboard:
+        :param panel_id:
+        :param dashboard_uid: for the error
+        :return:
+        """
+
+        for panel in GrafanaAPI.iterate_panels(dashboard.get("panels")):
+            if panel.get("id") == panel_id:
+                return panel
+        raise ValueError(f"Panel {panel_id} not found in dashboard {dashboard_uid}: get the panel ids with get_dashboard")
 
     def provision_dashboard(self, desired: Dashboard):
         """
@@ -1355,3 +1414,737 @@ class GrafanaAPI:
                                                               "secureFields": integration.get("secureFields")},
                                                alert_labels=alert_labels, alert_annotations=alert_annotations)
                 for integration in current.integrations]
+
+    # Debugging: server and data source health, alert state history, Alertmanager alerts and silences, contact points and
+    # notification policies (App Platform with a provisioning API fallback for Grafana 12), rule evaluation, annotations,
+    # dashboard search and template variable options. Read only: GET, or POST to /api/ds/query and /api/v1/eval.
+
+    def get_server_health(self) -> dict[str, Any]:
+        """
+        Grafana's health: GET /api/health, no permission needed.
+
+        :return: {"version", "commit", "database": "ok", ...}
+        """
+
+        return self.get("health", old_style=True)
+
+    def check_datasource_health(self, uid: str) -> dict[str, Any]:
+        """
+        Run a data source's health check: GET /api/datasources/uid/{uid}/health. Grafana answers 200 when the status is
+        OK and 400 with the same payload otherwise.
+
+        :param uid: data source uid
+        :return: {"status": "OK", "ERROR" or another plugin status, "message", "details": optional}, or
+            {"status": "NOT_SUPPORTED", "message"} when the plugin has no health check (404 or "not implemented").
+        """
+
+        GrafanaObject.validate_uid(uid, "data source uid")
+        try:
+            return self.get(f"datasources/uid/{uid}/health", old_style=True)
+        except GrafanaAPIError as error_inst:
+            payload = self.error_payload(error_inst)
+            if error_inst.status_code == 400 and isinstance(payload.get("status"), str):
+                return payload
+            if error_inst.status_code in (404, 501) or "not implemented" in error_inst.response_text.lower():
+                return {"status": "NOT_SUPPORTED", "message": "The data source plugin has no health check"}
+            if "Unable to load datasource metadata" in error_inst.response_text:
+                raise ValueError(f"Data source not found: {uid}, get the uids with list_datasources") from error_inst
+            raise
+
+    def get_alert_state_history(self, rule_uid: str | None = None, time_from: str | int = "now-24h",  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                                time_to: str | int = "now", labels: dict[str, str] | None = None,
+                                current_state: str | None = None, previous_state: str | None = None,
+                                limit: int | None = None) -> dict[str, Any]:
+        """
+        Alert state transitions: GET /api/v1/rules/history (from and to in Unix seconds, ruleUID, current, previous,
+        limit, instance labels as labels_<name>). The frame depends on the history backend: "annotations" returns the
+        fields time, text, prev, next, data and needs ruleUID; "loki" returns time, line (one JSON entry per transition)
+        and labels.
+
+        :param rule_uid: required by the annotations backend.
+        :param time_from: see time_utils
+        :param time_to:
+        :param labels: instance labels to match exactly
+        :param current_state: e.g. "Alerting", "Normal"
+        :param previous_state:
+        :param limit:
+        :return: the data frame
+        """
+
+        time_range = check_time_range(time_from, time_to)
+        params: dict[str, Any] = {"from": int(time_range[0].timestamp()), "to": int(time_range[1].timestamp())}
+        if rule_uid:
+            GrafanaObject.validate_uid(rule_uid, "rule uid")
+            params["ruleUID"] = rule_uid
+        for key, value in [("current", current_state), ("previous", previous_state), ("limit", limit)]:
+            if value:
+                params[key] = value
+        for key, value in (labels or {}).items():
+            params[f"labels_{key}"] = str(value)
+        try:
+            return self.get("v1/rules/history", old_style=True, params=params)
+        except GrafanaAPIError as error_inst:
+            message = self.error_message(error_inst)
+            if "ruleUID is required" in error_inst.response_text:
+                raise ValueError("This Grafana keeps the alert state history in annotations, which need a rule: pass rule_uid "
+                                 "(get the uids with list_alert_rules or list_alert_states)") from error_inst
+            if error_inst.status_code == 400:
+                raise ValueError(f"Invalid state history query: {message}") from error_inst
+            if error_inst.status_code == 404:
+                raise ValueError("This Grafana has no alert state history API (/api/v1/rules/history)") from error_inst
+            if error_inst.status_code >= 500:
+                raise RuntimeError(f"The alert state history backend failed or is unavailable: {message}. Check "
+                                   f"[unified_alerting.state_history] in the Grafana configuration") from error_inst
+            raise
+
+    def get_alertmanager_alerts(self, filters: list[str] | None = None, receiver: str | None = None) -> list[dict[str, Any]]:
+        """
+        The alerts of Grafana's Alertmanager, active, silenced and inhibited: GET /api/alertmanager/grafana/api/v2/alerts.
+
+        :param filters: label matchers, sent as repeated "filter", e.g. ['alertname="Rule Horey"', 'team=~"horey.*"']
+        :param receiver: contact point name regex
+        :return: Alertmanager v2 alerts: labels, annotations, status {state, silencedBy, inhibitedBy}, receivers,
+            startsAt, updatedAt, endsAt
+        """
+
+        params: dict[str, Any] = {}
+        if filters:
+            params["filter"] = list(filters)
+        if receiver:
+            params["receiver"] = receiver
+        try:
+            return self.get("alertmanager/grafana/api/v2/alerts", old_style=True, params=params or None)
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 400:
+                raise ValueError(f"Invalid alert filter: {self.error_message(error_inst)}. A matcher looks like "
+                                 f"alertname=\"Rule Horey\" or team=~\"horey.*\"") from error_inst
+            raise
+
+    def get_silences(self, filters: list[str] | None = None, rule_metadata: bool = True) -> list[dict[str, Any]]:
+        """
+        The silences of Grafana's Alertmanager: GET /api/alertmanager/grafana/api/v2/silences.
+
+        :param filters: label matchers, sent as repeated "filter"
+        :param rule_metadata: ruleMetadata=true: each silence of a rule gets metadata {rule_uid, rule_title, folder_uid}
+        :return: Alertmanager v2 silences: id, status {state}, matchers, startsAt, endsAt, createdBy, comment, metadata
+        """
+
+        params: dict[str, Any] = {"ruleMetadata": "true" if rule_metadata else "false"}
+        if filters:
+            params["filter"] = list(filters)
+        try:
+            return self.get("alertmanager/grafana/api/v2/silences", old_style=True, params=params)
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 400:
+                raise ValueError(f"Invalid silence filter: {self.error_message(error_inst)}. A matcher looks like "
+                                 f"alertname=\"Rule Horey\" or team=~\"horey.*\"") from error_inst
+            raise
+
+    def get_contact_points(self, title: str | None = None) -> list[Receiver]:
+        """
+        Contact points from the receivers of notifications.alerting.grafana.app/v1beta1, or, where that API is not
+        served (404, e.g. Grafana 12 serves only v0alpha1), from GET /api/v1/provisioning/contact-points: one entry per
+        integration there, grouped by name into Receiver objects without uid, the secure settings ("[REDACTED]") listed
+        in secureFields.
+
+        :param title: only the contact point with this exact title
+        :return:
+        """
+
+        try:
+            return self.init_receivers(title)
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        provenances: dict[str, str] = {}
+        for entry in self.get("v1/provisioning/contact-points", old_style=True, params={"name": title} if title else None) or []:
+            if not isinstance(entry, dict) or (title is not None and entry.get("name") != title):
+                continue
+            settings = entry.get("settings") if isinstance(entry.get("settings"), dict) else {}
+            grouped.setdefault(str(entry.get("name")), []).append({
+                "uid": entry.get("uid"), "type": entry.get("type"), "disableResolveMessage": bool(entry.get("disableResolveMessage")),
+                "settings": settings,
+                "secureFields": {path: True for path, value in Receiver.flatten_settings(settings).items()
+                                 if value == self.PROVISIONING_SECRET_VALUE}})
+            provenances.setdefault(str(entry.get("name")), entry.get("provenance") or "")
+        return [Receiver({"apiVersion": Receiver.API_VERSION, "kind": Receiver.KIND,
+                          "metadata": {"annotations": {Receiver.PROVENANCE_ANNOTATION_KEY: provenances[name]}} if provenances[name] else {},
+                          "spec": {"title": name, "integrations": integrations}})
+                for name, integrations in grouped.items()]
+
+    def get_notification_policy_tree(self) -> dict[str, Any]:
+        """
+        The notification policy tree, normalized (NotificationPolicyTree): the default ("user-defined") RoutingTree of
+        notifications.alerting.grafana.app/v1beta1, or GET /api/v1/provisioning/policies where that API is not served.
+
+        :return: {"source": "routingtrees" or "provisioning", "tree": the root route, "other_trees": [names of the
+            other routing trees]}
+        """
+
+        try:
+            items = self.get_paginated_items(f"{Receiver.API_VERSION}/namespaces/{self.namespace}/routingtrees")
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+            items = None
+        if items:
+            names = [(item.get("metadata") or {}).get("name") for item in items]
+            tree = items[names.index(self.ROUTING_TREE_NAME)] if self.ROUTING_TREE_NAME in names else items[0]
+            return {"source": "routingtrees", "tree": NotificationPolicyTree.from_routing_tree(tree.get("spec") or {}),
+                    "other_trees": [name for name in names if name != (tree.get("metadata") or {}).get("name")]}
+        return {"source": "provisioning", "other_trees": [],
+                "tree": NotificationPolicyTree.from_provisioning_route(self.get("v1/provisioning/policies", old_style=True))}
+
+    def get_time_intervals(self) -> list[dict[str, Any]]:
+        """
+        Mute and active time intervals: the TimeInterval resources of notifications.alerting.grafana.app/v1beta1, or
+        GET /api/v1/provisioning/mute-timings where that API is not served.
+
+        :return: [{"name", "time_intervals": [{"times": [{"start_time", "end_time"}], "weekdays", "days_of_month",
+            "months", "years", "location"}]}]
+        """
+
+        try:
+            return [item.get("spec") or {} for item in
+                    self.get_paginated_items(f"{Receiver.API_VERSION}/namespaces/{self.namespace}/timeintervals")]
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+        return [item for item in self.get("v1/provisioning/mute-timings", old_style=True) or [] if isinstance(item, dict)]
+
+    def get_alert_rule_definition(self, uid: str) -> dict[str, Any]:
+        """
+        What evaluating a rule needs: from rules.alerting.grafana.app/v1beta1 (get_alert_rule_raw), or from
+        GET /api/v1/provisioning/alert-rules/{uid} where that API is not served (e.g. Grafana 12).
+
+        :param uid: rule uid
+        :return: {"uid", "title", "condition", "data": [ngalert AlertQuery: refId, queryType, relativeTimeRange {from,
+            to} in seconds, datasourceUid, model], "no_data_state", "exec_err_state", "folder_uid", "group", "paused"}
+        """
+
+        dict_src = self.get_alert_rule_raw(uid)
+        if dict_src is not None:
+            rule = AlertRule(dict_src)
+            spec = rule.spec or {}
+            expressions = spec.get("expressions") or {}
+            return {"uid": rule.name, "title": rule.title, "condition": next(
+                        (ref_id for ref_id, expression in expressions.items() if isinstance(expression, dict) and expression.get("source")), None),
+                    "data": [self._alert_query(ref_id, expression) for ref_id, expression in expressions.items() if isinstance(expression, dict)],
+                    "no_data_state": spec.get("noDataState"), "exec_err_state": spec.get("execErrState"),
+                    "folder_uid": rule.folder_uid, "group": rule.group, "paused": bool(spec.get("paused"))}
+        try:
+            provisioned = self.get(f"v1/provisioning/alert-rules/{uid}", old_style=True)
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 404:
+                raise ValueError(f"Alert rule not found: {uid}, get the uids with list_alert_rules") from error_inst
+            raise
+        return {"uid": provisioned.get("uid") or uid, "title": provisioned.get("title"), "condition": provisioned.get("condition"),
+                "data": provisioned.get("data") or [], "no_data_state": provisioned.get("noDataState"),
+                "exec_err_state": provisioned.get("execErrState"), "folder_uid": provisioned.get("folderUID"),
+                "group": provisioned.get("ruleGroup"), "paused": bool(provisioned.get("isPaused"))}
+
+    @staticmethod
+    def _alert_query(ref_id: str, expression: dict[str, Any]) -> dict[str, Any]:
+        """
+        An App Platform rule expression as an ngalert AlertQuery: relative time range durations in seconds.
+
+        :param ref_id:
+        :param expression: spec["expressions"][ref_id]
+        :return:
+        """
+
+        time_range = expression.get("relativeTimeRange") or {}
+        seconds = {}
+        for key in ["from", "to"]:
+            try:
+                seconds[key] = AlertRule.parse_duration(time_range.get(key) or "0s") // 1000
+            except ValueError as error_inst:
+                raise ValueError(f"Expression {ref_id}: relativeTimeRange.{key} {time_range.get(key)!r} is not a duration") from error_inst
+        return {"refId": ref_id, "queryType": expression.get("queryType") or "",
+                "datasourceUid": AlertRule._expression_datasource_uid(expression), "relativeTimeRange": seconds,
+                "model": {**(expression.get("model") or {}), "refId": ref_id}}
+
+    def evaluate_alert_queries(self, condition: str | None, data: list[dict[str, Any]],
+                               now: str | int | None = None) -> dict[str, Any]:
+        """
+        Evaluate alert queries and server side expressions without saving anything: POST /api/v1/eval with
+        {"condition", "data": [AlertQuery], "now"}. Each query uses its own relative time range.
+
+        :param condition: refId of the alert condition; empty - Grafana takes the last query
+        :param data: ngalert AlertQuery list, see get_alert_rule_definition
+        :param now: evaluation time, see time_utils. None - now.
+        :return: {"results": {refId: {"frames": [...], "error": ...}}}
+        """
+
+        body: dict[str, Any] = {"condition": condition or "", "data": data}
+        if now not in (None, ""):
+            body["now"] = to_iso(parse_time(now))
+        try:
+            return self.post("v1/eval", body, old_style=True)
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 400:
+                raise ValueError(f"Grafana could not evaluate the queries: {self.error_message(error_inst)}") from error_inst
+            raise
+
+    def evaluate_alert_rule(self, uid: str, now: str | int | None = None) -> dict[str, Any]:
+        """
+        Evaluate a rule's queries and expressions as they are now, with the rule's own relative time ranges, through
+        /api/v1/eval; where that is not served (404), through /api/ds/query with the widest relative time range.
+
+        :param uid: rule uid
+        :param now: evaluation time, see time_utils. None - now.
+        :return: {"definition": get_alert_rule_definition(uid), "response": {"results": ...}, "endpoint", "evaluated_at"}
+        """
+
+        definition = self.get_alert_rule_definition(uid)
+        evaluated_at = parse_time(now) if now not in (None, "") else parse_time("now")
+        try:
+            response = self.evaluate_alert_queries(definition["condition"], definition["data"], now=to_iso(evaluated_at))
+            endpoint = "/api/v1/eval"
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code != 404:
+                raise
+            ranges = [query.get("relativeTimeRange") or {} for query in definition["data"]]
+            end_ms = round(evaluated_at.timestamp() * 1000)
+            queries = [{**(query.get("model") or {}), "refId": query.get("refId"),
+                        "datasource": dict(self.EXPRESSION_DATASOURCE) if query.get("datasourceUid") in AlertRule.EXPRESSION_DATASOURCE_UIDS
+                        else {"uid": query.get("datasourceUid")}} for query in definition["data"]]
+            response = self.query_datasources(queries, time_from=end_ms - 1000 * max([int(item.get("from") or 0) for item in ranges] or [0]),
+                                              time_to=end_ms - 1000 * min([int(item.get("to") or 0) for item in ranges] or [0]),
+                                              allow_partial=True)
+            endpoint = "/api/ds/query"
+        return {"definition": definition, "response": response, "endpoint": endpoint, "evaluated_at": to_iso(evaluated_at)}
+
+    def get_annotations(self, time_from: str | int = "now-24h", time_to: str | int = "now",  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                        dashboard_uid: str | None = None, panel_id: int | None = None, tags: list[str] | None = None,
+                        annotation_type: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """
+        Annotations, e.g. deploys and alert state changes: GET /api/annotations (from and to in epoch ms, dashboardUID,
+        panelId, repeated tags, type "annotation" or "alert", limit).
+
+        :param time_from: see time_utils
+        :param time_to:
+        :param dashboard_uid:
+        :param panel_id:
+        :param tags: all of them must match
+        :param annotation_type: "annotation" or "alert"
+        :param limit:
+        :return: annotations: time, timeEnd, text, tags, dashboardUID, panelId, login, alertId, newState, prevState...
+        """
+
+        if annotation_type not in (None, "", "annotation", "alert"):
+            raise ValueError(f"Invalid annotation type {annotation_type!r}: expected \"annotation\", \"alert\" or empty for both")
+        start, end = check_time_range(time_from, time_to)
+        params: dict[str, Any] = {"from": round(start.timestamp() * 1000), "to": round(end.timestamp() * 1000), "limit": limit}
+        if dashboard_uid:
+            params["dashboardUID"] = dashboard_uid
+        if panel_id is not None:
+            params["panelId"] = panel_id
+        if tags:
+            params["tags"] = list(tags)
+        if annotation_type:
+            params["type"] = annotation_type
+        return self.get("annotations", old_style=True, params=params)
+
+    def search_dashboards(self, query: str = "", tag: str = "", limit: int = 50) -> list[dict[str, Any]]:
+        """
+        Dashboards by title and tag: GET /api/search?type=dash-db.
+
+        :param query: title substring
+        :param tag:
+        :param limit:
+        :return: [{"uid", "title", "url", "tags", "folderUid", "folderTitle", ...}]
+        """
+
+        params: dict[str, Any] = {"type": "dash-db", "limit": limit}
+        if query:
+            params["query"] = query
+        if tag:
+            params["tag"] = tag
+        return self.get("search", old_style=True, params=params)
+
+    def find_dashboard_panels(self, text: str, tag: str = "", max_dashboards: int = 100) -> dict[str, Any]:
+        """
+        Dashboards whose panel titles or target query texts (also measurements, metrics, tables) contain the text,
+        case-insensitive. The dashboard models are fetched, each once per call, at most max_dashboards.
+
+        :param text:
+        :param tag: only dashboards with this tag
+        :param max_dashboards:
+        :return: {"matches": [{"dashboard": search hit, "panels": [{"id", "title"}]}], "scanned": count,
+            "truncated": more dashboards exist than were scanned}
+        """
+
+        hits = self.search_dashboards(tag=tag, limit=max_dashboards + 1)
+        needle = text.lower()
+        matches = []
+        for hit in hits[:max_dashboards]:
+            model = self.get_dashboard(hit["uid"]).get("dashboard") or {}
+            panels = [{"id": panel.get("id"), "title": panel.get("title")} for panel in self.iterate_panels(model.get("panels"))
+                      if any(needle in item.lower() for item in self._strings([panel.get("title"), panel.get("targets")]))]
+            if panels:
+                matches.append({"dashboard": hit, "panels": panels})
+        return {"matches": matches, "scanned": min(len(hits), max_dashboards), "truncated": len(hits) > max_dashboards}
+
+    @staticmethod
+    def _strings(value: Any) -> list[str]:
+        """
+        The string values (not the keys) of a nested value.
+
+        :param value:
+        :return:
+        """
+
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            value = list(value.values())
+        if isinstance(value, list):
+            return [item for element in value for item in GrafanaAPI._strings(element)]
+        return []
+
+    @staticmethod
+    def build_expression_query(ref_id: str, model: dict[str, Any]) -> dict[str, Any]:
+        """
+        A server side expression for /api/ds/query: the "__expr__" data source with the expression's model fields, as
+        AlertRule.build_server_side_expression and the build_alert_*_expression builders make them.
+
+        :param ref_id:
+        :param model: e.g. {"type": "math", "expression": "$A > 0"}, {"type": "reduce", "expression": "A", "reducer": "last"}
+        :return:
+        """
+
+        if model.get("type") not in GrafanaAPI.EXPRESSION_TYPES:
+            raise ValueError(f"Expression {ref_id}: \"type\" must be one of {GrafanaAPI.EXPRESSION_TYPES}, got {model.get('type')!r}")
+        return {**{key: value for key, value in model.items() if key not in ("refId", "datasource")},
+                "refId": ref_id, "datasource": {"type": "__expr__", "uid": "__expr__"}}
+
+    def build_queries(self, specs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        """
+        /api/ds/query queries from {"ref_id", "datasource_uid", "query", "extra"} specs: data source queries with
+        build_query, "__expr__" ones with build_expression_query (the query text is the expression when extra has none).
+
+        :param specs: 1 to 50, unique ref_ids
+        :return: (queries, {data source uid: data source})
+        """
+
+        if not isinstance(specs, list) or not 1 <= len(specs) <= 50:
+            raise ValueError("queries must be a list of 1 to 50 {\"ref_id\", \"datasource_uid\", \"query\", \"extra\"}")
+        queries: list[dict[str, Any]] = []
+        datasources: dict[str, dict[str, Any]] = {}
+        for spec in specs:
+            ref_id, datasource_uid = (spec.get("ref_id"), spec.get("datasource_uid")) if isinstance(spec, dict) else (None, None)
+            if not ref_id or not datasource_uid or ref_id in [query["refId"] for query in queries]:
+                raise ValueError(f"Each query needs a unique ref_id and a datasource_uid, got {spec!r}")
+            extra = dict(spec.get("extra") or {})
+            if datasource_uid in AlertRule.EXPRESSION_DATASOURCE_UIDS:
+                if spec.get("query") and "expression" not in extra:
+                    extra["expression"] = spec["query"]
+                queries.append(self.build_expression_query(ref_id, extra))
+                continue
+            if datasource_uid not in datasources:
+                datasources[datasource_uid] = self.get_datasource(datasource_uid)
+            queries.append(self.build_query(datasources[datasource_uid], spec.get("query") or "", ref_id=ref_id, extra=extra))
+        return queries, datasources
+
+    def get_variable_options(self, dashboard_uid: str, name: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+        """
+        The valid values of a dashboard template variable, with the other variables resolved (their current values and
+        the overrides). custom: its comma separated query; constant and textbox: the value; interval: the intervals;
+        datasource: the data sources of the plugin type; query: InfluxQL and SQL queries through /api/ds/query, CloudWatch
+        queries through the data source resources. The variable's regex filter and sort are applied.
+
+        :param dashboard_uid:
+        :param name:
+        :param variables: overrides of the other variables, {name: value or [values]}
+        :return: {"name", "type", "options": [{"text", "value"}], "current": {"text", "value"}, "current_is_valid",
+            "multi", "include_all", "warnings"}
+        """
+
+        dashboard = self.get_dashboard(dashboard_uid)["dashboard"]
+        template = TemplateVariables(dashboard, variables, resolver=self.variable_options_resolver(dashboard))
+        model = template.models.get(name)
+        if model is None:
+            raise ValueError(f"Variable {name} not found in dashboard {dashboard_uid}, its variables: {sorted(template.models)}")
+        options = self.resolve_variable_options(model, template, dashboard)
+        current = model.get("current") or {}
+        current_value = current.get("value")
+        current_values = [str(item) for item in (current_value if isinstance(current_value, list) else [current_value])
+                          if item not in (None, ALL_VALUE)]
+        valid = {option["value"] for option in options} | {option["text"] for option in options}
+        current_is_valid = bool(model.get("includeAll")) if TemplateVariables.is_all(current_value) else \
+            bool(current_values) and all(value in valid for value in current_values)
+        return {"name": name, "type": model.get("type"), "options": options,
+                "current": {"text": current.get("text"), "value": current_value}, "current_is_valid": current_is_valid,
+                "multi": bool(model.get("multi")), "include_all": bool(model.get("includeAll")), "warnings": template.warnings}
+
+    def variable_options_resolver(self, dashboard: dict[str, Any]) -> Callable[[dict[str, Any], TemplateVariables], list[dict[str, str]]]:
+        """
+        The $__all resolver of TemplateVariables: resolve_variable_options with the dashboard.
+
+        :param dashboard:
+        :return:
+        """
+
+        def resolver(model: dict[str, Any], template: TemplateVariables) -> list[dict[str, str]]:
+            return self.resolve_variable_options(model, template, dashboard)
+
+        return resolver
+
+    def resolve_variable_options(self, model: dict[str, Any], template: TemplateVariables,
+                                 dashboard: dict[str, Any]) -> list[dict[str, str]]:
+        """
+        A variable's options, see get_variable_options.
+
+        :param model: the variable's model from the dashboard
+        :param template: the other variables
+        :param dashboard: its time range is used by the variable queries
+        :return: [{"text", "value"}], unique values
+        """
+
+        variable_type, name = model.get("type"), model.get("name")
+        if variable_type in ("custom", "interval"):
+            options = parse_custom_query(model.get("query"))
+        elif variable_type in ("constant", "textbox"):
+            value = (model.get("current") or {}).get("value") if variable_type == "textbox" else None
+            value = model.get("query") if value in (None, "") else value
+            options = [] if value in (None, "") else [{"text": str(value), "value": str(value)}]
+        elif variable_type == "datasource":
+            options = [{"text": str(datasource.dict_src.get("name")), "value": str(datasource.dict_src.get("uid"))}
+                       for datasource in self.init_datasources() if datasource.dict_src.get("type") == model.get("query")]
+        elif variable_type == "query":
+            options = self._query_variable_options(model, template, dashboard)
+        else:
+            raise ValueError(f"Variable {name} has the type {variable_type!r}, whose values can not be listed: pass them "
+                             f"explicitly, variables={{'{name}': [...]}}")
+        if variable_type in ("query", "datasource"):
+            options = self._filter_variable_options(options, model.get("regex"), template)
+        unique: dict[str, dict[str, str]] = {}
+        for option in self._sort_variable_options(options, model.get("sort")):
+            unique.setdefault(option["value"], option)
+        return list(unique.values())
+
+    def _query_variable_options(self, model: dict[str, Any], template: TemplateVariables,
+                                dashboard: dict[str, Any]) -> list[dict[str, str]]:
+        """
+        A query variable's options: InfluxQL and SQL through /api/ds/query in the dashboard's time range, CloudWatch
+        through its resources.
+
+        :param model:
+        :param template:
+        :param dashboard:
+        :return:
+        """
+
+        name = model.get("name")
+        datasource = self.resolve_datasource(model.get("datasource"), template)
+        if datasource.get("type") == "cloudwatch":
+            return self._cloudwatch_variable_options(datasource, model.get("query"), template)
+        kind = datasource_kind(datasource.get("type"))
+        if kind not in ("sql", "influxdb"):
+            raise ValueError(f"Variable {name}: query variables of data source type {datasource.get('type')!r} are not "
+                             f"supported, pass the values explicitly, variables={{'{name}': [...]}}")
+        query = model.get("query")
+        text = query.get("query") or query.get("rawSql") if isinstance(query, dict) else query
+        if not isinstance(text, str) or not text:
+            raise ValueError(f"Variable {name} has no query")
+        time_range = dashboard.get("time") or {}
+        response = self.query_datasources([self.build_query(datasource, template.interpolate_string(text, kind))],
+                                          time_from=time_range.get("from") or "now-6h", time_to=time_range.get("to") or "now",
+                                          allow_partial=True)
+        result = (response.get("results") or {}).get("A") or {}
+        if result.get("error"):
+            raise ValueError(f"Variable {name}: its query failed: {result['error']}")
+        return self._frame_options(result.get("frames") or [])
+
+    @staticmethod
+    def _frame_options(frames: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """
+        Options from query result frames: the __text / __value columns (SQL), else the "value" column (InfluxQL SHOW
+        TAG VALUES), else the first column that is not a time.
+
+        :param frames:
+        :return:
+        """
+
+        options = []
+        for frame in frames:
+            fields = (frame.get("schema") or {}).get("fields") or []
+            columns = (frame.get("data") or {}).get("values") or []
+            names = [str(field.get("name") or "").lower() for field in fields]
+            candidates = [index for index, field in enumerate(fields) if field.get("type") != "time"] or list(range(len(fields)))
+            if not candidates:
+                continue
+            value_index = names.index("__value") if "__value" in names else names.index("value") if "value" in names else candidates[0]
+            text_index = names.index("__text") if "__text" in names else value_index
+            if max(value_index, text_index) >= len(columns):
+                continue
+            options += [{"text": str(text), "value": str(value)}
+                        for text, value in zip(columns[text_index], columns[value_index]) if value is not None]
+        return options
+
+    @staticmethod
+    def parse_cloudwatch_variable_query(query: Any) -> dict[str, Any]:
+        """
+        A CloudWatch variable query as a structured query {"queryType": "regions", "namespaces", "metrics",
+        "dimensionKeys", "dimensionValues", "logGroups" or "statistics", "region", "namespace", "metricName",
+        "dimensionKey", "dimensionFilters", "logGroupPrefix"}. Legacy strings: regions(), namespaces(),
+        metrics(namespace[, region]), dimension_keys(namespace[, region]),
+        dimension_values(region, namespace, metric, dimension key[, filters JSON]), statistics().
+
+        :param query:
+        :return:
+        """
+
+        if isinstance(query, dict):
+            return dict(query)
+        match = re.fullmatch(r"\s*(\w+)\((.*)\)\s*", query, re.DOTALL) if isinstance(query, str) else None
+        if match is None:
+            raise ValueError(f"Unsupported CloudWatch variable query {query!r}")
+        function, arguments = match.group(1), match.group(2)
+        if function in ("regions", "namespaces", "statistics"):
+            return {"queryType": function}
+        parts = [part.strip() for part in arguments.split(",", 4)] if arguments.strip() else []
+        unquoted = [part.strip("'\"") for part in parts]
+        if function in ("metrics", "dimension_keys") and unquoted:
+            return {"queryType": "metrics" if function == "metrics" else "dimensionKeys", "namespace": unquoted[0],
+                    "region": unquoted[1] if len(unquoted) > 1 else "default"}
+        if function == "dimension_values" and len(parts) >= 4:
+            try:
+                filters = json.loads(parts[4]) if len(parts) > 4 and parts[4] else {}
+            except ValueError as error_inst:
+                raise ValueError(f"CloudWatch variable query {query!r}: the dimension filters are not JSON") from error_inst
+            return {"queryType": "dimensionValues", "region": unquoted[0], "namespace": unquoted[1], "metricName": unquoted[2],
+                    "dimensionKey": unquoted[3], "dimensionFilters": filters}
+        raise ValueError(f"Unsupported CloudWatch variable query {query!r}: supported are regions(), namespaces(), "
+                         f"metrics(), dimension_keys(), dimension_values(), statistics() and the structured query types")
+
+    def _cloudwatch_variable_options(self, datasource: dict[str, Any], query: Any,
+                                     template: TemplateVariables) -> list[dict[str, str]]:
+        """
+        A CloudWatch variable's options from the data source resources: /regions, /namespaces, /metrics,
+        /dimension-keys, /dimension-values, /log-groups (value arn, text name). Statistics are fixed.
+
+        :param datasource:
+        :param query:
+        :param template:
+        :return:
+        """
+
+        request = self.parse_cloudwatch_variable_query(query)
+        query_type = request.get("queryType")
+        if query_type == "statistics":
+            return [{"text": statistic, "value": statistic} for statistic in self.CLOUDWATCH_STATISTICS]
+
+        def field(key: str) -> Any:
+            value = request.get(key)
+            return template.single_value(value, key) if isinstance(value, str) else value
+
+        if query_type in ("regions", "namespaces"):
+            endpoint, params = query_type, {}
+        elif query_type == "metrics":
+            endpoint, params = "metrics", {"region": field("region") or "default", "namespace": field("namespace")}
+        elif query_type in ("dimensionKeys", "dimensionValues"):
+            endpoint = "dimension-keys" if query_type == "dimensionKeys" else "dimension-values"
+            params = {"region": field("region") or "default", "namespace": field("namespace"), "metricName": field("metricName")}
+            if query_type == "dimensionValues":
+                params["dimensionKey"] = field("dimensionKey")
+            filters = self._cloudwatch_dimension_filters(request.get("dimensionFilters"), template)
+            if filters:
+                params["dimensionFilters"] = json.dumps(filters)
+        elif query_type == "logGroups":
+            endpoint, params = "log-groups", {"region": field("region") or "default", "logGroupNamePrefix": field("logGroupPrefix"),
+                                              "listAllLogGroups": "true"}
+        else:
+            raise ValueError(f"CloudWatch variable queries of type {query_type!r} are not supported: pass the values explicitly")
+        items = self.get(f"datasources/uid/{datasource['uid']}/resources/{endpoint}", old_style=True,
+                         params={key: value for key, value in params.items() if value not in (None, "")} or None)
+        options = []
+        for item in items or []:
+            value = item.get("value") if isinstance(item, dict) else item
+            if isinstance(value, dict):
+                options.append({"text": str(value.get("name") or value.get("arn")), "value": str(value.get("arn") or value.get("name"))})
+            elif value is not None:
+                options.append({"text": str(value), "value": str(value)})
+        return options
+
+    @staticmethod
+    def _cloudwatch_dimension_filters(filters: Any, template: TemplateVariables) -> dict[str, list[str]]:
+        """
+        Dimension filters as the CloudWatch resources take them: {key: [values]}, variables expanded.
+
+        :param filters:
+        :param template:
+        :return:
+        """
+
+        ret: dict[str, list[str]] = {}
+        for key, value in (filters if isinstance(filters, dict) else {}).items():
+            values = []
+            for item in value if isinstance(value, list) else [value]:
+                name = template.reference(item)
+                values += template.values_of(name) if name is not None else [template.interpolate_string(str(item), "glob")]
+            ret[template.single_value(str(key), "dimension key")] = values
+        return ret
+
+    @staticmethod
+    def _filter_variable_options(options: list[dict[str, str]], regex: Any, template: TemplateVariables) -> list[dict[str, str]]:
+        """
+        A variable's regex filter, as Grafana applies it to the option texts: "/pattern/flags"; a capture group, or
+        the named groups text and value, give the option.
+
+        :param options:
+        :param regex:
+        :param template:
+        :return:
+        """
+
+        if not isinstance(regex, str) or not regex:
+            return options
+        regex = template.interpolate_string(regex, "influxdb")
+        match = re.fullmatch(r"/(.*)/([a-z]*)", regex, re.DOTALL)
+        pattern, flags = (match.group(1), match.group(2)) if match else (regex, "")
+        try:
+            compiled = re.compile(re.sub(r"\(\?<(?![=!])", "(?P<", pattern), re.IGNORECASE if "i" in flags else 0)
+        except re.error as error_inst:
+            raise ValueError(f"The variable regex {regex!r} is not valid: {error_inst}") from error_inst
+        ret = []
+        for option in options:
+            found = compiled.search(option["text"])
+            if found is None:
+                continue
+            groups = found.groupdict()
+            if groups.get("value") or groups.get("text"):
+                ret.append({"text": groups.get("text") or groups.get("value") or "", "value": groups.get("value") or groups.get("text") or ""})
+            elif found.groups():
+                if found.group(1) is not None:
+                    ret.append({"text": found.group(1), "value": found.group(1)})
+            else:
+                ret.append(option)
+        return ret
+
+    @staticmethod
+    def _sort_variable_options(options: list[dict[str, str]], sort: Any) -> list[dict[str, str]]:
+        """
+        Grafana's variable sort: 1/2 alphabetical, 3/4 numerical, 5/6 alphabetical case-insensitive, 7/8 natural; even
+        values descending. Other values keep the order.
+
+        :param options:
+        :param sort:
+        :return:
+        """
+
+        def number(text: str) -> float:
+            found = re.search(r"-?\d+(?:\.\d+)?", text)
+            return float(found.group(0)) if found else float("-inf")
+
+        def natural(text: str) -> list[Any]:
+            return [(0, int(part), "") if part.isdigit() else (1, 0, part.lower()) for part in re.split(r"(\d+)", text) if part]
+
+        keys: dict[int, Callable[[dict[str, str]], Any]] = {
+            1: lambda option: option["text"], 3: lambda option: number(option["text"]),
+            5: lambda option: option["text"].lower(), 7: lambda option: natural(option["text"])}
+        if not isinstance(sort, int) or isinstance(sort, bool) or sort not in range(1, 9):
+            return options
+        return sorted(options, key=keys[sort - 1 + sort % 2], reverse=sort % 2 == 0)

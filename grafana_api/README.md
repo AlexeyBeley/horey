@@ -12,6 +12,8 @@ points.
   there.
 - A service account token allowed to read and write folders, alert rules and contact points (and to test contact
   points, for `test_receiver`).
+- The read-only MCP tools (see MCP tools) also work with Grafana 12: where an App Platform API is not served they fall
+  back to the provisioning API.
 
 ## Configuration
 
@@ -159,6 +161,39 @@ Notes:
   and `test_receiver_integration(uid, integration)` (`None` instead of the uid tests an integration that is not saved,
   also a REAL notification).
 
+## MCP tools
+
+`mcp_tools.py` registers read-only tools for horey.mcp, named `grafana_api_<tool>`, for debugging production problems.
+They send GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, which change nothing.
+
+| Area | Tools |
+|---|---|
+| Dashboards and panels | `list_dashboards`, `list_folders`, `search_dashboards`, `get_dashboard`, `get_panel_data`, `get_dashboard_url`, `get_variable_options`, `list_annotations` |
+| Data sources | `list_datasources`, `query_datasource`, `query_datasources`, `check_datasource_health`, `get_server_info` |
+| Alert rules | `list_alert_rules`, `get_alert_rule`, `list_alert_states`, `get_alert_state_history`, `evaluate_alert_rule` |
+| Notifications | `list_contact_points`, `get_contact_point`, `get_notification_policies`, `list_alertmanager_alerts`, `list_silences` |
+
+- Outputs are compact and stay under about 20,000 characters (`mcp_formatting.py`): lists take a `limit` and say
+  `truncated` when cut. `get_dashboard` lists the panels of a large dashboard without their targets: call it again with
+  `panel_id`.
+- No secrets or personal data: contact point settings are allowlisted per integration type (`secure_fields` names the
+  stored secrets), email addresses and URLs in free text (annotations, comments, summaries, label values) are replaced,
+  and credentials in error messages are redacted.
+- Times: `"now"`, `"now-<n>[s|m|h|d|w]"`, epoch milliseconds or ISO 8601 (`time_utils.py`). Returned as ISO 8601 UTC.
+- Template variables are formatted for each data source as Grafana does (`template_variables.py`): CloudWatch dimension
+  values become lists and logGroups entries are expanded per value, InfluxQL and Prometheus get escaped regexes, SQL
+  quoted lists. The format modifiers `${var:csv}`, `:pipe`, `:regex`, `:singlequote`, `:doublequote`, `:sqlstring`,
+  `:json`, `:raw`, `:text` and `:queryparam` work. `$__all` takes the `allValue`, a custom variable's options, or a
+  query variable's values from its data source (as `get_variable_options` lists them). When they can not be resolved,
+  the tool says to pass `variables` and sends nothing.
+- Grafana 12 serves only `v0alpha1` of the notifications API: contact points, notification policies and time intervals
+  fall back to `/api/v1/provisioning/...`, and `evaluate_alert_rule` reads the rule from
+  `/api/v1/provisioning/alert-rules/{uid}`.
+- Each tool calls a `GrafanaAPI` method, usable directly: e.g. `get_panel_data_details`, `get_variable_options`,
+  `get_alert_state_history`, `get_alertmanager_alerts`, `get_silences`, `get_contact_points`,
+  `get_notification_policy_tree`, `get_time_intervals`, `evaluate_alert_rule`, `get_annotations`,
+  `check_datasource_health`, `get_server_health`, `search_dashboards`, `find_dashboard_panels`, `build_queries`.
+
 ## Tests
 
 Offline unit tests, the Grafana API is mocked:
@@ -166,7 +201,9 @@ Offline unit tests, the Grafana API is mocked:
 ```bash
 build/_build/_venv/bin/python -m pytest -m unit grafana_api/tests/test_alert_rule.py \
     grafana_api/tests/test_grafana_api_alert_rules.py grafana_api/tests/test_receiver.py \
-    grafana_api/tests/test_grafana_api_receivers.py grafana_api/tests/test_mcp_tools.py
+    grafana_api/tests/test_grafana_api_receivers.py grafana_api/tests/test_mcp_tools.py \
+    grafana_api/tests/test_mcp_debugging_tools.py grafana_api/tests/test_template_variables.py \
+    grafana_api/tests/test_time_utils.py grafana_api/tests/test_notification_policy.py
 ```
 
 `tests/test_grafana_api.py` runs against a live Grafana configured in `grafana_api_configuration_values.py` in the
