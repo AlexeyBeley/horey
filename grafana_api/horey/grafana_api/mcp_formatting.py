@@ -3,6 +3,7 @@ Formatting of the horey.grafana_api MCP tool results: compact summaries that sta
 redaction. Secrets and personal data are never returned: contact point settings are allowlisted per integration type,
 email addresses and URLs in free text are replaced.
 """
+# pylint: disable= too-many-lines
 
 import json
 import re
@@ -11,6 +12,7 @@ from typing import Any
 from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.receiver import Receiver
+from horey.grafana_api.template_variables import VARIABLE_REGEX
 from horey.grafana_api.time_utils import to_iso
 
 MAX_OUTPUT_CHARACTERS = 20000
@@ -18,6 +20,10 @@ TEXT_LENGTH = 300
 SCAN_DASHBOARDS = 100
 # Notification policy routes rendered at most.
 MAX_ROUTES = 200
+# A multi value variable with more values is shown as {"count", "values": the first ones, "truncated": true}.
+RESOLVED_VALUES_SHOWN = 10
+# Grafana stores this alertUID on alert annotations whose rule no longer exists (pkg/services/annotations/models.go).
+ORPHANED_ALERT_RULE = "!orphaned_alert_rule"
 EMAIL_REGEX = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
 URL_REGEX = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>]+")
 URL_CREDENTIALS_REGEX = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@")
@@ -205,6 +211,137 @@ def summarize_query_response(response: dict[str, Any], max_rows: int) -> dict[st
     return ret
 
 
+def is_no_data(result: dict[str, Any]) -> bool:
+    """
+    A summarized refId result without an error whose frames, if any, all have no rows.
+
+    :param result: a summarize_query_response value
+    :return:
+    """
+
+    return not result.get("error") and all(frame.get("row_count") == 0 for frame in result.get("frames") or [])
+
+
+def empty_series(result: dict[str, Any], limit: int = 20) -> list[str]:
+    """
+    What the empty frames of a refId were for: their labels ("ServiceName=service-horey"), else their name.
+
+    :param result: a summarize_query_response value
+    :param limit:
+    :return:
+    """
+
+    series = []
+    for frame in result.get("frames") or []:
+        if frame.get("row_count"):
+            continue
+        labels = {key: value for field_labels in frame.get("labels") or [] for key, value in safe_labels(field_labels).items()}
+        description = ", ".join(f"{key}={value}" for key, value in labels.items()) or redact_text(frame.get("name"), 200)
+        if description and description not in series:
+            series.append(description)
+    return series[:limit]
+
+
+def split_results(summary: dict[str, Any], ref_ids: list[Any]) -> tuple[dict[str, Any], list[Any], dict[str, list[str]]]:
+    """
+    The refIds with data or an error, the refIds without data (no frames, or only frames without rows) and what their
+    empty frames were for.
+
+    :param summary: summarize_query_response
+    :param ref_ids: the refIds sent, in order
+    :return: (results, no_data_ref_ids, empty_series by refId)
+    """
+
+    results: dict[str, Any] = {}
+    no_data: list[Any] = []
+    empty: dict[str, list[str]] = {}
+    for ref_id in ref_ids:
+        result = summary.get(ref_id) or {}
+        if is_no_data(result):
+            no_data.append(ref_id)
+            if empty_series(result):
+                empty[ref_id] = empty_series(result)
+        else:
+            results[ref_id] = result
+    return results, no_data, empty
+
+
+def _log_groups_hint(query: dict[str, Any], target: dict[str, Any] | None) -> str:
+    """
+    A CloudWatch Logs log group limit or constraint error: how many log groups were sent, from which variable.
+
+    :param query: the query sent
+    :param target: the panel target it was built from, None for query_datasource
+    :return:
+    """
+
+    count = len(query.get("logGroups") or query.get("logGroupNames") or [])
+    source = json.dumps([(target or {}).get("logGroups"), (target or {}).get("logGroupNames")], default=str)
+    names = [match.group(1) or match.group(2) or match.group(4) for match in VARIABLE_REGEX.finditer(source)]
+    names = [name for name in names if not name.startswith("__")]
+    if names:
+        return (f"{count} log groups were sent, from the variable ${names[0]}: pass fewer, variables={{'{names[0]}': [...]}}, "
+                f"see get_variable_options")
+    return f"{count} log groups were sent: pass fewer log groups (logGroups)"
+
+
+# Known errors: (regex on the error message, hint(query sent, panel target or None)). Add more here.
+ERROR_HINTS = [
+    (re.compile(r"(?i)more than \d+ log groups|logGroupNames|logGroupIdentifiers"), _log_groups_hint),
+]
+
+
+def add_error_hints(summary: dict[str, Any], queries: list[dict[str, Any]], targets: dict[Any, dict[str, Any]] | None = None) -> None:
+    """
+    A "hint" next to the "error" of the refIds whose error is a known one, see ERROR_HINTS.
+
+    :param summary: summarize_query_response, changed in place
+    :param queries: the queries sent
+    :param targets: the panel targets by refId
+    :return:
+    """
+
+    for query in queries:
+        result = summary.get(query.get("refId")) or {}
+        error = result.get("error")
+        if not error:
+            continue
+        for regex, hint in ERROR_HINTS:
+            if regex.search(error):
+                result["hint"] = hint(query, (targets or {}).get(query.get("refId")))
+                break
+
+
+def compact_resolved_variables(variables: dict[str, Any], max_values: int = RESOLVED_VALUES_SHOWN) -> dict[str, Any]:
+    """
+    The variables used, a list with more than max_values values as {"count", "values": the first ones, "truncated"}.
+
+    :param variables:
+    :param max_values:
+    :return:
+    """
+
+    return {name: {"count": len(value), "values": value[:max_values], "truncated": True}
+            if isinstance(value, list) and len(value) > max_values else value for name, value in variables.items()}
+
+
+def shrink_lists(value: Any, max_items: int) -> Any:
+    """
+    Every list longer than max_items cut, with a last "... <n> more" item.
+
+    :param value:
+    :param max_items:
+    :return: a new value
+    """
+
+    if isinstance(value, dict):
+        return {key: shrink_lists(item, max_items) for key, item in value.items()}
+    if isinstance(value, list):
+        items = [shrink_lists(item, max_items) for item in value[:max_items]]
+        return items + [f"... {len(value) - max_items} more"] if len(value) > max_items else items
+    return value
+
+
 def summarize_query_response_within_size(response: dict[str, Any], max_rows: int) -> tuple[dict[str, Any], bool]:
     """
     summarize_query_response with fewer rows when the result is too large.
@@ -331,14 +468,31 @@ def compact_target(target: dict[str, Any], panel_datasource: Any = None) -> dict
     ret.update({key: target[key] for key in TEXT_KEYS if isinstance(target.get(key), str) and target[key]})
     ret.update(labels)
     if datasource_type == "cloudwatch" or "metricName" in target or "logGroups" in target:
-        for key in CLOUDWATCH_KEYS:
-            if target.get(key) not in (None, "", [], {}):
-                ret[key] = target[key][:10] if key in ("logGroups", "logGroupNames") and isinstance(target[key], list) else target[key]
-        return ret
+        return {**ret, **_cloudwatch_fields(target)}
     for key, value in target.items():
         if key in ret or key in NOISE_KEYS or key in TEXT_KEYS:
             continue
         if isinstance(value, (bool, int, float)) or (isinstance(value, str) and value and len(value) <= 200):
+            ret[key] = value
+    return ret
+
+
+def _cloudwatch_fields(target: dict[str, Any]) -> dict[str, Any]:
+    """
+    The CloudWatch metric and logs fields of a target, the log group lists cut to 10 with their count.
+
+    :param target:
+    :return:
+    """
+
+    ret: dict[str, Any] = {}
+    for key in CLOUDWATCH_KEYS:
+        value = target.get(key)
+        if value in (None, "", [], {}):
+            continue
+        if key in ("logGroups", "logGroupNames") and isinstance(value, list) and len(value) > 10:
+            ret.update({key: value[:10], f"{key}_count": len(value)})
+        else:
             ret[key] = value
     return ret
 
@@ -416,11 +570,47 @@ def describe_target(target: dict[str, Any]) -> str:
     return str(target.get("refId"))
 
 
+def _describe_ref_id(ref_id: Any, targets: dict[Any, dict[str, Any]], queries: list[dict[str, Any]]) -> str:
+    """
+    describe_target of the panel target of a refId, else of the query sent.
+
+    :param ref_id:
+    :param targets: the panel targets by refId
+    :param queries: the queries sent
+    :return:
+    """
+
+    return describe_target(targets.get(ref_id) or next((query for query in queries if query.get("refId") == ref_id), {"refId": ref_id}))
+
+
+def summarize_query_results(response: dict[str, Any], queries: list[dict[str, Any]], max_rows: int) -> dict[str, Any]:
+    """
+    The /api/ds/query response of query_datasource and query_datasources: the compact results of the refIds with data or
+    an error (a hint for known errors), no_data_ref_ids, empty_series, truncated when rows were cut to fit.
+
+    :param response:
+    :param queries: the queries sent
+    :param max_rows:
+    :return: {"results", "no_data_ref_ids", "empty_series" (when any), "truncated" (when cut)}
+    """
+
+    summary, truncated = summarize_query_response_within_size(response, max_rows)
+    add_error_hints(summary, queries)
+    results, no_data, empty = split_results(summary, [query.get("refId") for query in queries])
+    ret: dict[str, Any] = {"results": results, "no_data_ref_ids": no_data}
+    if empty:
+        ret["empty_series"] = empty
+    if truncated:
+        ret["truncated"] = True
+    return ret
+
+
 def summarize_panel_data(details: dict[str, Any], max_rows: int, include_queries: bool) -> dict[str, Any]:
     """
-    get_panel_data_details to the panel, the variables used, the labelled results of the refIds with frames or an
-    error, the refIds without data, and the compact queries of the refIds with a problem (all queries in full with
-    include_queries).
+    get_panel_data_details to the panel, the variables used (long lists shortened), the labelled results of the refIds
+    with data or an error (with a hint for known errors), the refIds without data (no frames, or frames without rows)
+    with what their empty frames were for, and the compact queries of the refIds with a problem (all queries in full
+    with include_queries). To fit, the rows are cut first, then the lists in the variables and the queries.
 
     :param details:
     :param max_rows:
@@ -431,27 +621,28 @@ def summarize_panel_data(details: dict[str, Any], max_rows: int, include_queries
     panel, queries = details["panel"], details["queries"]
     targets = {target.get("refId"): target for target in panel.get("targets") or [] if isinstance(target, dict)}
     ret: dict[str, Any] = {}
-    for rows in sorted({max_rows, min(max_rows, 20), min(max_rows, 5), 0}, reverse=True):
+    # Fewer rows first, then the lists in the variables and the queries cut.
+    for rows, list_cap in [(rows, None) for rows in sorted({max_rows, min(max_rows, 20), min(max_rows, 5), 0}, reverse=True)] + [(0, 10), (0, 3)]:
         summary = summarize_query_response(details["response"], rows)
-        results: dict[str, Any] = {}
-        no_data = []
-        for query in queries:
-            result = summary.get(query.get("refId")) or {}
-            if result.get("frames") or result.get("error"):
-                results[query.get("refId")] = {"label": describe_target(targets.get(query.get("refId")) or query), **result}
-            else:
-                no_data.append(query.get("refId"))
+        add_error_hints(summary, queries, targets)
+        results, no_data, empty = split_results(summary, [query.get("refId") for query in queries])
+        results = {ref_id: {"label": _describe_ref_id(ref_id, targets, queries), **result} for ref_id, result in results.items()}
         problems = set(no_data) | {ref_id for ref_id, result in results.items() if result.get("error")}
         ret = {"panel": {"id": panel.get("id"), "title": panel.get("title"), "type": panel.get("type")},
-               "resolved_variables": details["resolved_variables"], "results": results, "no_data_ref_ids": no_data}
+               "resolved_variables": compact_resolved_variables(details["resolved_variables"], min(list_cap or RESOLVED_VALUES_SHOWN, RESOLVED_VALUES_SHOWN)),
+               "results": results, "no_data_ref_ids": no_data}
+        if empty:
+            ret["empty_series"] = empty
         if include_queries:
             ret["queries"] = [{key: value for key, value in query.items() if key != "maxDataPoints"} for query in queries]
         elif problems:
             ret["queries"] = {query.get("refId"): compact_target(query, panel.get("datasource")) for query in queries
                               if query.get("refId") in problems}
+        if list_cap and "queries" in ret:
+            ret["queries"] = shrink_lists(ret["queries"], list_cap)
         if details["warnings"]:
             ret["warnings"] = details["warnings"]
-        if rows < max_rows:
+        if rows < max_rows or list_cap:
             ret["truncated"] = True
         if len(json.dumps(ret, default=str)) <= MAX_OUTPUT_CHARACTERS:
             return ret
@@ -694,11 +885,14 @@ def summarize_silence(silence: dict[str, Any]) -> dict[str, Any]:
             "rule_titles": [metadata["rule_title"]] if metadata.get("rule_title") else []}
 
 
-def summarize_annotation(annotation: dict[str, Any]) -> dict[str, Any]:
+def summarize_annotation(annotation: dict[str, Any], rules_by_id: dict[int, dict[str, Any]] | None = None) -> dict[str, Any]:
     """
-    An annotation: time, end, text, tags, dashboard, panel, login (no email), alert state fields.
+    An annotation: time, end, text, tags, dashboard, panel, login (no email), alert state fields. Alert annotations:
+    alert_id, rule_uid (alertUID, else looked up by alertId in rules_by_id) and rule_deleted when the rule no longer
+    exists; the alert name only when Grafana set one (it does not for Grafana managed rules).
 
     :param annotation:
+    :param rules_by_id: GrafanaAPI.get_alert_rule_ids, None when not looked up
     :return:
     """
 
@@ -706,12 +900,24 @@ def summarize_annotation(annotation: dict[str, Any]) -> dict[str, Any]:
                            "tags": [redact_text(tag, 100) for tag in annotation.get("tags") or []],
                            "dashboard_uid": annotation.get("dashboardUID"), "panel_id": annotation.get("panelId"),
                            "login": redact_text(annotation.get("login"), 100) or None,
-                           "type": "alert" if annotation.get("alertId") else "annotation"}
+                           "type": "alert" if annotation.get("alertId") or annotation.get("alertUID") else "annotation"}
     if annotation.get("timeEnd") and annotation.get("timeEnd") != annotation.get("time"):
         ret["time_end"] = to_iso(annotation["timeEnd"])
-    if annotation.get("alertId") or annotation.get("newState"):
-        ret["alert"] = {"name": annotation.get("alertName"), "new_state": annotation.get("newState"),
-                        "prev_state": annotation.get("prevState")}
+    if annotation.get("alertId") or annotation.get("alertUID") or annotation.get("newState"):
+        alert: dict[str, Any] = {"new_state": annotation.get("newState"), "prev_state": annotation.get("prevState")}
+        if annotation.get("alertName"):
+            alert["name"] = redact_text(annotation["alertName"], 200)
+        alert_id, alert_uid = annotation.get("alertId"), annotation.get("alertUID")
+        if alert_id:
+            alert["alert_id"] = alert_id
+        if alert_uid == ORPHANED_ALERT_RULE:
+            alert.update({"rule_uid": None, "rule_deleted": True})
+        elif alert_uid:
+            alert["rule_uid"] = alert_uid
+        elif alert_id and rules_by_id is not None:
+            rule = rules_by_id.get(alert_id)
+            alert.update({"rule_uid": rule["uid"]} if rule else {"rule_uid": None, "rule_deleted": True})
+        ret["alert"] = alert
     return ret
 
 
@@ -776,6 +982,13 @@ def summarize_evaluation(evaluation: dict[str, Any], max_rows: int = 5) -> dict[
         notes.append(f"The condition {condition} failed: the rule's error state {definition.get('exec_err_state')!r} applies")
     elif not instances:
         notes.append(f"The condition {condition} returned no series: the rule's no data state {definition.get('no_data_state')!r} applies")
+    for query in definition.get("data") or []:
+        ref_id = query.get("refId")
+        if ref_id == condition or query.get("datasourceUid") in AlertRule.EXPRESSION_DATASOURCE_UIDS:
+            continue
+        if ref_id in results and is_no_data(results[ref_id]):
+            notes.append(f"The query {ref_id} returned no rows: when the condition gets no data the rule's no data state "
+                         f"{definition.get('no_data_state')!r} applies")
     if definition.get("paused"):
         notes.append("The rule is paused: Grafana does not evaluate it")
     ret = {"uid": definition.get("uid"), "title": definition.get("title"), "condition": condition,

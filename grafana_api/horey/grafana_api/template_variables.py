@@ -23,6 +23,11 @@ REGEX_SPECIAL_CHARACTERS = re.compile(r"[\\^$*+?.()|\[\]{}/]")
 PROMETHEUS_REGEX_SPECIAL_CHARACTERS = re.compile(r"[$^*{}\[\]'+?.()|]")
 CUSTOM_OPTION_REGEX = re.compile(r"(?:\\,|[^,])+")
 CUSTOM_TEXT_VALUE_REGEX = re.compile(r"^\s*(.+)\s:\s(.+)$")
+# A CloudWatch Logs log group ARN, any partition, with or without the trailing ":*".
+LOG_GROUP_ARN_REGEX = re.compile(r"^arn:[^:]+:logs:[^:]*:[^:]*:log-group:(?P<name>[^:]+)(?::\*)?$")
+# The variable types whose saved value Grafana checks against the options when the dashboard loads (the scenes
+# MultiValueVariable types).
+VALIDATED_VARIABLE_TYPES = ("query", "custom", "datasource")
 
 
 def datasource_kind(datasource_type: str | None) -> str:
@@ -98,6 +103,132 @@ def parse_custom_query(query: Any) -> list[dict[str, str]]:
     return options
 
 
+def log_group_name(value: Any) -> Any:
+    """
+    The log group name of a log group ARN ("arn:aws:logs:us-east-1:123456789012:log-group:/ecs/service-horey:*" ->
+    "/ecs/service-horey"); other values unchanged.
+
+    :param value:
+    :return:
+    """
+
+    match = LOG_GROUP_ARN_REGEX.match(value) if isinstance(value, str) else None
+    return match.group("name") if match else value
+
+
+def normalize_log_groups(entries: list[Any]) -> list[Any]:
+    """
+    CloudWatch Logs logGroups as Grafana sends them: without a monitoring account the CloudWatch plugin passes
+    logGroups[].name to StartQuery as logGroupNames, so name must be the log group name, not the ARN
+    (grafana-cloudwatch-datasource pkg/cloudwatch/log_actions.go buildLogGroupIdentifiers; with a monitoring account
+    it uses the arn and trims the "*" itself, so arn is kept). A name that is a log group ARN, or an empty name next
+    to a log group ARN, becomes the log group name. Duplicates (by arn, else name) are removed, the order kept, as
+    Grafana's frontend does.
+
+    :param entries:
+    :return: a new list
+    """
+
+    ret: list[Any] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if isinstance(entry, dict):
+            entry = dict(entry)
+            name, arn = entry.get("name"), entry.get("arn")
+            if isinstance(name, str) and LOG_GROUP_ARN_REGEX.match(name):
+                entry["name"] = log_group_name(name)
+            elif not name and isinstance(arn, str) and LOG_GROUP_ARN_REGEX.match(arn):
+                entry["name"] = log_group_name(arn)
+            key = str(entry.get("arn") or entry.get("name"))
+        else:
+            key = json.dumps(entry, default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        ret.append(entry)
+    return ret
+
+
+def normalize_log_group_names(items: list[Any]) -> list[Any]:
+    """
+    Legacy CloudWatch Logs logGroupNames: log group ARNs become names, duplicates removed.
+
+    :param items:
+    :return: a new list
+    """
+
+    ret: list[Any] = []
+    for item in items:
+        item = log_group_name(item)
+        if item not in ret:
+            ret.append(item)
+    return ret
+
+
+def normalize_cloudwatch_logs_query(query: dict[str, Any]) -> dict[str, Any]:
+    """
+    A CloudWatch query with its logGroups and logGroupNames normalized, see normalize_log_groups. Every builder of
+    CloudWatch Logs queries uses it: panel targets, query_datasource and query_datasources.
+
+    :param query:
+    :return: a new dict
+    """
+
+    query = dict(query)
+    if isinstance(query.get("logGroups"), list):
+        query["logGroups"] = normalize_log_groups(query["logGroups"])
+    if isinstance(query.get("logGroupNames"), list):
+        query["logGroupNames"] = normalize_log_group_names(query["logGroupNames"])
+    return query
+
+
+def validate_current(model: dict[str, Any], options: list[dict[str, str]], value: Any, text: Any) -> tuple[Any, Any, str]:  # pylint: disable= too-many-return-statements
+    """
+    A saved variable value checked against the variable's options, as Grafana's dashboard does when it loads
+    (grafana/scenes packages/scenes/src/variables/variants/MultiValueVariable.ts getStateUpdateGivenNewOptions):
+    no options: "$__all" with includeAll or defaultToAll, else no value; "$__all": kept with includeAll, else the first
+    option; multi: the values (matched by value) that are still options, none - All with defaultToAll, else the first
+    option; single: matched by value, then by text, else All with defaultToAll, else the first option.
+
+    :param model: the variable's model: multi, includeAll, defaultToAll
+    :param options: [{"text", "value"}]
+    :param value: the saved current value
+    :param text: the saved current text
+    :return: (value, text, how) - how is "" when the saved value is valid, else what was used, e.g. "the first option"
+    """
+
+    multi, include_all, default_to_all = bool(model.get("multi")), bool(model.get("includeAll")), bool(model.get("defaultToAll"))
+    first = options[0] if options else None
+    if first is None:
+        if include_all or default_to_all:
+            return (value, text, "") if TemplateVariables.is_all(value) else (ALL_VALUE, ALL_TEXT, "All (the variable has no options)")
+        return ([], [], "no value (the variable has no options)") if multi else ("", "", "no value (the variable has no options)")
+    if TemplateVariables.is_all(value):
+        if include_all:
+            return value, text, ""
+        return ([first["value"]], [first["text"]], "the first option") if multi else (first["value"], first["text"], "the first option")
+    if multi:
+        current = [TemplateVariables.string(item) for item in (value if isinstance(value, (list, tuple)) else [value])]
+        by_value = {option["value"]: option for option in options}
+        valid = [item for item in current if item in by_value]
+        if valid == current and valid:
+            return value, text, ""
+        if valid:
+            return valid, [by_value[item]["text"] for item in valid], "the saved values that are still options"
+        if default_to_all:
+            return [ALL_VALUE], [ALL_TEXT], "All (default to All)"
+        return [first["value"]], [first["text"]], "the first option"
+    current_value = TemplateVariables.string(value[0] if isinstance(value, (list, tuple)) and value else value)
+    current_text = text[0] if isinstance(text, (list, tuple)) and text else text
+    matched = next((option for option in options if option["value"] == current_value), None) or \
+        next((option for option in options if option["text"] == current_text), None)
+    if matched is not None:
+        return (value, text, "") if matched["value"] == current_value else (matched["value"], matched["text"], "the option with the saved text")
+    if default_to_all:
+        return ALL_VALUE, ALL_TEXT, "All (default to All)"
+    return first["value"], first["text"], "the first option"
+
+
 @dataclasses.dataclass
 class ResolvedVariable:
     """
@@ -143,6 +274,7 @@ class TemplateVariables:
         self.resolver = resolver
         self.max_all_values = max_all_values
         self.cache: dict[str, ResolvedVariable] = {}
+        self.options_cache: dict[str, list[dict[str, str]] | None] = {}
         self.resolving: set[str] = set()
         # The values actually used by the interpolations: name -> value.
         self.used: dict[str, Any] = {}
@@ -205,7 +337,8 @@ class TemplateVariables:
 
     def _resolve(self, name: str) -> ResolvedVariable:
         """
-        Override or current value, $__all resolved.
+        Override or current value, $__all resolved. A saved value is checked against the options first, see
+        check_saved_value; an override is never replaced, a warning says when it is not an option.
 
         :param name:
         :return:
@@ -215,23 +348,113 @@ class TemplateVariables:
         multi = bool(model.get("multi") or model.get("includeAll"))
         if name in self.overrides:
             value, text = self.overrides[name], None
+            self.check_override(name, model, value)
         else:
             current = model.get("current") or {}
-            value, text = current.get("value"), current.get("text")
+            value, text = self.check_saved_value(name, model, current.get("value"), current.get("text"))
         if self.is_all(value):
             return self._resolve_all(name, model)
         if isinstance(value, (list, tuple)):
-            values = [self._string(item) for item in value]
+            values = [self.string(item) for item in value]
             if not values:
                 raise ValueError(f"Variable {name} has no value: pass variables={{'{name}': [...]}}, see get_variable_options")
             return ResolvedVariable(values, self._text(text, values), True)
-        value = "" if value is None else self._string(value)
+        value = "" if value is None else self.string(value)
         return ResolvedVariable(value, self._text(text, [value]), multi)
+
+    def options(self, name: str) -> list[dict[str, str]] | None:
+        """
+        A variable's options, looked up once: a custom variable's query (else its saved options); the saved options of
+        a variable that is never refreshed (refresh 0) or when there is no resolver; else the resolver's options (query
+        variables: GrafanaAPI.resolve_variable_options, as get_variable_options).
+
+        :param name:
+        :return: [{"text", "value"}], None when there is no source of options. Raises ValueError / RuntimeError when the
+            lookup fails.
+        """
+
+        if name in self.options_cache:
+            return self.options_cache[name]
+        model = self.models.get(name) or {}
+        saved = [{"text": self.string(option.get("text") if option.get("text") is not None else option.get("value")),
+                  "value": self.string(option.get("value"))} for option in model.get("options") or []
+                 if isinstance(option, dict) and option.get("value") not in (None, ALL_VALUE)]
+        options: list[dict[str, str]] | None = None
+        if model.get("type") == "custom":
+            options = parse_custom_query(model.get("query")) or saved or None
+        elif saved and (model.get("refresh") == 0 or self.resolver is None):
+            options = saved
+        elif self.resolver is not None and model:
+            options = list(self.resolver(model, self))
+        self.options_cache[name] = options
+        return options
+
+    def check_saved_value(self, name: str, model: dict[str, Any], value: Any, text: Any) -> tuple[Any, Any]:
+        """
+        A saved current value checked against the options of a query, custom or datasource variable, replaced as
+        Grafana's dashboard replaces it when it loads (validate_current), with a warning. When the options can not be
+        looked up the saved value is kept, with a warning.
+
+        :param name:
+        :param model:
+        :param value:
+        :param text:
+        :return: (value, text) to use
+        """
+
+        if model.get("type") not in VALIDATED_VARIABLE_TYPES:
+            return value, text
+        if self.is_all(value) and model.get("includeAll"):
+            return value, text
+        try:
+            options = self.options(name)
+        except (ValueError, RuntimeError) as error_inst:
+            self.warnings.append(f"{name}: the saved value {value!r} could not be checked against the variable's options "
+                                 f"({str(error_inst)[:200]}): used as it is")
+            return value, text
+        if options is None:
+            return value, text
+        if not options:
+            # Grafana would clear the value (no options): a query built from no value says nothing, keep the saved one.
+            self.warnings.append(f"{name}: the variable has no options now, the saved value {value!r} could not be checked: "
+                                 f"used as it is, see get_variable_options")
+            return value, text
+        new_value, new_text, how = validate_current(model, options, value, text)
+        if how:
+            saved = "$__all (All), but the variable has no include All option" if self.is_all(value) and not model.get("includeAll") \
+                else f"{value!r} is not an option of the variable"
+            self.warnings.append(f"{name}: the saved value {saved}; used {new_value!r} ({how}) as Grafana does. Pass "
+                                 f"variables={{'{name}': [...]}} to choose, see get_variable_options")
+        return new_value, new_text
+
+    def check_override(self, name: str, model: dict[str, Any], value: Any) -> None:
+        """
+        A value the caller passed is kept; a warning says when it is not an option. When the options can not be looked
+        up nothing is said.
+
+        :param name:
+        :param model:
+        :param value:
+        :return:
+        """
+
+        if model.get("type") not in VALIDATED_VARIABLE_TYPES or self.is_all(value):
+            return
+        try:
+            options = self.options(name)
+        except (ValueError, RuntimeError):
+            return
+        if not options:
+            return
+        known = {option["value"] for option in options} | {option["text"] for option in options}
+        unknown = [self.string(item) for item in (value if isinstance(value, (list, tuple)) else [value]) if self.string(item) not in known]
+        if unknown:
+            self.warnings.append(f"{name}: {unknown!r} passed in variables {'is' if len(unknown) == 1 else 'are'} not among the "
+                                 f"variable's options: used as passed, see get_variable_options")
 
     def _resolve_all(self, name: str, model: dict[str, Any]) -> ResolvedVariable:
         """
-        $__all: the custom all value; a custom variable's options; the saved options of a variable that is never
-        refreshed (refresh 0); else the resolver's options (the saved options when there is no resolver).
+        $__all: the custom all value, else the values of the options (see options).
 
         :param name:
         :param model:
@@ -241,19 +464,11 @@ class TemplateVariables:
         all_value = model.get("allValue")
         if isinstance(all_value, str) and all_value:
             return ResolvedVariable(all_value, ALL_TEXT, True, all_value=self.interpolate_string(all_value, "glob"))
-        saved = [self._string(option.get("value")) for option in model.get("options") or []
-                 if isinstance(option, dict) and option.get("value") not in (None, ALL_VALUE)]
-        values: list[str] = []
         reason = ""
-        if model.get("type") == "custom":
-            values = saved or [option["value"] for option in parse_custom_query(model.get("query"))]
-        elif saved and (model.get("refresh") == 0 or self.resolver is None):
-            values = saved
-        elif self.resolver is not None and model:
-            try:
-                values = [option["value"] for option in self.resolver(model, self)]
-            except (ValueError, RuntimeError) as error_inst:
-                reason = f" ({error_inst})"
+        try:
+            values = [option["value"] for option in self.options(name) or []]
+        except (ValueError, RuntimeError) as error_inst:
+            values, reason = [], f" ({error_inst})"
         if not values:
             raise ValueError(f"Variable {name} is $__all and its values could not be resolved{reason}: pass "
                              f"variables={{'{name}': [...]}}, see get_variable_options")
@@ -263,7 +478,7 @@ class TemplateVariables:
         return ResolvedVariable(values, ALL_TEXT, True)
 
     @staticmethod
-    def _string(value: Any) -> str:
+    def string(value: Any) -> str:
         """
         A value as a string, booleans in JSON form.
 
@@ -273,7 +488,7 @@ class TemplateVariables:
 
         if isinstance(value, bool):
             return "true" if value else "false"
-        return str(value)
+        return "" if value is None else str(value)
 
     @staticmethod
     def _text(text: Any, values: list[str]) -> str:
@@ -489,7 +704,7 @@ class TemplateVariables:
             special["region"] = self.single_value(target.pop("region"), "region")
         target = self.interpolate(target, kind)
         target.update(special)
-        return target
+        return normalize_cloudwatch_logs_query(target)
 
     def _expand_list(self, items: list[Any]) -> list[Any]:
         """

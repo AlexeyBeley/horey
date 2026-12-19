@@ -22,7 +22,15 @@ from horey.grafana_api.folder import Folder
 from horey.grafana_api.grafana_object import GrafanaObject
 from horey.grafana_api.notification_policy import NotificationPolicyTree
 from horey.grafana_api.receiver import Receiver
-from horey.grafana_api.template_variables import ALL_VALUE, TemplateVariables, datasource_kind, parse_custom_query
+from horey.grafana_api.template_variables import (
+    ALL_VALUE,
+    VALIDATED_VARIABLE_TYPES,
+    TemplateVariables,
+    datasource_kind,
+    normalize_cloudwatch_logs_query,
+    parse_custom_query,
+    validate_current,
+)
 from horey.grafana_api.time_utils import check_time_range, parse_time, to_iso, to_query_time
 from horey.replacement_engine.replacement_engine import ReplacementEngine
 
@@ -64,6 +72,8 @@ class GrafanaAPI:
     CLOUDWATCH_STATISTICS = ("Average", "Maximum", "Minimum", "Sum", "SampleCount")
     # The default notification policy tree of the RoutingTree resource.
     ROUTING_TREE_NAME = "user-defined"
+    # Accepted as the default tree's name too (pkg/services/ngalert/models/notifications.go DefaultRoutingTreeNameAlias).
+    ROUTING_TREE_NAME_ALIAS = "default"
     # How /api/v1/provisioning/contact-points returns secure settings.
     PROVISIONING_SECRET_VALUE = "[REDACTED]"
 
@@ -417,6 +427,8 @@ class GrafanaAPI:
         else:
             ret["query"] = query
         ret.update(extra or {})
+        if datasource_type == "cloudwatch":
+            ret = normalize_cloudwatch_logs_query(ret)
         return ret
 
     @staticmethod
@@ -1573,13 +1585,13 @@ class GrafanaAPI:
                           "spec": {"title": name, "integrations": integrations}})
                 for name, integrations in grouped.items()]
 
-    def get_notification_policy_tree(self) -> dict[str, Any]:
+    def get_routing_trees(self) -> tuple[str, dict[str, dict[str, Any]]]:
         """
-        The notification policy tree, normalized (NotificationPolicyTree): the default ("user-defined") RoutingTree of
-        notifications.alerting.grafana.app/v1beta1, or GET /api/v1/provisioning/policies where that API is not served.
+        Every notification policy tree, normalized (NotificationPolicyTree): the RoutingTree resources of
+        notifications.alerting.grafana.app/v1beta1, the default one named "user-defined"; where that API is not served,
+        GET /api/v1/provisioning/policies, the default tree only.
 
-        :return: {"source": "routingtrees" or "provisioning", "tree": the root route, "other_trees": [names of the
-            other routing trees]}
+        :return: ("routingtrees" or "provisioning", {name: root route}), the default tree first
         """
 
         try:
@@ -1589,12 +1601,184 @@ class GrafanaAPI:
                 raise
             items = None
         if items:
-            names = [(item.get("metadata") or {}).get("name") for item in items]
-            tree = items[names.index(self.ROUTING_TREE_NAME)] if self.ROUTING_TREE_NAME in names else items[0]
-            return {"source": "routingtrees", "tree": NotificationPolicyTree.from_routing_tree(tree.get("spec") or {}),
-                    "other_trees": [name for name in names if name != (tree.get("metadata") or {}).get("name")]}
-        return {"source": "provisioning", "other_trees": [],
-                "tree": NotificationPolicyTree.from_provisioning_route(self.get("v1/provisioning/policies", old_style=True))}
+            trees = {str((item.get("metadata") or {}).get("name")): NotificationPolicyTree.from_routing_tree(item.get("spec") or {})
+                     for item in items}
+            default = self.ROUTING_TREE_NAME if self.ROUTING_TREE_NAME in trees else next(iter(trees))
+            return "routingtrees", {default: trees.pop(default), **trees}
+        return "provisioning", {self.ROUTING_TREE_NAME: NotificationPolicyTree.from_provisioning_route(
+            self.get("v1/provisioning/policies", old_style=True))}
+
+    def get_notification_policy_tree(self, name: str | None = None) -> dict[str, Any]:
+        """
+        A notification policy tree, normalized (NotificationPolicyTree), see get_routing_trees.
+
+        :param name: a named routing tree; None, "user-defined" or "default" - the default tree
+        :return: {"source": "routingtrees" or "provisioning", "name", "tree": the root route, "default_tree": the default
+            tree's root route, "other_trees": [names of the other routing trees]}
+        """
+
+        source, trees = self.get_routing_trees()
+        default = next(iter(trees))
+        if name in (None, "", self.ROUTING_TREE_NAME, self.ROUTING_TREE_NAME_ALIAS):
+            name = default
+        if name not in trees:
+            raise ValueError(f"Routing tree {name!r} not found, the routing trees: {list(trees)}")
+        return {"source": source, "name": name, "tree": trees[name], "default_tree": trees[default],
+                "other_trees": [tree_name for tree_name in trees if tree_name != name]}
+
+    def get_rule_routing_context(self, uid: str) -> dict[str, Any]:
+        """
+        What routing a rule's alerts depends on: from rules.alerting.grafana.app/v1beta1, or GET
+        /api/v1/provisioning/alert-rules/{uid} where that API is not served. The folder title comes from the folder:
+        Grafana sets it as the grafana_folder label (pkg/services/ngalert/models/alert_rule.go FolderTitleLabel).
+
+        :param uid: rule uid
+        :return: {"uid", "title", "labels", "folder_uid", "folder_title" (None when the folder can not be read),
+            "notification_settings": {"type", "receiver", "routing_tree", "group_by", "group_wait", "group_interval",
+            "repeat_interval", "mute_time_intervals", "active_time_intervals"} or None}
+        """
+
+        dict_src = self.get_alert_rule_raw(uid)
+        if dict_src is not None:
+            rule = AlertRule(dict_src)
+            spec = rule.spec or {}
+            settings = spec.get("notificationSettings") if isinstance(spec.get("notificationSettings"), dict) else None
+            title, labels, folder_uid = rule.title, spec.get("labels") or {}, rule.folder_uid
+        else:
+            try:
+                provisioned = self.get(f"v1/provisioning/alert-rules/{uid}", old_style=True)
+            except GrafanaAPIError as error_inst:
+                if error_inst.status_code == 404:
+                    raise ValueError(f"Alert rule not found: {uid}, get the uids with list_alert_rules") from error_inst
+                raise
+            settings = provisioned.get("notification_settings") if isinstance(provisioned.get("notification_settings"), dict) else None
+            title, labels, folder_uid = provisioned.get("title"), provisioned.get("labels") or {}, provisioned.get("folderUID")
+        folder_title = None
+        if folder_uid:
+            try:
+                folder_title = Folder(self.get(self._folders_path(folder_uid))).title
+            except (GrafanaAPIError, ValueError):
+                folder_title = None
+        return {"uid": uid, "title": title, "labels": {str(key): str(value) for key, value in labels.items()},
+                "folder_uid": folder_uid, "folder_title": folder_title,
+                "notification_settings": self.normalize_notification_settings(settings)}
+
+    @staticmethod
+    def normalize_notification_settings(settings: dict[str, Any] | None) -> dict[str, Any] | None:
+        """
+        A rule's notification settings from either API (camelCase of the App Platform, snake_case of provisioning).
+        The type defaults to SimplifiedRouting, NamedRoutingTree when only a routing tree is set.
+
+        :param settings:
+        :return: {"type", "receiver", "routing_tree", "group_by", "group_wait", "group_interval", "repeat_interval",
+            "mute_time_intervals", "active_time_intervals"}, None when the rule has none
+        """
+
+        if not settings:
+            return None
+
+        def field(camel: str, snake: str) -> Any:
+            return settings.get(camel) if settings.get(camel) is not None else settings.get(snake)
+
+        routing_tree = field("routingTree", "routing_tree") or settings.get("policy")
+        settings_type = settings.get("type") or ("NamedRoutingTree" if routing_tree and not settings.get("receiver") else "SimplifiedRouting")
+        return {"type": settings_type, "receiver": settings.get("receiver"), "routing_tree": routing_tree,
+                "group_by": field("groupBy", "group_by"), "group_wait": field("groupWait", "group_wait"),
+                "group_interval": field("groupInterval", "group_interval"), "repeat_interval": field("repeatInterval", "repeat_interval"),
+                "mute_time_intervals": field("muteTimeIntervals", "mute_time_intervals") or [],
+                "active_time_intervals": field("activeTimeIntervals", "active_time_intervals") or []}
+
+    def get_notification_routing(self, labels: dict[str, str] | None = None, rule_uid: str | None = None,
+                                 tree_name: str | None = None) -> dict[str, Any]:
+        """
+        How alerts are routed, as Grafana's Alertmanager routes them. Grafana puts generated routes before the user
+        defined ones: first the autogenerated routes of the rules that set their contact point (SimplifiedRouting,
+        matched by the labels __grafana_autogenerated__ and __grafana_receiver__, pkg/services/ngalert/notifier/
+        autogen_alertmanager.go), then the named routing trees (NamedRoutingTree, matched by __grafana_managed_route__,
+        pkg/services/ngalert/notifier/managed_routes.go), then the default tree.
+
+        :param labels: alert labels; with rule_uid: instance labels laid over the rule's labels
+        :param rule_uid: route this rule's alerts: by its notification settings
+        :param tree_name: the tree to show and match, see get_notification_policy_tree; with rule_uid the rule decides
+        :return: {"source", "name", "tree", "other_trees", "routing": "simplified", "named_tree" or
+            "notification_policies", "matched_routes" (when labels or rule_uid), "labels_used" (rule_uid), "notes",
+            "rule" (rule_uid: uid, title, notification_settings)}
+        """
+
+        notes: list[str] = []
+        labels = {str(key): str(value) for key, value in (labels or {}).items()}
+        settings = None
+        ret: dict[str, Any] = {}
+        if rule_uid:
+            GrafanaObject.validate_uid(rule_uid, "rule uid")
+            context = self.get_rule_routing_context(rule_uid)
+            settings = context["notification_settings"]
+            labels = {**context["labels"], "alertname": str(context["title"]),
+                      **({"grafana_folder": context["folder_title"]} if context["folder_title"] else {}), **labels}
+            if not context["folder_title"]:
+                notes.append(f"The folder {context['folder_uid']!r} of the rule could not be read: grafana_folder is not in labels_used")
+            ret.update({"rule": {"uid": rule_uid, "title": context["title"], "notification_settings": settings},
+                        "labels_used": labels})
+            if settings and settings["type"] == "NamedRoutingTree":
+                tree_name = settings["routing_tree"]
+            elif settings:
+                tree_name = None
+        elif labels.get(NotificationPolicyTree.RECEIVER_LABEL):
+            settings = {"type": "SimplifiedRouting", "receiver": labels[NotificationPolicyTree.RECEIVER_LABEL]}
+            if labels.get(NotificationPolicyTree.SETTINGS_HASH_LABEL):
+                notes.append("The alert carries __grafana_route_settings_hash__: the rule overrides some of the grouping or "
+                             "timing settings, pass rule_uid to see them")
+        elif labels.get(NotificationPolicyTree.NAMED_ROUTE_LABEL):
+            tree_name = labels[NotificationPolicyTree.NAMED_ROUTE_LABEL]
+        policies = self.get_notification_policy_tree(tree_name)
+        ret.update({key: policies[key] for key in ("source", "name", "tree", "other_trees")})
+        if settings and settings["type"] == "SimplifiedRouting":
+            ret["routing"] = "simplified"
+            ret["matched_routes"] = [NotificationPolicyTree.simplified_route(settings, policies["default_tree"])]
+            notes.append(f"The contact point {settings['receiver']!r} is set on the rule (simplified routing): the notification "
+                         f"policy tree is not used for this rule's alerts")
+        else:
+            is_default = policies["tree"] is policies["default_tree"]
+            ret["routing"] = "notification_policies" if is_default else "named_tree"
+            if rule_uid or labels:
+                # A named tree is a child of the default root: its unset receiver and group_by come from there, its unset
+                # timings are Alertmanager's defaults (managed_routes.go GeneratedSubRoute).
+                ret["matched_routes"] = NotificationPolicyTree.match(
+                    policies["tree"], labels, None if is_default else NotificationPolicyTree.inherited_from(policies["default_tree"]),
+                    "(default policy)" if is_default else f"(routing tree {policies['name']})")
+        if not rule_uid and ret["routing"] == "notification_policies":
+            simplified_rules = self.count_simplified_routing_rules()
+            if simplified_rules:
+                notes.append(f"{simplified_rules} alert rules set their contact point directly (simplified routing) and bypass "
+                             f"this tree: pass rule_uid to see how a rule's alerts are routed")
+        ret["notes"] = notes
+        return ret
+
+    def count_simplified_routing_rules(self) -> int:
+        """
+        The number of rules that set their contact point directly: the sum of the receivers' in use rules counts
+        (one request). 0 when the receivers API does not report it.
+
+        :return:
+        """
+
+        try:
+            return sum(receiver.in_use_rules for receiver in self.init_receivers())
+        except GrafanaAPIError:
+            return 0
+
+    def get_alert_rule_ids(self) -> dict[int, dict[str, Any]]:
+        """
+        The rules by numeric id, which old alert annotations reference (alertId): GET /api/v1/provisioning/alert-rules
+        returns id and uid (pkg/services/ngalert/api/tooling/definitions/provisioning_alert_rules.go
+        ProvisionedAlertRule).
+
+        :return: {id: {"uid", "title"}}
+        """
+
+        return {int(rule["id"]): {"uid": rule.get("uid"), "title": rule.get("title")}
+                for rule in self.get("v1/provisioning/alert-rules", old_style=True) or []
+                if isinstance(rule, dict) and isinstance(rule.get("id"), int)}
 
     def get_time_intervals(self) -> list[dict[str, Any]]:
         """
@@ -1859,6 +2043,7 @@ class GrafanaAPI:
         :param name:
         :param variables: overrides of the other variables, {name: value or [values]}
         :return: {"name", "type", "options": [{"text", "value"}], "current": {"text", "value"}, "current_is_valid",
+            "fallback_value": what get_panel_data uses instead of an invalid saved value (validate_current), else None,
             "multi", "include_all", "warnings"}
         """
 
@@ -1869,15 +2054,34 @@ class GrafanaAPI:
             raise ValueError(f"Variable {name} not found in dashboard {dashboard_uid}, its variables: {sorted(template.models)}")
         options = self.resolve_variable_options(model, template, dashboard)
         current = model.get("current") or {}
+        current_is_valid, fallback_value = self.check_current_value(model, options)
+        return {"name": name, "type": model.get("type"), "options": options,
+                "current": {"text": current.get("text"), "value": current.get("value")}, "current_is_valid": current_is_valid,
+                "fallback_value": fallback_value, "multi": bool(model.get("multi")), "include_all": bool(model.get("includeAll")),
+                "warnings": template.warnings}
+
+    @staticmethod
+    def check_current_value(model: dict[str, Any], options: list[dict[str, str]]) -> tuple[bool, Any]:
+        """
+        Whether a variable's saved value is valid, and what Grafana uses instead (validate_current, query, custom and
+        datasource variables). Other types: valid when every value is an option's value or text.
+
+        :param model:
+        :param options:
+        :return: (current_is_valid, fallback_value: None when valid)
+        """
+
+        current = model.get("current") or {}
         current_value = current.get("value")
+        if model.get("type") in VALIDATED_VARIABLE_TYPES:
+            fallback, _, how = validate_current(model, options, current_value, current.get("text"))
+            return not how, fallback if how else None
         current_values = [str(item) for item in (current_value if isinstance(current_value, list) else [current_value])
                           if item not in (None, ALL_VALUE)]
         valid = {option["value"] for option in options} | {option["text"] for option in options}
-        current_is_valid = bool(model.get("includeAll")) if TemplateVariables.is_all(current_value) else \
-            bool(current_values) and all(value in valid for value in current_values)
-        return {"name": name, "type": model.get("type"), "options": options,
-                "current": {"text": current.get("text"), "value": current_value}, "current_is_valid": current_is_valid,
-                "multi": bool(model.get("multi")), "include_all": bool(model.get("includeAll")), "warnings": template.warnings}
+        if TemplateVariables.is_all(current_value):
+            return bool(model.get("includeAll")), None
+        return bool(current_values) and all(value in valid for value in current_values), None
 
     def variable_options_resolver(self, dashboard: dict[str, Any]) -> Callable[[dict[str, Any], TemplateVariables], list[dict[str, str]]]:
         """

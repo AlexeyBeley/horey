@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 
 from horey.grafana_api.grafana_api import GrafanaAPI
-from horey.grafana_api.template_variables import (TemplateVariables, datasource_kind, parse_custom_query, prometheus_regex_escape,
-                                                  regex_escape)
+from horey.grafana_api.template_variables import (TemplateVariables, datasource_kind, log_group_name, normalize_cloudwatch_logs_query,
+                                                  parse_custom_query, prometheus_regex_escape, regex_escape, validate_current)
 
 # pylint: disable= missing-function-docstring
 
@@ -134,8 +134,8 @@ def test_cloudwatch_log_groups_all_are_expanded() -> None:
               "logGroups": [{"arn": "$log_group", "name": "$log_group", "accountId": "123456789012"}],
               "logGroupNames": ["$log_group"]}
     query = template.interpolate_target(target, "cloudwatch")
-    assert query["logGroups"] == [{"arn": arn, "name": arn, "accountId": "123456789012"} for arn in LOG_GROUP_ARNS]
-    assert query["logGroupNames"] == LOG_GROUP_ARNS
+    assert query["logGroups"] == [{"arn": arn, "name": arn.rsplit(":", 1)[-1], "accountId": "123456789012"} for arn in LOG_GROUP_ARNS]
+    assert query["logGroupNames"] == ["/ecs/horey-1", "/ecs/horey-2"]
     assert resolver.calls == ["log_group"], "resolved once"
     assert template.used == {"log_group": LOG_GROUP_ARNS}
 
@@ -243,8 +243,130 @@ def test_parse_custom_query() -> None:
 def test_grafana_api_compatibility_wrappers() -> None:
     assert GrafanaAPI.interpolate({"q": "$a $b", "l": ["$a"]}, {"a": ["x.1", "y"], "b": "z"}) == {"q": "(x\\.1|y) z", "l": ["(x\\.1|y)"]}
     assert GrafanaAPI.interpolate("IN ($a)", {"a": ["x", "o'y"]}, sql=True) == "IN ('x','o''y')"
-    variables = GrafanaAPI.get_variable_values(dashboard({"name": "region", "type": "custom", "current": {"value": "$__all"},
+    variables = GrafanaAPI.get_variable_values(dashboard({"name": "region", "type": "custom", "current": {"value": "$__all"}, "includeAll": True,
                                                           "query": "region-a,region-b"}), {"extra": "x"})
     assert variables == {"region": ["region-a", "region-b"], "extra": "x"}
     with pytest.raises(ValueError, match="Variable host is \\$__all and its values could not be resolved"):
         GrafanaAPI.get_variable_values(dashboard(query_variable("host", "$__all")))
+
+
+# B2: CloudWatch Logs log group names.
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value, expected", [
+    ("arn:aws:logs:us-east-1:123456789012:log-group:/ecs/service-horey:*", "/ecs/service-horey"),
+    ("arn:aws:logs:us-east-1:123456789012:log-group:/ecs/service-horey", "/ecs/service-horey"),
+    ("arn:aws-us-gov:logs:us-gov-west-1:123456789012:log-group:/ecs/service-horey:*", "/ecs/service-horey"),
+    ("arn:aws-cn:logs:cn-north-1:123456789012:log-group:service_horey.1#2", "service_horey.1#2"),
+    ("/ecs/service-horey", "/ecs/service-horey"),
+    ("arn:aws:sns:us-east-1:123456789012:topic-horey", "arn:aws:sns:us-east-1:123456789012:topic-horey"),
+    ("arn:aws:logs:us-east-1:123456789012:destination:destination-horey", "arn:aws:logs:us-east-1:123456789012:destination:destination-horey"),
+    (None, None)])
+def test_log_group_name(value: Any, expected: Any) -> None:
+    assert log_group_name(value) == expected
+
+
+@pytest.mark.unit
+def test_normalize_cloudwatch_logs_query() -> None:
+    arn = LOG_GROUP_ARNS[0] + ":*"
+    query = {"queryMode": "Logs", "logGroups": [{"arn": arn, "name": arn}, {"arn": arn, "name": "/ecs/horey-1"}, {"arn": LOG_GROUP_ARNS[1]},
+                                                {"arn": "/ecs/plain-horey", "name": "/ecs/plain-horey"}, "not-a-dict-horey"],
+             "logGroupNames": [arn, "/ecs/horey-1", "/ecs/plain-horey"]}
+    assert normalize_cloudwatch_logs_query(query) == {
+        "queryMode": "Logs",
+        "logGroups": [{"arn": arn, "name": "/ecs/horey-1"}, {"arn": LOG_GROUP_ARNS[1], "name": "/ecs/horey-2"},
+                      {"arn": "/ecs/plain-horey", "name": "/ecs/plain-horey"}, "not-a-dict-horey"],
+        "logGroupNames": ["/ecs/horey-1", "/ecs/plain-horey"]}
+    assert query["logGroups"][0]["name"] == arn, "the input is not changed"
+
+
+@pytest.mark.unit
+def test_cloudwatch_log_groups_single_value_arn() -> None:
+    template = TemplateVariables(dashboard(), {"log_group": LOG_GROUP_ARNS[0]})
+    query = template.interpolate_target({"refId": "A", "logGroups": [{"arn": "$log_group", "name": "$log_group"}]}, "cloudwatch")
+    assert query["logGroups"] == [{"arn": LOG_GROUP_ARNS[0], "name": "/ecs/horey-1"}]
+    template = TemplateVariables(dashboard(), {"log_group": ["/ecs/plain-horey-1", "/ecs/plain-horey-2"]})
+    query = template.interpolate_target({"refId": "A", "logGroups": [{"arn": "$log_group", "name": "$log_group"}]}, "cloudwatch")
+    assert query["logGroups"] == [{"arn": "/ecs/plain-horey-1", "name": "/ecs/plain-horey-1"},
+                                  {"arn": "/ecs/plain-horey-2", "name": "/ecs/plain-horey-2"}]
+
+
+# B3: saved values checked against the options as Grafana's dashboard does.
+
+OPTIONS = [{"text": "Text Horey 1", "value": "value-horey-1"}, {"text": "Text Horey 2", "value": "value-horey-2"}]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model, value, text, expected", [
+    ({"multi": True}, ["value-horey-2"], ["Text Horey 2"], (["value-horey-2"], ["Text Horey 2"], "")),
+    ({"multi": True}, ["value-horey-stale", "value-horey-2"], None, (["value-horey-2"], ["Text Horey 2"], "the saved values that are still options")),
+    ({"multi": True}, ["value-horey-stale"], None, (["value-horey-1"], ["Text Horey 1"], "the first option")),
+    ({"multi": True, "defaultToAll": True}, ["value-horey-stale"], None, (["$__all"], ["All"], "All (default to All)")),
+    ({}, "value-horey-stale", "Text Horey 2", ("value-horey-2", "Text Horey 2", "the option with the saved text")),
+    ({}, "value-horey-stale", "Text Horey stale", ("value-horey-1", "Text Horey 1", "the first option")),
+    ({}, "value-horey-2", "anything", ("value-horey-2", "anything", "")),
+    ({"includeAll": True}, "$__all", "All", ("$__all", "All", "")),
+    ({}, "$__all", "All", ("value-horey-1", "Text Horey 1", "the first option")),
+    ({"multi": True}, ["$__all"], ["All"], (["value-horey-1"], ["Text Horey 1"], "the first option"))])
+def test_validate_current(model: dict[str, Any], value: Any, text: Any, expected: tuple[Any, Any, str]) -> None:
+    assert validate_current(model, OPTIONS, value, text) == expected
+
+
+@pytest.mark.unit
+def test_validate_current_without_options() -> None:
+    assert validate_current({"includeAll": True}, [], "value-horey", None) == ("$__all", "All", "All (the variable has no options)")
+    assert validate_current({"multi": True}, [], ["value-horey"], None)[0] == []
+
+
+@pytest.mark.unit
+def test_saved_value_checked_against_options() -> None:
+    resolver = Resolver({"service": ["service-horey-1", "service-horey-2"]})
+    template = TemplateVariables(dashboard(query_variable("service", ["service-horey-stale"])), resolver=resolver)
+    assert template.values_of("service") == ["service-horey-1"]
+    assert template.values_of("service") == ["service-horey-1"]
+    assert resolver.calls == ["service"], "the options are looked up once"
+    assert template.warnings[0].startswith("service: the saved value ['service-horey-stale'] is not an option of the variable; used "
+                                           "['service-horey-1'] (the first option)")
+
+
+@pytest.mark.unit
+def test_saved_value_refresh_never_uses_saved_options() -> None:
+    resolver = Resolver({"host": ["host-horey-9"]})
+    variable = {"name": "host", "type": "query", "refresh": 0, "current": {"value": "host-horey-stale"},
+                "options": [{"text": "host-horey-1", "value": "host-horey-1"}, {"text": "All", "value": "$__all"}]}
+    template = TemplateVariables(dashboard(variable), resolver=resolver)
+    assert template.values_of("host") == ["host-horey-1"] and not resolver.calls
+
+
+@pytest.mark.unit
+def test_saved_all_without_include_all_and_with() -> None:
+    resolver = Resolver({"host": ["host-horey-1", "host-horey-2"]})
+    without = TemplateVariables(dashboard(query_variable("host", "$__all", multi=False, includeAll=False)), resolver=resolver)
+    assert without.values_of("host") == ["host-horey-1"]
+    assert "the variable has no include All option" in without.warnings[0]
+    with_all = TemplateVariables(dashboard(query_variable("host", "$__all")), resolver=resolver)
+    assert with_all.values_of("host") == ["host-horey-1", "host-horey-2"] and not with_all.warnings
+
+
+@pytest.mark.unit
+def test_override_is_never_replaced() -> None:
+    template = TemplateVariables(dashboard(query_variable("host", "host-horey-1")), {"host": ["host-horey-1", "host-horey-9"]},
+                                 resolver=Resolver({"host": ["host-horey-1"]}))
+    assert template.values_of("host") == ["host-horey-1", "host-horey-9"]
+    assert template.warnings == ["host: ['host-horey-9'] passed in variables is not among the variable's options: used as passed, "
+                                 "see get_variable_options"]
+
+
+@pytest.mark.unit
+def test_option_lookup_failure_keeps_saved_value() -> None:
+    template = TemplateVariables(dashboard(query_variable("host", ["host-horey-stale"])), resolver=Resolver(error=RuntimeError("error-horey")))
+    assert template.values_of("host") == ["host-horey-stale"]
+    assert template.warnings == ["host: the saved value ['host-horey-stale'] could not be checked against the variable's options "
+                                 "(error-horey): used as it is"]
+
+
+@pytest.mark.unit
+def test_constant_and_textbox_are_not_checked() -> None:
+    template = TemplateVariables(dashboard({"name": "text", "type": "textbox", "current": {"value": "free-horey"}, "query": "other-horey"}),
+                                 resolver=Resolver(error=RuntimeError("error-horey")))
+    assert template.values_of("text") == ["free-horey"] and not template.warnings

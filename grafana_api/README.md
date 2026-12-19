@@ -186,25 +186,47 @@ They send GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, whic
   `:json`, `:raw`, `:text` and `:queryparam` work. `$__all` takes the `allValue`, a custom variable's options, or a
   query variable's values from its data source (as `get_variable_options` lists them). When they can not be resolved,
   the tool says to pass `variables` and sends nothing.
+- A saved variable value that is not one of the variable's options is replaced as Grafana's dashboard does when it
+  loads (scenes `MultiValueVariable`): the saved values still among the options, else the first option (All with
+  "default to All"); `$__all` on a variable without include All is the first option. `get_panel_data` warns about it,
+  `get_variable_options` returns the replacement as `fallback_value`. Values passed in `variables` are never replaced.
+- CloudWatch Logs `logGroups` are sent with `name` = the log group name, also when the variable value or the caller
+  gives the ARN: Grafana passes `name` to StartQuery as `logGroupNames`.
+- A refId whose frames have no rows is reported in `no_data_ref_ids`, with the labels of the empty frames in
+  `empty_series`. Known errors (e.g. too many CloudWatch log groups) get a `hint`.
+- `get_notification_policies` follows Grafana's three routing modes: `rule_uid` routes a rule's alerts by its
+  notification settings (a contact point set on the rule bypasses the tree; a named routing tree, `tree_name`, is
+  matched instead of the default tree); `labels` alone match the default tree.
+- Alert annotations of `list_annotations` carry the `rule_uid` (`rule_deleted` when the rule no longer exists).
 - Grafana 12 serves only `v0alpha1` of the notifications API: contact points, notification policies and time intervals
   fall back to `/api/v1/provisioning/...`, and `evaluate_alert_rule` reads the rule from
   `/api/v1/provisioning/alert-rules/{uid}`.
 - Each tool calls a `GrafanaAPI` method, usable directly: e.g. `get_panel_data_details`, `get_variable_options`,
   `get_alert_state_history`, `get_alertmanager_alerts`, `get_silences`, `get_contact_points`,
-  `get_notification_policy_tree`, `get_time_intervals`, `evaluate_alert_rule`, `get_annotations`,
+  `get_notification_policy_tree`, `get_notification_routing`, `get_time_intervals`, `evaluate_alert_rule`, `get_annotations`,
   `check_datasource_health`, `get_server_health`, `search_dashboards`, `find_dashboard_panels`, `build_queries`.
 
 ## Tests
 
-Offline unit tests, the Grafana API is mocked:
+Offline unit tests, the Grafana API is mocked. From the repository root of a clean checkout, with
+[uv](https://docs.astral.sh/uv/) (the horey packages come from the source tree, nothing has to be installed):
 
 ```bash
-build/_build/_venv/bin/python -m pytest -m unit grafana_api/tests/test_alert_rule.py \
+PYTHONPATH=$PWD/grafana_api:$PWD/common_utils:$PWD/configuration_policy:$PWD/h_logger:$PWD/replacement_engine:$PWD/mcp \
+uv run --no-project --python 3.13 --with pytest --with requests --with mcp --with pyyaml \
+    python -m pytest -m unit -p no:cacheprovider grafana_api/tests/test_alert_rule.py \
     grafana_api/tests/test_grafana_api_alert_rules.py grafana_api/tests/test_receiver.py \
     grafana_api/tests/test_grafana_api_receivers.py grafana_api/tests/test_mcp_tools.py \
-    grafana_api/tests/test_mcp_debugging_tools.py grafana_api/tests/test_template_variables.py \
-    grafana_api/tests/test_time_utils.py grafana_api/tests/test_notification_policy.py
+    grafana_api/tests/test_mcp_debugging_tools.py grafana_api/tests/test_mcp_bug_fixes.py \
+    grafana_api/tests/test_template_variables.py grafana_api/tests/test_time_utils.py \
+    grafana_api/tests/test_notification_policy.py
 ```
+
+The files are listed because `test_grafana_api.py` and `test_panel.py` read the live configuration below when they are
+collected. To use the build venv (`build/_build/_venv`) instead, install horey.grafana_api and horey.mcp into it first
+(`bash build/create_wheel.sh grafana_api`, then `build/_build/_venv/bin/python -m pip install
+build/_build/grafana_api/dist/*.whl`, the same for `mcp`, plus `pip install mcp pytest`): the tests import the installed
+packages.
 
 `tests/test_grafana_api.py` runs against a live Grafana configured in `grafana_api_configuration_values.py` in the
 `ignore` directory next to the repository. Its dashboard, folder and data source tests are marked `grafana_live`, never

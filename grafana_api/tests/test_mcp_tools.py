@@ -28,7 +28,7 @@ DASHBOARD = {
         "uid": "dashboard-horey", "title": "Dashboard Horey", "version": 3,
         "templating": {"list": [
             {"name": "host", "type": "query", "current": {"value": "host-horey-1"}},
-            {"name": "region", "type": "custom", "current": {"value": "$__all"},
+            {"name": "region", "type": "custom", "includeAll": True, "current": {"value": "$__all"},
              "options": [{"value": "$__all"}, {"value": "region-a"}, {"value": "region-b"}]}]},
         "panels": [
             {"id": 1, "type": "row", "title": "Row", "collapsed": True, "panels": [

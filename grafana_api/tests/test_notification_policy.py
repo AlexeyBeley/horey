@@ -136,3 +136,35 @@ def test_to_compact() -> None:
                    {"group_by": ["env"], "matchers": ["env!=dev"]}]}
     cut = NotificationPolicyTree.to_compact(tree(), [2])
     assert len(cut["routes"]) == 1 and cut["routes_truncated"] is True
+
+
+# B1: rule level routing.
+
+@pytest.mark.unit
+@pytest.mark.parametrize("group_by, expected", [
+    (None, ["grafana_folder", "alertname"]), ([], ["grafana_folder", "alertname"]), (["team", "alertname", "env"],
+                                                                                     ["grafana_folder", "alertname", "env", "team"]),
+    (["team", "..."], ["..."])])
+def test_normalized_group_by(group_by: list[str] | None, expected: list[str]) -> None:
+    assert NotificationPolicyTree.normalized_group_by(group_by) == expected
+
+
+@pytest.mark.unit
+def test_simplified_route_inherits_root_timings() -> None:
+    root = NotificationPolicyTree.from_routing_tree(ROUTING_TREE_SPEC)
+    route = NotificationPolicyTree.simplified_route({"receiver": "contact-point-horey-direct", "group_interval": "1m",
+                                                     "active_time_intervals": ["active-horey-business"]}, root)
+    assert route == {"path": ["(contact point set on the rule: simplified routing)"], "receiver": "contact-point-horey-direct",
+                     "group_by": ["grafana_folder", "alertname"], "group_wait": "30s", "group_interval": "1m", "repeat_interval": "4h",
+                     "continue": False, "mute_time_intervals": [], "active_time_intervals": ["active-horey-business"]}
+
+
+@pytest.mark.unit
+def test_match_named_tree_inherits_from_default_root() -> None:
+    default_root = NotificationPolicyTree.from_routing_tree(ROUTING_TREE_SPEC)
+    named = NotificationPolicyTree.from_routing_tree({"defaults": {"receiver": "contact-point-horey-named"}, "routes": []})
+    matched = NotificationPolicyTree.match(named, {"team": "horey"}, NotificationPolicyTree.inherited_from(default_root),
+                                           "(routing tree tree-horey)")
+    assert matched == [{"path": ["(routing tree tree-horey)"], "receiver": "contact-point-horey-named",
+                        "group_by": ["grafana_folder", "alertname"], "group_wait": "30s", "group_interval": "5m", "repeat_interval": "4h",
+                        "continue": False, "mute_time_intervals": [], "active_time_intervals": []}]

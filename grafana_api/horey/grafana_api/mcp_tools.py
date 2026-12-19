@@ -23,13 +23,14 @@ from horey.grafana_api.mcp_formatting import (
     redact_message,
     redact_route,
     redact_text,
+    safe_labels,
     summarize_alert_rule,
     summarize_alertmanager_alert,
     summarize_annotation,
     summarize_dashboard,
     summarize_evaluation,
     summarize_panel_data,
-    summarize_query_response_within_size,
+    summarize_query_results,
     summarize_receiver,
     summarize_search,
     summarize_silence,
@@ -113,11 +114,15 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
         {"host": ["host-horey-1", "host-horey-2"]}. Values are formatted for each data source as Grafana does
         (CloudWatch dimension value lists, InfluxQL / Prometheus escaped regexes, SQL quoted lists, ${var:csv} and the
         other format modifiers); $__all is resolved, or the tool says to pass the values (see get_variable_options).
-        Returns: resolved_variables (the values used), results per refId with frames or an error, labelled with what the
-        target shows (alias, measurement, metric), no_data_ref_ids (refIds without frames), and the compact queries of
-        the refIds with no data or an error (include_queries=True: every query sent, in full). When some targets
-        fail, the others' results are still returned. time_from / time_to: "now-6h", "now", epoch ms or ISO 8601.
-        Get the panel ids with get_dashboard.
+        A saved value that is not one of the variable's options is replaced as Grafana's dashboard does when it loads
+        (e.g. the first option), with a warning; values you pass are used as passed.
+        Returns: resolved_variables (the values used; a list of more than 10 values is {"count": N, "values": <first
+        10>, "truncated": true}), results per refId with frames or an error (and a "hint" for known errors), labelled
+        with what the target shows (alias, measurement, metric), no_data_ref_ids (refIds without frames or whose frames
+        have no rows), empty_series (the labels of those empty frames, e.g. ServiceName=service-horey), warnings, and
+        the compact queries of the refIds with no data or an error (include_queries=True: every query sent, in full).
+        When some targets fail, the others' results are still returned. time_from / time_to: "now-6h", "now", epoch ms
+        or ISO 8601. Get the panel ids with get_dashboard.
         """
         details = grafana_api(configuration_name).get_panel_data_details(
             dashboard_uid, panel_id, time_from=time_from, time_to=time_to, variables=variables)
@@ -135,7 +140,8 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
         List the valid values of a dashboard template variable (names from get_dashboard's variables), with the other
         variables resolved: their current values plus the overrides in variables, as get_panel_data does.
         Returns options [{"text", "value"}] (limit, truncated), the saved current value and current_is_valid: false
-        means the saved default is no longer a valid value, pass a valid one to get_panel_data.
+        means the saved default is no longer a valid value; then fallback_value is what get_panel_data uses instead, as
+        Grafana does (e.g. the first option). Pass the value you want to get_panel_data.
         Supported: custom, constant, textbox, interval and datasource variables, and query variables of InfluxDB
         (InfluxQL), SQL and CloudWatch (regions, namespaces, metrics, dimension keys and values, log groups,
         statistics) data sources; other query variables raise an error: pass their values explicitly.
@@ -169,7 +175,9 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
                          limit: int = 100, configuration_name: str | None = None) -> dict[str, Any]:
         """
         List Grafana annotations in a time range, to line problems up with deploys and incidents: time, time_end,
-        text, tags, dashboard uid, panel id, login, and the alert state fields of alert annotations. Filters:
+        text, tags, dashboard uid, panel id, login, and for alert annotations the alert fields: new_state, prev_state,
+        alert_id, rule_uid (use it with get_alert_rule and get_alert_state_history; null with rule_deleted true when the
+        rule no longer exists). Filters:
         dashboard_uid and panel_id (from get_dashboard), tags (all must match), type "annotation" or "alert".
         Newest first, limit, truncated. time_from / time_to: "now-24h", "now", epoch ms or ISO 8601.
         """
@@ -177,7 +185,13 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
         annotations = grafana_api(configuration_name).get_annotations(time_from, time_to, dashboard_uid=dashboard_uid or None,
                                                                       panel_id=panel_id, tags=tags, annotation_type=type or None,
                                                                       limit=limit)
-        ret = {"annotations": [summarize_annotation(annotation) for annotation in annotations[:limit]],
+        rules_by_id = None
+        if any(annotation.get("alertId") and not annotation.get("alertUID") for annotation in annotations[:limit]):
+            try:
+                rules_by_id = grafana_api(configuration_name).get_alert_rule_ids()
+            except GrafanaAPIError:
+                rules_by_id = None
+        ret = {"annotations": [summarize_annotation(annotation, rules_by_id) for annotation in annotations[:limit]],
                "truncated": len(annotations) >= limit}
         return fit_to_size(ret, "annotations")
 
@@ -211,9 +225,11 @@ def register_datasource_tools(registry: "MCPToolsRegistry", grafana_api: ApiFact
         "metricName": "CPUUtilization", "dimensions": {"ServiceName": ["service-horey"]} (values as lists),
         "statistic": "Average", "region": "us-east-1", "period": "300", "matchExact": true, "metricQueryType": 0,
         "metricEditorMode": 0}. CloudWatch Logs Insights: {"queryMode": "Logs", "expression": "fields @message | limit
-        20", "logGroups": [{"arn": "...", "name": "..."}], "region": "us-east-1"} (query can be empty then).
-        A failed query returns its "error". Server side expressions ("__expr__") need their input queries: use
-        query_datasources. Get the uids with list_datasources.
+        20", "logGroups": [{"arn": "<log group ARN>", "name": "<log group name, e.g. /ecs/service-horey, not the ARN>"}],
+        "region": "us-east-1"} (query can be empty then); a name given as a log group ARN is converted to the name.
+        Returns results per refId with data or an error ("hint" for known errors), no_data_ref_ids (no frames, or frames
+        without rows) and empty_series (the labels of those empty frames). Server side expressions ("__expr__") need
+        their input queries: use query_datasources. Get the uids with list_datasources.
         """
         if datasource_uid in AlertRule.EXPRESSION_DATASOURCE_UIDS:
             raise ValueError("Server side expressions (\"__expr__\") need the queries they refer to: use query_datasources with "
@@ -223,13 +239,8 @@ def register_datasource_tools(registry: "MCPToolsRegistry", grafana_api: ApiFact
         request = api.build_query(datasource, query, extra=extra)
         request["maxDataPoints"] = max_data_points
         response = api.query_datasources([request], time_from=time_from, time_to=time_to, allow_partial=True)
-        results, truncated = summarize_query_response_within_size(response, max_rows)
-        ret = {"datasource": {"uid": datasource.get("uid"), "name": datasource.get("name"),
-                              "type": datasource.get("type")},
-               "results": results}
-        if truncated:
-            ret["truncated"] = True
-        return ret
+        return {"datasource": {"uid": datasource.get("uid"), "name": datasource.get("name"), "type": datasource.get("type")},
+                **summarize_query_results(response, [request], max_rows)}
 
     @registry.tool(read_only=True)
     def query_datasources(queries: list[dict[str, Any]], time_from: str = "now-1h", time_to: str = "now", max_rows: int = 100,
@@ -241,21 +252,14 @@ def register_datasource_tools(registry: "MCPToolsRegistry", grafana_api: ApiFact
         {"type": "reduce", "expression": "A", "reducer": "last"}, {"type": "math", "expression": "$B > 80"} (query is
         used as the expression when extra has none), {"type": "threshold", "expression": "B", "conditions":
         [{"evaluator": {"type": "gt", "params": [80]}}]}, also resample and classic_conditions.
-        Returns the compact frames per refId (failed refIds with their error) and no_data_ref_ids.
+        Returns the compact frames per refId (failed refIds with their error and a "hint" for known errors),
+        no_data_ref_ids (no frames, or frames without rows) and empty_series (the labels of those empty frames).
         """
         api = grafana_api(configuration_name)
         requests_list, datasources = api.build_queries(queries)
         response = api.query_datasources(requests_list, time_from=time_from, time_to=time_to, allow_partial=True)
-        results, truncated = summarize_query_response_within_size(response, max_rows)
-        ret = {"datasources": {uid: {"name": datasource.get("name"), "type": datasource.get("type")}
-                               for uid, datasource in datasources.items()},
-               "results": {ref_id: result for ref_id, result in results.items() if result["frames"] or result.get("error")},
-               "no_data_ref_ids": [query["refId"] for query in requests_list
-                                   if not (results.get(query["refId"]) or {}).get("frames")
-                                   and not (results.get(query["refId"]) or {}).get("error")]}
-        if truncated:
-            ret["truncated"] = True
-        return ret
+        return {"datasources": {uid: {"name": datasource.get("name"), "type": datasource.get("type")} for uid, datasource in datasources.items()},
+                **summarize_query_results(response, requests_list, max_rows)}
 
     @registry.tool(read_only=True)
     def check_datasource_health(uid: str, configuration_name: str | None = None) -> dict[str, Any]:
@@ -458,28 +462,42 @@ def register_notification_tools(registry: "MCPToolsRegistry", grafana_api: ApiFa
         return fit_to_size(ret, "silences")
 
     @registry.tool(read_only=True)
-    def get_notification_policies(labels: dict[str, str] | None = None, configuration_name: str | None = None) -> dict[str, Any]:
+    def get_notification_policies(labels: dict[str, str] | None = None, rule_uid: str = "", tree_name: str = "",
+                                  configuration_name: str | None = None) -> dict[str, Any]:
         """
-        Where alerts are routed: the notification policy tree (receiver, matchers, group_by, group_wait,
-        group_interval, repeat_interval, continue, mute and active time interval names, nested routes) and the time
-        intervals it references with their ranges. labels: also matched_routes, the routes an alert with these labels
-        would be delivered through, as Alertmanager routes it (depth first, the first matching child wins unless
-        continue is true, receiver / group_by / timings inherited), with the effective settings.
+        Where alerts are routed. Grafana has three routing modes: a rule that sets its contact point (simplified routing)
+        sends to it directly and bypasses the notification policies; a rule that names a routing tree is matched against
+        that tree; other rules go through the default notification policy tree. Pass rule_uid to see how a rule's alerts
+        are routed: routing "simplified", "named_tree" or "notification_policies", labels_used (the rule's labels,
+        alertname, grafana_folder and your labels, the instance labels, laid over them) and matched_routes.
+        labels alone: matched_routes for an alert with these labels in the default tree (or the tree named by
+        tree_name), as Alertmanager routes it: depth first, the first matching child wins unless continue is true,
+        receiver / group_by / timings inherited; an alert with __grafana_receiver__ is answered as simplified routing.
+        Also returned: the tree (receiver, matchers, group_by, group_wait, group_interval, repeat_interval, continue,
+        mute and active time interval names, nested routes), other_trees (names for tree_name), the time intervals it
+        references, notes. For alerts firing now, the receivers field of list_alertmanager_alerts is what Alertmanager
+        actually used.
         """
         api = grafana_api(configuration_name)
-        policies = api.get_notification_policy_tree()
-        tree = policies["tree"]
-        referenced = NotificationPolicyTree.time_interval_names(tree)
-        ret: dict[str, Any] = {"source": policies["source"],
-                               "tree": redact_route(NotificationPolicyTree.to_compact(tree, [MAX_ROUTES]))}
-        if policies["other_trees"]:
-            ret["other_trees"] = policies["other_trees"]
+        routing = api.get_notification_routing(labels, rule_uid=rule_uid or None, tree_name=tree_name or None)
+        tree = routing["tree"]
+        matched = routing.get("matched_routes")
+        referenced = NotificationPolicyTree.time_interval_names(tree) | {
+            name for route in matched or [] for name in route["mute_time_intervals"] + route["active_time_intervals"]}
+        ret: dict[str, Any] = {"source": routing["source"], "routing": routing["routing"], "tree_name": routing["name"]}
+        if "rule" in routing:
+            ret["rule"] = routing["rule"]
+            ret["labels_used"] = safe_labels(routing["labels_used"])
+        if matched is not None:
+            ret["matched_routes"] = [{**route, "path": [redact_text(item, 200) for item in route["path"]]} for route in matched]
+        ret["tree"] = redact_route(NotificationPolicyTree.to_compact(tree, [MAX_ROUTES]))
+        if routing["other_trees"]:
+            ret["other_trees"] = routing["other_trees"]
         if referenced:
             ret["time_intervals"] = [summarize_time_interval(interval) for interval in api.get_time_intervals()
                                      if interval.get("name") in referenced]
-        if labels is not None:
-            ret["matched_routes"] = [{**route, "path": [redact_text(item, 200) for item in route["path"]]} for route in
-                                     NotificationPolicyTree.match(tree, {str(key): str(value) for key, value in labels.items()})]
+        if routing["notes"]:
+            ret["notes"] = routing["notes"]
         if count_routes(tree) > MAX_ROUTES:
             ret["truncated"] = True
         return ret

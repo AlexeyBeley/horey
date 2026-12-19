@@ -209,7 +209,8 @@ def test_get_panel_data_cloudwatch_log_groups_all_is_resolved(mcp_server: MCPSer
     assert (f"{URL}{CW_RESOURCES}/log-groups", {"region": "us-east-1", "logGroupNamePrefix": "/ecs/horey",
                                                 "listAllLogGroups": "true"}) in http["gets"]
     query = http["posts"][0][1]["queries"][0]
-    assert query["logGroups"] == [{"arn": arn, "name": arn} for arn in LOG_GROUP_ARNS]
+    # B2: Grafana sends logGroups[].name to StartQuery as logGroupNames: the name, not the ARN.
+    assert query["logGroups"] == [{"arn": arn, "name": arn.rsplit(":", 1)[-1]} for arn in LOG_GROUP_ARNS]
     assert result["resolved_variables"] == {"log_group": LOG_GROUP_ARNS}
     assert result["results"]["A"]["frames"][0]["rows"] == [["line-horey"]]
 
@@ -238,7 +239,7 @@ def test_get_panel_data_partial_failure_and_no_data(mcp_server: MCPServer, http:
     http["post"][DS_QUERY] = (400, {"results": {"A": {"frames": [TIME_SERIES]}, "B": {"frames": []},
                                                 "C": {"error": "InfluxDB returned error: error-horey", "status": 400}}})
     result = call(mcp_server, "get_panel_data", dashboard_uid="dashboard-horey-influx", panel_id=2)
-    body = http["posts"][0][1]
+    body = http["posts"][-1][1]
     assert [query["refId"] for query in body["queries"]] == ["A", "B", "C"], "hidden targets are not sent"
     assert body["queries"][0]["query"] == "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^host-horey-1$/ AND $timeFilter"
     assert body["from"] == "now-1h"
@@ -251,7 +252,8 @@ def test_get_panel_data_partial_failure_and_no_data(mcp_server: MCPServer, http:
         "B": {"refId": "B", "measurement": "disk", "select": ["mean(await)"], "tags": "host =~ /^host-horey-1$/",
               "groupBy": ["time($__interval)", "fill(null)"]},
         "C": {"refId": "C", "query": "SELECT broken FROM \"nowhere-horey\""}}
-    assert result["resolved_variables"] == {"host": ["host-horey-1"]}
+    # region is used by host's option query, which checks the saved host value against the options (B3).
+    assert result["resolved_variables"] == {"host": ["host-horey-1"], "region": "region-horey"}
     full = call(mcp_server, "get_panel_data", dashboard_uid="dashboard-horey-influx", panel_id=2, include_queries=True)
     assert [query["refId"] for query in full["queries"]] == ["A", "B", "C"]
     assert "maxDataPoints" not in full["queries"][0] and full["queries"][1]["policy"] == "default"
@@ -603,7 +605,7 @@ def test_get_notification_policies(mcp_server: MCPServer, http: dict[str, Any]) 
     http["get"]["/timeintervals"] = TIME_INTERVALS
     result = call(mcp_server, "get_notification_policies", labels={"team": "horey", "severity": "critical"})
     assert result == {
-        "source": "routingtrees", "other_trees": ["tree-horey-2"],
+        "source": "routingtrees", "routing": "notification_policies", "tree_name": "user-defined", "other_trees": ["tree-horey-2"],
         "tree": {"receiver": "contact-point-horey-default", "group_by": ["alertname"], "group_wait": "30s",
                  "routes": [{"receiver": "contact-point-horey-team", "matchers": ["team=horey"], "mute_time_intervals": ["mute-horey-weekend"]}]},
         "time_intervals": [{"name": "mute-horey-weekend", "time_intervals": [
@@ -692,6 +694,7 @@ def test_list_annotations(mcp_server: MCPServer, http: dict[str, Any]) -> None:
         {"id": 2, "time": MIDNIGHT_MS + 7200000, "timeEnd": MIDNIGHT_MS + 7260000, "alertId": 7, "alertName": "Rule Horey",
          "newState": "Alerting", "prevState": "Normal", "text": "Rule Horey {alertname=Rule Horey} - B=1.000000", "tags": [],
          "login": "user-horey@horey.com"}]
+    http["get"]["/api/v1/provisioning/alert-rules"] = [{"id": 7, "uid": "rule-horey", "title": "Rule Horey"}]
     result = call(mcp_server, "list_annotations", time_from=str(MIDNIGHT_MS), time_to=str(MIDNIGHT_MS + DAY_MS),
                   dashboard_uid="dashboard-horey", panel_id=2, tags=["deploy"], type="annotation", limit=10)
     assert http["gets"][0] == (f"{URL}/api/annotations", {"from": MIDNIGHT_MS, "to": MIDNIGHT_MS + DAY_MS, "limit": 10,
@@ -700,13 +703,15 @@ def test_list_annotations(mcp_server: MCPServer, http: dict[str, Any]) -> None:
     assert result["annotations"][0] == {"time": "2026-01-01T01:00:00Z", "text": "Deploy horey 1.2.3 by [email redacted] [url redacted]",
                                         "tags": ["deploy", "service-horey"], "dashboard_uid": "dashboard-horey", "panel_id": 2,
                                         "login": "user-horey", "type": "annotation"}
-    assert result["annotations"][1]["alert"] == {"name": "Rule Horey", "new_state": "Alerting", "prev_state": "Normal"}
+    assert result["annotations"][1]["alert"] == {"name": "Rule Horey", "new_state": "Alerting", "prev_state": "Normal",
+                                                 "alert_id": 7, "rule_uid": "rule-horey"}
     assert (result["annotations"][1]["time_end"], result["annotations"][1]["login"]) == ("2026-01-01T02:01:00Z", "[email redacted]")
     assert result["truncated"] is False
     assert_no_secrets(result)
     assert "avatar" not in json.dumps(result)
     call(mcp_server, "list_annotations")
-    assert http["gets"][1][1] == {"from": MIDNIGHT_MS - 12 * 3600000, "to": MIDNIGHT_MS + 12 * 3600000, "limit": 100}
+    annotation_gets = [get for get in http["gets"] if get[0].endswith("/api/annotations")]
+    assert annotation_gets[1][1] == {"from": MIDNIGHT_MS - 12 * 3600000, "to": MIDNIGHT_MS + 12 * 3600000, "limit": 100}
     assert "Invalid annotation type 'deploy'" in call_error(mcp_server, "list_annotations", type="deploy")
 
 
