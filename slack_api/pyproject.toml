@@ -4,13 +4,15 @@ build-backend = "uv_build"
 
 [project]
 name = "horey.slack_api"
-version = "1.0.1"
+version = "1.1.0"
 description = "Horey slack_api package"
 readme = "README.md"
 license-files = ["LICENSE"]
 authors = [{ name = "Horey", email = "user-horey@horey.com" }]
 dependencies = [
     "horey.configuration_policy>=1.0.0",
+    "horey.h_logger>=1.0.0",
+    "requests",
 ]
 
 [tool.uv.build-backend]

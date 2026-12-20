@@ -7,7 +7,7 @@ import traceback
 
 from horey.alert_system.lambda_package.notification import Notification
 from horey.slack_api.slack_message import SlackMessage
-from horey.slack_api.slack_api import SlackAPI
+from horey.slack_api.slack_api import SlackAPI, SlackAPIError
 from horey.h_logger import get_logger
 
 from horey.slack_api.slack_api_configuration_policy import SlackAPIConfigurationPolicy
@@ -108,6 +108,8 @@ class NotificationChannelSlack:
                     + base_text
             )
 
+        # A failing channel does not stop the others: the first failure is raised after all the channels were tried.
+        errors = []
         for routing_tag in notification.routing_tags:
             try:
                 dst_channels = self.map_routing_tag_to_channels(routing_tag)
@@ -132,7 +134,15 @@ class NotificationChannelSlack:
                     notification.link_href,
                     dst_channel,
                 )
-                self.send(slack_message)
+                try:
+                    self.send(slack_message)
+                except Exception as exception_inst:
+                    logger.error(f"Failed to send the notification to Slack channel '{dst_channel}': "
+                                 f"{type(exception_inst).__name__}: {exception_inst}")
+                    errors.append(exception_inst)
+
+        if errors:
+            raise errors[0]
 
         return True
 
@@ -168,13 +178,16 @@ class NotificationChannelSlack:
             notification.link_href,
             self.configuration.alert_system_monitoring_destination,
         )
-        self.send(slack_message)
+        # Not notifying again on failure: a failing monitoring channel would recurse forever.
+        self.send(slack_message, notify_on_error=False)
 
-    def send(self, slack_message):
+    def send(self, slack_message, notify_on_error=True):
         """
-        Send slack message to slack
+        Send slack message to slack.
+        On failure, report it to the alert system monitoring channel and raise the original exception.
 
         @param slack_message:
+        @param notify_on_error: report a failure to the monitoring channel. False for the monitoring message itself.
         @return:
         """
 
@@ -185,15 +198,38 @@ class NotificationChannelSlack:
             traceback_str = "".join(traceback.format_tb(exception_inst.__traceback__))
             logger.exception(traceback_str)
 
-            notification = Notification()
-            notification.header = (
-                "Alert system was not able to proceed the slack message"
-            )
-            notification.text = "See logs for more information"
-            self.notify_alert_system_error(notification)
+            if notify_on_error:
+                try:
+                    self.notify_alert_system_error(self.generate_send_error_notification(slack_message, exception_inst))
+                except Exception:
+                    logger.exception("Failed to report the Slack error to the alert system monitoring channel")
             raise
 
-    # pylint: disable=too-many-arguments
+    @staticmethod
+    def generate_send_error_notification(slack_message, exception_inst):
+        """
+        The monitoring channel notification of a failed send. A SlackAPIError adds the Slack error code, the
+        destination channel and what to do. SlackAPIError messages never contain the token.
+
+        @param slack_message:
+        @param exception_inst:
+        @return:
+        """
+
+        notification = Notification()
+        notification.header = (
+            "Alert system was not able to proceed the slack message"
+        )
+        if isinstance(exception_inst, SlackAPIError):
+            notification.text = (f"Slack error: {exception_inst.error}, channel: {slack_message.dst_channel}\n"
+                                 f"{exception_inst}\n"
+                                 "See logs for more information")
+        else:
+            notification.text = (f"Error: {type(exception_inst).__name__}, channel: {slack_message.dst_channel}\n"
+                                 "See logs for more information")
+        return notification
+
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
     @staticmethod
     def generate_slack_message(
             slack_message_type, header, text, link, link_href, dst_channel
