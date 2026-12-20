@@ -40,17 +40,23 @@ MCP_SERVER_CONFIGURATION_FILE_NAME ?= mcp_server_configuration.json
 MCP_SERVER_CONFIGURATION_ARGS = $(if $(wildcard ${MCP_CONFIGURATIONS_DIR_PATH}/${MCP_SERVER_CONFIGURATION_FILE_NAME}),\
 	--configuration_file_path $(1)/${MCP_SERVER_CONFIGURATION_FILE_NAME})
 
-# Google OAuth settings passed through from the calling shell or the make command line, see README.md "Google OAuth", e.g.
+# OAuth settings (Google or Okta) passed through from the calling shell or the make command line,
+# see README.md "Google OAuth" and "Okta OAuth", e.g.
 # make run HOREY_MCP_PUBLIC_URL=http://localhost:8090 HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH=project_horey \
 #     HOREY_MCP_OPEN_BAO_TOKEN=...
-# The allowed emails come from the server configuration file.
+# make run HOREY_MCP_PUBLIC_URL=http://localhost:8090 HOREY_MCP_AUTH_PROVIDER=okta \
+#     HOREY_MCP_OKTA_ISSUER=https://org-horey.okta.com HOREY_MCP_OKTA_CLIENT_ID=client-horey \
+#     HOREY_MCP_OKTA_CLIENT_SECRET=... HOREY_MCP_OKTA_ALLOWED_GROUPS=group-horey
+# The allowed emails can come from the server configuration file.
 MCP_OAUTH_ENV_VARS := HOREY_MCP_PUBLIC_URL HOREY_MCP_GOOGLE_OAUTH_CLIENT_ID HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET \
 	HOREY_MCP_GOOGLE_OAUTH_ALLOWED_DOMAINS \
-	HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH HOREY_MCP_OPEN_BAO_TOKEN HOREY_MCP_OPEN_BAO_KV_MOUNT
+	HOREY_MCP_GOOGLE_OAUTH_OPEN_BAO_SECRET_PATH HOREY_MCP_OPEN_BAO_TOKEN HOREY_MCP_OPEN_BAO_KV_MOUNT \
+	HOREY_MCP_AUTH_PROVIDER HOREY_MCP_OKTA_ISSUER HOREY_MCP_OKTA_CLIENT_ID HOREY_MCP_OKTA_CLIENT_SECRET \
+	HOREY_MCP_OKTA_ALLOWED_GROUPS HOREY_MCP_OKTA_SCOPES HOREY_MCP_OKTA_REQUIRED_AMR
 # OpenBao running on the host (open_bao_api/Makefile), as seen from the container: 127.0.0.1 is the container itself.
 MCP_DOCKER_OPEN_BAO_ADDRESS ?= http://host.docker.internal:8200
 
-# Published on 127.0.0.1 only: without Google OAuth the server has no authentication.
+# Published on 127.0.0.1 only: without OAuth (Google or Okta) the server has no authentication.
 # The configurations directory is writable: mcp_download_config_from_aws_secrets writes to it.
 run: build
 	mkdir -p ${MCP_CONFIGURATIONS_DIR_PATH} &&\

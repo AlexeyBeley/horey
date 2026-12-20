@@ -286,3 +286,169 @@ def test_provision_master_efs_access_point_existing_root_directory_differs() -> 
                                                   root_directory_path="/configurations")
     access_point = CICDAPI.provision_master_efs_access_point(cicd_api, "fs-horey", "acp-horey")
     assert access_point.root_directory == {"Path": "/"}
+
+
+# Okta OAuth and mcp_public_url
+
+OKTA_SECRET_ARN = "arn:aws:secretsmanager:us-west-2:123456789012:secret:secret-horey-okta"
+OKTA_KEYS = ("HOREY_MCP_AUTH_PROVIDER", "HOREY_MCP_PUBLIC_URL", "HOREY_MCP_OKTA_ISSUER", "HOREY_MCP_OKTA_CLIENT_ID",
+             "HOREY_MCP_OKTA_ALLOWED_GROUPS")
+
+
+def make_okta_oauth_ai_api() -> AIAPI:
+    ai_api = make_ai_api()
+    ai_api.configuration.mcp_okta_issuer = "https://org-horey.okta.com"
+    ai_api.configuration.mcp_okta_client_id = "client-horey"
+    ai_api.configuration.mcp_okta_client_secret_name = "secret-horey-okta"
+    ai_api.configuration.mcp_okta_allowed_groups = ["group-horey"]
+    return ai_api
+
+
+def env_vars_of(ai_api: AIAPI) -> dict[str, str]:
+    return {item["name"]: item["value"] for item in ai_api.generate_mcp_environment_variables(DNS_ADDRESS)}
+
+
+@pytest.mark.unit
+def test_generate_mcp_environment_variables_okta_oauth() -> None:
+    env_vars = env_vars_of(make_okta_oauth_ai_api())
+    assert {key: env_vars[key] for key in OKTA_KEYS} == {
+        "HOREY_MCP_AUTH_PROVIDER": "okta",
+        "HOREY_MCP_PUBLIC_URL": "https://mcp.horey.com",
+        "HOREY_MCP_OKTA_ISSUER": "https://org-horey.okta.com",
+        "HOREY_MCP_OKTA_CLIENT_ID": "client-horey",
+        "HOREY_MCP_OKTA_ALLOWED_GROUPS": "group-horey",
+    }
+    assert "HOREY_MCP_OKTA_CLIENT_SECRET" not in env_vars
+    assert "HOREY_MCP_OKTA_REQUIRED_AMR" not in env_vars
+    assert not [key for key in env_vars if "GOOGLE" in key]
+    assert env_vars["HOREY_MCP_ALLOWED_HOSTS"] == "mcp.horey.com,mcp.horey.com:*,127.0.0.1:*,localhost:*"
+
+
+@pytest.mark.unit
+def test_generate_mcp_environment_variables_okta_oauth_options() -> None:
+    ai_api = make_okta_oauth_ai_api()
+    ai_api.configuration.mcp_okta_required_amr = "mfa"
+    ai_api.configuration.mcp_okta_allowed_groups = "group-horey, group-horey-admins"
+    env_vars = env_vars_of(ai_api)
+    assert env_vars["HOREY_MCP_OKTA_REQUIRED_AMR"] == "mfa"
+    assert env_vars["HOREY_MCP_OKTA_ALLOWED_GROUPS"] == "group-horey,group-horey-admins"
+
+
+@pytest.mark.unit
+def test_mcp_public_url_with_port() -> None:
+    ai_api = make_okta_oauth_ai_api()
+    ai_api.configuration.mcp_public_url = "https://mcp.horey.com:1443/"
+    env_vars = env_vars_of(ai_api)
+    assert env_vars["HOREY_MCP_PUBLIC_URL"] == "https://mcp.horey.com:1443"
+    # mcp.horey.com:1443 is covered by mcp.horey.com:*
+    assert env_vars["HOREY_MCP_ALLOWED_HOSTS"] == "mcp.horey.com,mcp.horey.com:*,127.0.0.1:*,localhost:*"
+
+
+@pytest.mark.unit
+def test_mcp_public_url_other_host() -> None:
+    ai_api = make_okta_oauth_ai_api()
+    ai_api.configuration.mcp_public_url = "https://mcp-forward.horey.com:1443"
+    env_vars = env_vars_of(ai_api)
+    assert env_vars["HOREY_MCP_PUBLIC_URL"] == "https://mcp-forward.horey.com:1443"
+    assert env_vars["HOREY_MCP_ALLOWED_HOSTS"] == ("mcp.horey.com,mcp.horey.com:*,127.0.0.1:*,localhost:*,"
+                                                   "mcp-forward.horey.com,mcp-forward.horey.com:1443")
+    ai_api.configuration.mcp_public_url = "https://mcp-forward.horey.com"
+    assert env_vars_of(ai_api)["HOREY_MCP_ALLOWED_HOSTS"].endswith(",localhost:*,mcp-forward.horey.com")
+
+
+@pytest.mark.unit
+def test_mcp_public_url_google_oauth() -> None:
+    ai_api = make_google_oauth_ai_api()
+    ai_api.configuration.mcp_public_url = "https://mcp.horey.com:1443"
+    assert env_vars_of(ai_api)["HOREY_MCP_PUBLIC_URL"] == "https://mcp.horey.com:1443"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("public_url", ["http://mcp.horey.com:1443", "https://mcp.horey.com:1443/mcp",
+                                        "https://mcp.horey.com?x=1", "https://mcp.horey.com#x", "mcp.horey.com",
+                                        "https://user-horey:pass@mcp.horey.com", "https://mcp.horey.com:port"])
+def test_mcp_public_url_invalid(public_url: str) -> None:
+    ai_api = make_okta_oauth_ai_api()
+    ai_api.configuration.mcp_public_url = public_url
+    with pytest.raises(ValueError, match="mcp_public_url must be https://<host>"):
+        ai_api.generate_mcp_environment_variables(DNS_ADDRESS)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name, value, error", [
+    ("mcp_okta_issuer", None, "mcp_okta_issuer must be set"),
+    ("mcp_okta_issuer", "http://org-horey.okta.com", "mcp_okta_issuer must be set"),
+    ("mcp_okta_client_secret_name", None, "mcp_okta_client_secret_name must be set"),
+    ("mcp_okta_allowed_groups", None, "mcp_okta_allowed_groups must be set"),
+    ("mcp_okta_allowed_groups", [], "mcp_okta_allowed_groups must be set"),
+])
+def test_okta_oauth_required_settings(name: str, value: Any, error: str) -> None:
+    ai_api = make_okta_oauth_ai_api()
+    setattr(ai_api.configuration, name, value)
+    with pytest.raises(ValueError, match=error):
+        ai_api.generate_mcp_environment_variables(DNS_ADDRESS)
+
+
+@pytest.mark.unit
+def test_okta_allowed_groups_reject_commas() -> None:
+    with pytest.raises(ValueError, match="must not contain ','"):
+        make_okta_oauth_ai_api().configuration.mcp_okta_allowed_groups = ["group-horey,group-horey-admins"]
+
+
+@pytest.mark.unit
+def test_google_and_okta_oauth_rejected() -> None:
+    ai_api = make_okta_oauth_ai_api()
+    ai_api.configuration.mcp_google_oauth_client_id = "client-horey.apps.googleusercontent.com"
+    ai_api.configuration.mcp_google_oauth_client_secret_name = "secret-horey"
+    with pytest.raises(ValueError, match="configure either Google or Okta OAuth for the MCP server, not both"):
+        ai_api.generate_mcp_environment_variables(DNS_ADDRESS)
+
+
+@pytest.mark.unit
+def test_provision_ecs_mcp_okta_oauth() -> None:
+    ai_api = make_okta_oauth_ai_api()
+    ecs_api = make_mocked_ecs_api(ai_api)
+    ai_api.cicd_api.generate_jenkins_master_volume_and_mount_configuration.return_value = (["volume-horey"],
+                                                                                           ["mount-point-horey"])
+    task_definition = ecs_api.generate_ecs_task_definition.return_value
+    task_definition.container_definitions = [{}]
+
+    ai_api.provision_ecs_mcp("mcp")
+
+    policies = ecs_api.provision_task_execution_role.call_args.kwargs["policies"]
+    assert [policy.name for policy in policies] == ["inline_secrets"]
+    assert policies[0].document["Statement"][0]["Action"] == ["secretsmanager:GetSecretValue"]
+    assert policies[0].document["Statement"][0]["Resource"] == [f"{OKTA_SECRET_ARN}-*"]
+    assert task_definition.container_definitions[0]["secrets"] == [
+        {"name": "HOREY_MCP_OKTA_CLIENT_SECRET", "valueFrom": OKTA_SECRET_ARN}]
+    env_vars = {item["name"]: item["value"] for item in task_definition.set_environment_variables.call_args.args[0]}
+    assert env_vars["HOREY_MCP_AUTH_PROVIDER"] == "okta"
+
+
+@pytest.mark.unit
+def test_mcp_secrets_both_configured() -> None:
+    """
+    Migration: both secrets readable while the client id moves from Google to Okta.
+    """
+
+    ai_api = make_okta_oauth_ai_api()
+    ai_api.configuration.mcp_google_oauth_client_secret_name = "secret-horey"
+    google_arn = "arn:aws:secretsmanager:us-west-2:123456789012:secret:secret-horey"
+    assert ai_api.generate_mcp_container_secrets() == [
+        {"name": "HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET", "valueFrom": google_arn},
+        {"name": "HOREY_MCP_OKTA_CLIENT_SECRET", "valueFrom": OKTA_SECRET_ARN}]
+    policies = ai_api.generate_mcp_task_execution_role_inline_policies()
+    assert policies[0].document["Statement"][0]["Resource"] == [f"{google_arn}-*", f"{OKTA_SECRET_ARN}-*"]
+    assert ai_api.generate_mcp_google_oauth_client_secret_arn() == google_arn
+
+
+@pytest.mark.unit
+def test_provision_ecs_mcp_without_oauth_sets_no_secrets() -> None:
+    ai_api = make_ai_api()
+    ecs_api = make_mocked_ecs_api(ai_api)
+    ai_api.cicd_api.generate_jenkins_master_volume_and_mount_configuration.return_value = ([], [])
+    task_definition = ecs_api.generate_ecs_task_definition.return_value
+    task_definition.container_definitions = [{}]
+    ai_api.provision_ecs_mcp("mcp")
+    assert "secrets" not in task_definition.container_definitions[0]
+    assert not ai_api.generate_mcp_task_execution_role_inline_policies()

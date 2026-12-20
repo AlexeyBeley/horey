@@ -192,7 +192,8 @@ keep the non-secret settings there, e.g.:
 | `packages`                | `HOREY_MCP_PACKAGES`                | all, e.g. `jenkins_api,github_api` |
 | `plugin_sources`          | `HOREY_MCP_PLUGIN_SOURCES`          | none, e.g. `/path/to/plugin-horey,git+https://...` |
 | `allowed_hosts`           | `HOREY_MCP_ALLOWED_HOSTS`           | `127.0.0.1:*,localhost:*,[::1]:*` |
-| `public_url`              | `HOREY_MCP_PUBLIC_URL`              | none, e.g. `https://mcp.horey.com`. Required with Google OAuth |
+| `public_url`              | `HOREY_MCP_PUBLIC_URL`              | none, e.g. `https://mcp.horey.com` or `https://mcp.horey.com:1443` (the port when not 443). Required with Google or Okta OAuth |
+| `auth_provider`           | `HOREY_MCP_AUTH_PROVIDER`           | derived: `google` when a Google client is configured, `okta` when `okta_client_id` is set, none otherwise. Both configured - the server does not start |
 | `google_oauth_client_id`  | `HOREY_MCP_GOOGLE_OAUTH_CLIENT_ID`  | none - no authentication. See [Google OAuth](#google-oauth) |
 | `google_oauth_client_secret` | `HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET` | none |
 | `google_oauth_allowed_emails` | `HOREY_MCP_GOOGLE_OAUTH_ALLOWED_EMAILS` | none, e.g. `user-horey@horey.com` |
@@ -201,6 +202,12 @@ keep the non-secret settings there, e.g.:
 | `open_bao_address` | `HOREY_MCP_OPEN_BAO_ADDRESS` | `http://127.0.0.1:8200` (`make run`: `http://host.docker.internal:8200`) |
 | `open_bao_token` | `HOREY_MCP_OPEN_BAO_TOKEN` | none |
 | `open_bao_kv_mount` | `HOREY_MCP_OPEN_BAO_KV_MOUNT` | `secret` |
+| `okta_issuer` | `HOREY_MCP_OKTA_ISSUER` | none, e.g. `https://org-horey.okta.com`. See [Okta OAuth](#okta-oauth) |
+| `okta_client_id` | `HOREY_MCP_OKTA_CLIENT_ID` | none - no Okta login |
+| `okta_client_secret` | `HOREY_MCP_OKTA_CLIENT_SECRET` | none |
+| `okta_allowed_groups` | `HOREY_MCP_OKTA_ALLOWED_GROUPS` | none, e.g. `group-horey,group-horey-admins`. Required with Okta |
+| `okta_scopes` | `HOREY_MCP_OKTA_SCOPES` | `openid,email,profile,groups,offline_access` |
+| `okta_required_amr` | `HOREY_MCP_OKTA_REQUIRED_AMR` | none, e.g. `mfa` |
 | `access_token_ttl_seconds` | `HOREY_MCP_ACCESS_TOKEN_TTL_SECONDS` | `3600` |
 | `refresh_token_ttl_seconds` | `HOREY_MCP_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) |
 
@@ -277,6 +284,80 @@ make run_local HOREY_MCP_PUBLIC_URL=http://localhost:8090 \
 `make run` (docker) passes the same variables and configuration file to the container, with OpenBao at
 `http://host.docker.internal:8200`.
 
+## Okta OAuth
+
+With `okta_client_id` set (or `auth_provider` `okta`), every MCP request needs a token: the clients log in with
+Okta, and only members of `okta_allowed_groups` get tokens. Configure Google or Okta, not both.
+
+As with Google, the server is the OAuth authorization server of its MCP clients and Okta only logs the user in
+(OIDC Authorization Code + PKCE, `horey.okta_api.okta_oidc.OktaOIDC`). Every horey token refresh refreshes the Okta
+session too:
+
+```
+MCP client -> /authorize -> Okta login -> /oauth/okta/callback -> MCP client redirect_uri?code=<horey code>
+MCP client -> /token -> horey access + refresh token -> /mcp
+MCP client -> /token (refresh) -> Okta refresh, groups checked again -> new horey access + refresh token
+```
+
+The server checks the Okta ID token at the login and at every refresh:
+
+* the signature against the Okta JWKS (RS256), `iss` (= `okta_issuer`), `aud` (= `okta_client_id`), `exp`, `iat`,
+  and at the login the `nonce` of the authorization request;
+* the login (`preferred_username`, or `email`) and the `groups` claim: at least one of `okta_allowed_groups`
+  (exact, case-sensitive names). No groups claim - denied;
+* optionally `amr`: at least one of `okta_required_amr`, e.g. `mfa`. MFA itself is enforced by the Okta sign-on
+  policy.
+
+The access tokens carry the user (`subject` = the login) and the claims `{"groups": [<matched allowed groups>],
+"okta_sub": <Okta user id>}`. The Okta tokens never leave the server: they are kept in memory with the horey refresh
+token and dropped with it. Revoking a horey token (`/revoke`) revokes the Okta refresh token too.
+
+| Attribute | Environment variable | Value |
+|-----------|----------------------|-------|
+| `public_url` | `HOREY_MCP_PUBLIC_URL` | The URL the clients and the browser use, port included, e.g. `https://mcp.horey.com:1443`. The OAuth issuer, and the base of the Okta redirect URI |
+| `auth_provider` | `HOREY_MCP_AUTH_PROVIDER` | `okta`, optional: derived from `okta_client_id` |
+| `okta_issuer` | `HOREY_MCP_OKTA_ISSUER` | The org authorization server: the org URL, e.g. `https://org-horey.okta.com` |
+| `okta_client_id` | `HOREY_MCP_OKTA_CLIENT_ID` | The Okta app client ID, e.g. `client-horey` |
+| `okta_client_secret` | `HOREY_MCP_OKTA_CLIENT_SECRET` | The Okta app client secret. Never logged |
+| `okta_allowed_groups` | `HOREY_MCP_OKTA_ALLOWED_GROUPS` | Required: comma separated Okta group names, e.g. `group-horey,group-horey-admins`. A name can't contain `,` |
+| `okta_scopes` | `HOREY_MCP_OKTA_SCOPES` | Default `openid,email,profile,groups,offline_access`. `openid` and `groups` are required; without `offline_access` Okta returns no refresh token and the clients get no horey refresh token: they log in again when the access token expires |
+| `okta_required_amr` | `HOREY_MCP_OKTA_REQUIRED_AMR` | Optional, e.g. `mfa` |
+
+Okta Admin console, Applications > Create App Integration:
+
+* OIDC - OpenID Connect, Web Application. Client authentication: client secret (`client_secret_basic`).
+* Grant types: Authorization Code and Refresh Token. Require PKCE as additional verification.
+* Sign-in redirect URI: `<public_url>/oauth/okta/callback`, e.g. `https://mcp.horey.com:1443/oauth/okta/callback`,
+  or `http://localhost:8090/oauth/okta/callback` locally.
+* Assignments: the allowed group(s) only. Okta then refuses the other users itself (the server answers the client
+  `access_denied`); the group check of the server is a second, independent layer.
+* Sign On > OpenID Connect ID Token > Groups claim filter, e.g. `groups` Equals `group-horey`. With the org
+  authorization server the groups claim is in the ID token only.
+* Refresh token: rotate the token after every use.
+
+```bash
+make run_local HOREY_MCP_PUBLIC_URL=http://localhost:8090 HOREY_MCP_AUTH_PROVIDER=okta \
+    HOREY_MCP_OKTA_ISSUER=https://org-horey.okta.com HOREY_MCP_OKTA_CLIENT_ID=client-horey \
+    HOREY_MCP_OKTA_CLIENT_SECRET=... HOREY_MCP_OKTA_ALLOWED_GROUPS=group-horey
+claude mcp add --scope user --transport http horey http://localhost:8090/mcp
+claude mcp login horey
+```
+
+Or `/mcp` in Claude Code > horey > sign in: the Okta login opens in the browser.
+
+Limits:
+
+* The tokens are kept in memory: a single server process (one replica); after a restart the clients sign in again.
+* A refresh fails closed: when Okta is unreachable or answers an error, the client gets `invalid_grant` and signs in
+  again.
+* A user removed from the allowed groups, or deactivated in Okta, loses access at the next refresh: at most
+  `access_token_ttl_seconds` later.
+
+## Audit log
+
+Every tool call writes one line: `MCP tool call: user=<login, or anonymous without a token> tool=<tool name>
+result=ok|error duration_ms=<duration>`. Never the arguments nor the result.
+
 ## Multiple configurations
 
 A package can have several configuration files: `<package_name>_configuration[_<suffix>].py|json`.
@@ -333,7 +414,7 @@ make claude_add
 * Only the packages in `HOREY_MCP_PACKAGES` (and their dependencies) are installed in the image.
 * `/opt/horey/mcp/configurations` on the host is mounted into the container, writable for
   [`mcp_download_config_from_aws_secrets`](#configuration-files-from-aws-secrets-manager).
-* The server is published on `127.0.0.1:8090` only. Without [Google OAuth](#google-oauth) it has no authentication:
+* The server is published on `127.0.0.1:8090` only. Without [Google OAuth](#google-oauth) or [Okta OAuth](#okta-oauth) it has no authentication:
   anything able to reach the port can call every tool with the configured credentials.
 
 `make claude_add` runs:
@@ -360,12 +441,22 @@ ai_api.provision_ecs_mcp("mcp", task_role_policies=[...])
 * The image is built from the horey repository (`branch_name`), with `horey.mcp`, `mcp_packages` and the plugins
   of the plugin scripts.
 * Private only: behind the environment private load balancer, `https://mcp.<private hosted zone>/mcp`.
-  Without Google OAuth the server has no authentication, anything reaching the address can call every tool.
+  Without Google or Okta OAuth the server has no authentication, anything reaching the address can call every tool.
 * [Google OAuth](#google-oauth): set `mcp_google_oauth_client_id`, `mcp_google_oauth_client_secret_name`
   (a Secrets Manager secret in the environment region holding the client secret as a plain string, injected by ECS,
   the execution role may read it) and `mcp_google_oauth_allowed_emails` and/or `mcp_google_oauth_allowed_domains`.
-  `public_url` is `https://mcp.<private hosted zone>`, the Google redirect URI
-  `https://mcp.<private hosted zone>/oauth/google/callback`.
+  `public_url` is `mcp_public_url`, default `https://mcp.<private hosted zone>`, the Google redirect URI
+  `<public_url>/oauth/google/callback`.
+* [Okta OAuth](#okta-oauth): set `mcp_okta_issuer` (e.g. `https://org-horey.okta.com`), `mcp_okta_client_id`,
+  `mcp_okta_client_secret_name` (a Secrets Manager secret in the environment region holding the Okta client secret as
+  a plain string, injected by ECS as `HOREY_MCP_OKTA_CLIENT_SECRET`, the execution role may read it) and
+  `mcp_okta_allowed_groups`, optionally `mcp_okta_required_amr`. The Okta redirect URI is
+  `<public_url>/oauth/okta/callback`. Google and Okta together are refused.
+* `mcp_public_url`: the URL the clients and the browser reach the server by, port included when not 443, e.g.
+  `https://mcp.horey.com:1443` when the clients go through a forwarder. OAuth works only when it is exactly that URL:
+  it is the issuer, the resource metadata and the redirect URI base. Its host and port are added to the allowed
+  hosts. Default `https://mcp.<private hosted zone>`.
+* One replica: the OAuth tokens live in the server process.
 * `/opt/horey/mcp/configurations` is the `/configurations` directory of an EFS volume (`fs_<level>-<name>-mcp`),
   through the access point `acp_<level>-<name>-mcp`: put the package configuration files
   there, e.g. with `aws ecs execute-command`. Files added later are served without a restart.

@@ -3,6 +3,8 @@ Horey MCP server: streamable HTTP MCP server exposing the tools of the installed
 """
 
 import argparse
+import logging
+from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -16,6 +18,8 @@ from horey.mcp.google_oauth_provider import GoogleOAuthProvider
 from horey.mcp.mcp_plugins_installer import MCPPluginsInstaller
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
 from horey.mcp.mcp_tools_loader import MCPToolsLoader
+from horey.mcp.okta_oauth_provider import OktaOAuthProvider
+from horey.mcp.upstream_oauth_provider import UpstreamOAuthProvider
 from horey.open_bao_api.open_bao_api import OpenBaoAPI
 from horey.open_bao_api.open_bao_api_configuration_policy import OpenBaoAPIConfigurationPolicy
 
@@ -27,6 +31,32 @@ INSTRUCTIONS = (
     "and pass the chosen file name as configuration_name. If the user did not say which environment to use "
     "and there are several, ask - never assume production."
 )
+
+
+class CallbackQueryRedactingFilter(logging.Filter):
+    """
+    uvicorn access log: the query string of the OAuth callback requests is replaced, it carries the upstream
+    authorization code and state.
+    """
+
+    def __init__(self, paths: list[str]) -> None:
+        super().__init__()
+        self.paths: tuple[str, ...] = tuple(paths)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """
+        Redact, never drop: '%s - "%s %s HTTP/%s" %d' with the path and query string as the third argument.
+
+        :param record:
+        :return: True
+        """
+
+        args: Any = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            path, separator, _ = args[2].partition("?")
+            if separator and path in self.paths:
+                record.args = (*args[:2], f"{path}?[redacted]", *args[3:])
+        return True
 
 
 class HoreyMCPServer:
@@ -42,10 +72,11 @@ class HoreyMCPServer:
     def __init__(self, configuration: MCPServerConfigurationPolicy | None = None) -> None:
         self.configuration: MCPServerConfigurationPolicy = configuration or MCPServerConfigurationPolicy()
         self.load_google_oauth_client_from_open_bao()
-        self.oauth_provider: GoogleOAuthProvider | None = None
+        # After the OpenBao loading: it fills google_oauth_client_id.
+        self.auth_provider: str | None = self.configuration.resolve_auth_provider()
+        self.oauth_provider: UpstreamOAuthProvider | None = self.generate_oauth_provider(self.auth_provider)
         auth_kwargs = {}
-        if self.configuration.google_oauth_client_id:
-            self.oauth_provider = GoogleOAuthProvider(self.configuration)
+        if self.oauth_provider:
             auth_kwargs = {"auth_server_provider": self.oauth_provider, "auth": self.generate_auth_settings()}
         self.mcp_server: MCPServer = MCPServer(name=self.configuration.server_name, version=__version__,
                                                 instructions=INSTRUCTIONS, **auth_kwargs)
@@ -54,9 +85,40 @@ class HoreyMCPServer:
         self.plugins_installer: MCPPluginsInstaller = MCPPluginsInstaller(self.configuration.plugin_sources)
         self.mcp_server.custom_route(self.HEALTH_CHECK_PATH, methods=["GET"], include_in_schema=False)(self.health)
         if self.oauth_provider:
-            # Custom routes are not behind the authentication: Google redirects the browser here.
-            self.mcp_server.custom_route(GoogleOAuthProvider.CALLBACK_PATH, methods=["GET"],
-                                         include_in_schema=False)(self.oauth_provider.handle_google_callback)
+            # Custom routes are not behind the authentication: Google or Okta redirects the browser here.
+            self.mcp_server.custom_route(self.oauth_provider.CALLBACK_PATH, methods=["GET"],
+                                         include_in_schema=False)(self.oauth_provider.handle_callback)
+        self.log_authentication()
+
+    def generate_oauth_provider(self, auth_provider: str | None) -> UpstreamOAuthProvider | None:
+        """
+        The OAuth provider the MCP clients log in with.
+
+        :param auth_provider: "google", "okta" or None (no authentication).
+        :return:
+        """
+
+        if auth_provider == "google":
+            return GoogleOAuthProvider(self.configuration)
+        if auth_provider == "okta":
+            return OktaOAuthProvider(self.configuration)
+        return None
+
+    def log_authentication(self) -> None:
+        """
+        Log the authentication mode at startup. Never a secret.
+
+        :return:
+        """
+
+        if self.auth_provider == "okta":
+            logger.info(f"Authentication: okta (issuer {self.configuration.okta_issuer}, "
+                        f"allowed groups: {self.configuration.okta_allowed_groups})")
+        elif self.auth_provider == "google":
+            logger.info(f"Authentication: google (allowed emails: {self.configuration.google_oauth_allowed_emails}, "
+                        f"allowed domains: {self.configuration.google_oauth_allowed_domains})")
+        else:
+            logger.warning("Authentication: NONE - anything reaching the server can call every tool")
 
     def load_google_oauth_client_from_open_bao(self) -> None:
         """
@@ -102,14 +164,14 @@ class HoreyMCPServer:
         """
 
         public_url = self.configuration.public_url
+        scope = self.oauth_provider.SCOPE if self.oauth_provider else UpstreamOAuthProvider.SCOPE
         return AuthSettings(
             issuer_url=public_url,
             resource_server_url=f"{public_url}{self.configuration.streamable_http_path}",
-            client_registration_options=ClientRegistrationOptions(enabled=True,
-                                                                  valid_scopes=[GoogleOAuthProvider.SCOPE],
-                                                                  default_scopes=[GoogleOAuthProvider.SCOPE]),
+            client_registration_options=ClientRegistrationOptions(enabled=True, valid_scopes=[scope],
+                                                                  default_scopes=[scope]),
             revocation_options=RevocationOptions(enabled=True),
-            required_scopes=[GoogleOAuthProvider.SCOPE],
+            required_scopes=[scope],
             # The tokens are issued by this server, for this server only.
             validate_token_resource=False,
         )
@@ -170,6 +232,9 @@ class HoreyMCPServer:
 
         self.install_plugins()
         self.load_tools()
+        if self.oauth_provider:
+            logging.getLogger("uvicorn.access").addFilter(
+                CallbackQueryRedactingFilter([self.oauth_provider.CALLBACK_PATH]))
         logger.info(f"Serving MCP on http://{self.configuration.host}:{self.configuration.port}"
                     f"{self.configuration.streamable_http_path}")
         self.mcp_server.run(

@@ -5,12 +5,16 @@ The MCP server is provisioned the way CICDAPI provisions the Jenkins master, reu
 a Fargate service in the management cluster behind the private load balancer, with a DNS record, its configuration
 files on EFS, a task role and an ECR repository.
 
+The MCP clients log in with Google (mcp_google_oauth_*) or Okta (mcp_okta_*), or the server has no authentication.
+mcp_public_url is the URL they reach it by: the OAuth issuer and the base of the redirect URIs.
+
 """
 
 import json
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from horey.aws_api.aws_services_entities.iam_policy import IamPolicy
 from horey.h_logger import get_logger
@@ -99,6 +103,8 @@ class AIAPI:
 
             ecs_api_configuration.ecs_task_definition_cpu_reservation = 1024
             ecs_api_configuration.ecs_task_definition_memory_reservation = 2048
+            # One replica: the OAuth tokens (Google, Okta) live in the server process, a second task would not
+            # know them.
             ecs_api_configuration.autoscaling_max_capacity = 1
             ecs_api_configuration.network_mode = "awsvpc"
             ecs_api_configuration.target_group_protocol = "HTTP"
@@ -115,6 +121,7 @@ class AIAPI:
                 },
             ]
 
+            # One replica, see autoscaling_max_capacity.
             ecs_api_configuration.task_definition_desired_count = 1
             ecs_api_configuration.launch_type = "FARGATE"
             ecs_api_configuration.kill_old_containers = True
@@ -183,8 +190,10 @@ class AIAPI:
         """
         Provision the horey MCP server as an ECS service, like CICDAPI.provision_jenkins_master.
 
-        Private only. Without mcp_google_oauth_client_id the MCP server has no authentication, anything
-        reaching it can call every tool with the task role permissions. With it, the clients log in with Google.
+        Private only. Without mcp_google_oauth_client_id or mcp_okta_client_id the MCP server has no authentication,
+        anything reaching it can call every tool with the task role permissions. With one of them, the clients log in
+        with Google or Okta (only members of mcp_okta_allowed_groups). mcp_public_url is the URL the clients reach
+        the server by, default https://<address>.
 
         :param private_dns_prefix: the server address is <prefix>.<private hosted zone>,
             clients connect to https://<address>/mcp.
@@ -309,51 +318,169 @@ class AIAPI:
         task_definition.set_roles(task_role=task_role.arn, execution_role=exec_role.arn)
         task_definition.set_ports(container_port=self.MCP_CONTAINER_PORT, host_port=self.MCP_CONTAINER_PORT)
         task_definition.set_environment_variables(self.generate_mcp_environment_variables(dns_address))
-        if self.configuration.mcp_google_oauth_client_secret_name:
-            task_definition.container_definitions[0]["secrets"] = self.generate_mcp_container_secrets()
+        self.set_mcp_container_secrets(task_definition)
 
         self.mcp_ecs_api.provision_ecs_task_definition_ng(task_definition)
         target_group = self.cicd_api.loadbalancer_api.get_targetgroup(
             self.mcp_ecs_api.configuration.service_private_target_group_name)
         return self.mcp_ecs_api.provision_ecs_service(task_definition, target_groups=[target_group])
 
-    def generate_mcp_environment_variables(self, dns_address):
+    def set_mcp_container_secrets(self, task_definition):
         """
-        MCP server configuration, HOREY_MCP_* environment variables.
+        Set the container secrets (generate_mcp_container_secrets) on the task definition, if any.
 
-        :param dns_address: the server is reached by: the only Host header accepted besides localhost.
+        :param task_definition:
         :return:
         """
 
+        secrets = self.generate_mcp_container_secrets()
+        if secrets:
+            task_definition.container_definitions[0]["secrets"] = secrets
+
+    def generate_mcp_public_url(self, dns_address):
+        """
+        The URL the MCP clients and the browser reach the server by: mcp_public_url, or https://<dns address>.
+
+        :param dns_address:
+        :return: e.g. "https://mcp.horey.com:1443", without a trailing "/".
+        """
+
+        public_url = (self.configuration.mcp_public_url or f"https://{dns_address}").rstrip("/")
+        parts = urlsplit(public_url)
+        try:
+            # Only scheme, host and port: no path, query, fragment nor user info.
+            valid = public_url == f"https://{parts.netloc}" and bool(parts.hostname) and parts.port != 0
+            valid = valid and parts.username is None and parts.password is None
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(f"mcp_public_url must be https://<host>[:<port>] without a path, query or fragment, "
+                             f"e.g. https://mcp.horey.com:1443, received: {public_url!r}")
+        return public_url
+
+    @staticmethod
+    def is_allowed_host_covered(allowed_hosts, host):
+        """
+        The MCP server accepts the Host header: an exact entry, or a "<host>:*" entry for a host with a port
+        (the MCP SDK DNS rebinding protection rules).
+
+        :param allowed_hosts:
+        :param host: e.g. "mcp.horey.com" or "mcp.horey.com:1443"
+        :return:
+        """
+
+        return host in allowed_hosts or any(allowed.endswith(":*") and host.startswith(f"{allowed[:-2]}:")
+                                            for allowed in allowed_hosts)
+
+    def generate_mcp_allowed_hosts(self, dns_address, public_url):
+        """
+        Host header values the MCP server accepts: the DNS address, localhost, and the public URL host and host:port
+        when not already covered.
+
+        :param dns_address:
+        :param public_url:
+        :return:
+        """
+
+        allowed_hosts = [dns_address, f"{dns_address}:*", "127.0.0.1:*", "localhost:*"]
+        parts = urlsplit(public_url)
+        hosts = [parts.hostname] + ([f"{parts.hostname}:{parts.port}"] if parts.port else [])
+        for host in hosts:
+            if not self.is_allowed_host_covered(allowed_hosts, host):
+                allowed_hosts.append(host)
+        return allowed_hosts
+
+    def generate_mcp_environment_variables(self, dns_address):
+        """
+        MCP server configuration, HOREY_MCP_* environment variables. The OAuth client secrets are container secrets
+        (generate_mcp_container_secrets), not environment variables.
+
+        :param dns_address: the server is reached by: accepted as Host header besides localhost and the public URL.
+        :return:
+        """
+
+        public_url = self.generate_mcp_public_url(dns_address)
         env_vars = {
             "HOREY_MCP_HOST": "0.0.0.0",
             "HOREY_MCP_PORT": str(self.MCP_CONTAINER_PORT),
             "HOREY_MCP_STREAMABLE_HTTP_PATH": self.MCP_STREAMABLE_HTTP_PATH,
             "HOREY_MCP_CONFIGURATIONS_DIR_PATH": self.MCP_CONFIGURATIONS_DIR_PATH,
-            "HOREY_MCP_ALLOWED_HOSTS": f"{dns_address},{dns_address}:*,127.0.0.1:*,localhost:*",
+            "HOREY_MCP_ALLOWED_HOSTS": ",".join(self.generate_mcp_allowed_hosts(dns_address, public_url)),
         }
+        if self.configuration.mcp_google_oauth_client_id and self.configuration.mcp_okta_client_id:
+            raise ValueError("configure either Google or Okta OAuth for the MCP server, not both")
+
         if self.configuration.mcp_google_oauth_client_id:
             if not self.configuration.mcp_google_oauth_client_secret_name:
                 raise ValueError("mcp_google_oauth_client_secret_name must be set with mcp_google_oauth_client_id")
             env_vars.update({
-                "HOREY_MCP_PUBLIC_URL": f"https://{dns_address}",
+                "HOREY_MCP_PUBLIC_URL": public_url,
                 "HOREY_MCP_GOOGLE_OAUTH_CLIENT_ID": self.configuration.mcp_google_oauth_client_id,
                 "HOREY_MCP_GOOGLE_OAUTH_ALLOWED_EMAILS": ",".join(self.configuration.mcp_google_oauth_allowed_emails or []),
                 "HOREY_MCP_GOOGLE_OAUTH_ALLOWED_DOMAINS": ",".join(self.configuration.mcp_google_oauth_allowed_domains or []),
             })
+        elif self.configuration.mcp_okta_client_id:
+            env_vars.update(self.generate_mcp_okta_environment_variables(public_url))
+        else:
+            logger.warning("MCP server without authentication: anything reaching it can call every tool")
         return [{"name": name, "value": value} for name, value in env_vars.items()]
 
-    def generate_mcp_container_secrets(self):
+    def generate_mcp_okta_environment_variables(self, public_url):
         """
-        Container secrets injected by ECS from Secrets Manager: the Google OAuth client secret.
+        The Okta OAuth environment variables. The client secret is a container secret.
 
+        :param public_url:
         :return:
         """
 
-        if not self.configuration.mcp_google_oauth_client_secret_name:
-            return []
-        return [{"name": "HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET",
-                 "valueFrom": self.generate_mcp_google_oauth_client_secret_arn()}]
+        issuer = self.configuration.mcp_okta_issuer
+        if not issuer or urlsplit(issuer).scheme != "https" or not urlsplit(issuer).hostname:
+            raise ValueError("mcp_okta_issuer must be set with mcp_okta_client_id: an https URL, e.g. "
+                             "https://org-horey.okta.com")
+        if not self.configuration.mcp_okta_client_secret_name:
+            raise ValueError("mcp_okta_client_secret_name must be set with mcp_okta_client_id")
+        if not self.configuration.mcp_okta_allowed_groups:
+            raise ValueError("mcp_okta_allowed_groups must be set with mcp_okta_client_id: otherwise any Okta user "
+                             "of the org can call every tool")
+
+        env_vars = {
+            "HOREY_MCP_AUTH_PROVIDER": "okta",
+            "HOREY_MCP_PUBLIC_URL": public_url,
+            "HOREY_MCP_OKTA_ISSUER": issuer.rstrip("/"),
+            "HOREY_MCP_OKTA_CLIENT_ID": self.configuration.mcp_okta_client_id,
+            "HOREY_MCP_OKTA_ALLOWED_GROUPS": ",".join(self.configuration.mcp_okta_allowed_groups),
+        }
+        if self.configuration.mcp_okta_required_amr:
+            env_vars["HOREY_MCP_OKTA_REQUIRED_AMR"] = ",".join(self.configuration.mcp_okta_required_amr)
+        return env_vars
+
+    def generate_mcp_container_secrets(self):
+        """
+        Container secrets injected by ECS from Secrets Manager: the Google and / or Okta OAuth client secret.
+
+        :return: [] without OAuth.
+        """
+
+        secrets = []
+        if self.configuration.mcp_google_oauth_client_secret_name:
+            secrets.append({"name": "HOREY_MCP_GOOGLE_OAUTH_CLIENT_SECRET",
+                            "valueFrom": self.generate_mcp_google_oauth_client_secret_arn()})
+        if self.configuration.mcp_okta_client_secret_name:
+            secrets.append({"name": "HOREY_MCP_OKTA_CLIENT_SECRET",
+                            "valueFrom": self.generate_mcp_secret_arn(self.configuration.mcp_okta_client_secret_name)})
+        return secrets
+
+    def generate_mcp_secret_arn(self, secret_name):
+        """
+        Partial ARN (no random suffix) of a Secrets Manager secret in the environment region, accepted by ECS as
+        valueFrom.
+
+        :param secret_name:
+        :return:
+        """
+
+        return f"arn:aws:secretsmanager:{self.environment_api.configuration.region}:" \
+               f"{self.environment_api.aws_api.ecs_client.account_id}:secret:{secret_name}"
 
     def generate_mcp_google_oauth_client_secret_arn(self):
         """
@@ -362,9 +489,7 @@ class AIAPI:
         :return:
         """
 
-        return f"arn:aws:secretsmanager:{self.environment_api.configuration.region}:" \
-               f"{self.environment_api.aws_api.ecs_client.account_id}:secret:" \
-               f"{self.configuration.mcp_google_oauth_client_secret_name}"
+        return self.generate_mcp_secret_arn(self.configuration.mcp_google_oauth_client_secret_name)
 
     def generate_mcp_task_execution_role_inline_policies(self):
         """
@@ -373,7 +498,8 @@ class AIAPI:
         :return:
         """
 
-        if not self.configuration.mcp_google_oauth_client_secret_name:
+        secret_arns = [secret["valueFrom"] for secret in self.generate_mcp_container_secrets()]
+        if not secret_arns:
             return []
         policy = IamPolicy({})
         policy.name = "inline_secrets"
@@ -384,7 +510,7 @@ class AIAPI:
                     "Effect": "Allow",
                     "Action": ["secretsmanager:GetSecretValue"],
                     # Secrets Manager appends a random suffix to the secret ARN.
-                    "Resource": [f"{self.generate_mcp_google_oauth_client_secret_arn()}-*"]
+                    "Resource": [f"{secret_arn}-*" for secret_arn in secret_arns]
                 }
             ]
         }

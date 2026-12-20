@@ -9,9 +9,9 @@ tokens) and delegates the user login to Google:
 
 Google issues no tokens to the MCP clients: the server exchanges the Google code for an ID token, checks the
 user's email against the allow lists and issues its own opaque tokens, stored in memory.
+The authorization server part is UpstreamOAuthProvider.
 """
 
-import secrets
 import time
 from typing import Any
 from urllib.parse import urlencode
@@ -19,26 +19,16 @@ from urllib.parse import urlencode
 import httpx
 import jwt
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, RedirectResponse, Response
+from starlette.responses import PlainTextResponse, Response
 
-from mcp.server.auth.provider import (
-    AccessToken,
-    AuthorizationCode,
-    AuthorizationParams,
-    OAuthAuthorizationServerProvider,
-    RefreshToken,
-    TokenError,
-    construct_redirect_uri,
-)
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.server.auth.provider import AuthorizationParams
+from mcp.shared.auth import OAuthClientInformationFull
 
 from horey.h_logger import get_logger
 from horey.mcp.mcp_server_configuration_policy import MCPServerConfigurationPolicy
+from horey.mcp.upstream_oauth_provider import UpstreamOAuthProvider
 
 logger = get_logger()
-
-# The OAuthAuthorizationServerProvider methods are documented by the SDK protocol.
-# pylint: disable= missing-function-docstring
 
 
 class GoogleOAuthIdentityError(ValueError):
@@ -47,7 +37,7 @@ class GoogleOAuthIdentityError(ValueError):
     """
 
 
-class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
+class GoogleOAuthProvider(UpstreamOAuthProvider):
     """
     Main class.
 
@@ -57,9 +47,6 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
     GOOGLE_TOKEN_URL: str = "https://oauth2.googleapis.com/token"
     GOOGLE_ISSUERS: tuple[str, ...] = ("https://accounts.google.com", "accounts.google.com")
     CALLBACK_PATH: str = "/oauth/google/callback"
-    SCOPE: str = "mcp"
-    # Lifetime of a pending Google login and of an issued authorization code.
-    AUTHORIZATION_TTL_SECONDS: int = 600
 
     def __init__(self, configuration: MCPServerConfigurationPolicy) -> None:
         if not configuration.public_url:
@@ -69,34 +56,7 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
         if not configuration.google_oauth_allowed_emails and not configuration.google_oauth_allowed_domains:
             raise ValueError("google_oauth_allowed_emails or google_oauth_allowed_domains must be set: "
                              "otherwise any Google account can call every tool")
-
-        self.configuration: MCPServerConfigurationPolicy = configuration
-        self.clients: dict[str, OAuthClientInformationFull] = {}
-        # Google state -> (MCP client id, MCP authorization params, expires_at)
-        self.pending_authorizations: dict[str, tuple[str, AuthorizationParams, float]] = {}
-        self.authorization_codes: dict[str, AuthorizationCode] = {}
-        self.access_tokens: dict[str, AccessToken] = {}
-        self.refresh_tokens: dict[str, RefreshToken] = {}
-        # access token -> its refresh token, to revoke both together.
-        self.token_pairs: dict[str, str] = {}
-
-    @property
-    def callback_url(self) -> str:
-        """
-        Google redirect URI, registered in the Google OAuth client.
-
-        :return:
-        """
-
-        return f"{self.configuration.public_url}{self.CALLBACK_PATH}"
-
-    async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
-        return self.clients.get(client_id)
-
-    async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        if client_info.client_id is None:
-            raise ValueError("client_id was not set")
-        self.clients[client_info.client_id] = client_info
+        super().__init__(configuration)
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
         """
@@ -107,10 +67,7 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
         :return:
         """
 
-        self._purge_expired()
-        state = secrets.token_urlsafe(32)
-        self.pending_authorizations[state] = (str(client.client_id), params,
-                                              time.time() + self.AUTHORIZATION_TTL_SECONDS)
+        state = self.add_pending_authorization(client, params)
         query = {
             "client_id": self.configuration.google_oauth_client_id,
             "redirect_uri": self.callback_url,
@@ -124,6 +81,16 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
             query["hd"] = self.configuration.google_oauth_allowed_domains[0]
         return f"{self.GOOGLE_AUTHORIZE_URL}?{urlencode(query)}"
 
+    async def handle_callback(self, request: Request) -> Response:
+        """
+        CALLBACK_PATH route: handle_google_callback.
+
+        :param request:
+        :return:
+        """
+
+        return await self.handle_google_callback(request)
+
     async def handle_google_callback(self, request: Request) -> Response:
         """
         Google redirects here after the login: exchange the Google code, check the user,
@@ -133,11 +100,10 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
         :return:
         """
 
-        self._purge_expired()
-        pending = self.pending_authorizations.pop(request.query_params.get("state", ""), None)
+        pending = self.pop_pending_authorization(request)
         if pending is None:
             return PlainTextResponse("Unknown or expired login, start the authentication again", status_code=400)
-        client_id, params, _ = pending
+        params = pending.params
 
         if "error" in request.query_params:
             logger.warning(f"Google login failed: {request.query_params['error']}")
@@ -157,22 +123,9 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
             logger.exception(f"Google code exchange failed: {error_instance}")
             return self._redirect_error(params, "server_error", "Google code exchange failed")
 
-        authorization_code = AuthorizationCode(
-            code=secrets.token_urlsafe(32),
-            client_id=client_id,
-            scopes=params.scopes or [self.SCOPE],
-            expires_at=time.time() + self.AUTHORIZATION_TTL_SECONDS,
-            code_challenge=params.code_challenge,
-            redirect_uri=params.redirect_uri,
-            redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
-            resource=params.resource,
-            subject=email,
-        )
-        self.authorization_codes[authorization_code.code] = authorization_code
+        authorization_code = self.issue_authorization_code(pending, email)
         logger.info(f"Google login: {email}")
-        return RedirectResponse(
-            construct_redirect_uri(str(params.redirect_uri), code=authorization_code.code, state=params.state),
-            status_code=302)
+        return self.redirect_with_code(params, authorization_code)
 
     async def exchange_google_code(self, code: str) -> dict[str, Any]:
         """
@@ -226,119 +179,3 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, Re
         if claims.get("hd") and str(claims["hd"]).lower() in allowed_domains:
             return email
         raise GoogleOAuthIdentityError(f"{email} is not allowed")
-
-    async def load_authorization_code(self, client: OAuthClientInformationFull,
-                                      authorization_code: str) -> AuthorizationCode | None:
-        code = self.authorization_codes.get(authorization_code)
-        if code is None or code.client_id != client.client_id or code.expires_at < time.time():
-            return None
-        return code
-
-    async def exchange_authorization_code(self, client: OAuthClientInformationFull,
-                                          authorization_code: AuthorizationCode) -> OAuthToken:
-        if self.authorization_codes.pop(authorization_code.code, None) is None:
-            raise TokenError(error="invalid_grant", error_description="Authorization code was already used")
-        return self._issue_tokens(str(client.client_id), authorization_code.scopes, authorization_code.resource,
-                                  authorization_code.subject)
-
-    async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> RefreshToken | None:
-        token = self.refresh_tokens.get(refresh_token)
-        if token is None or token.client_id != client.client_id:
-            return None
-        if token.expires_at is not None and token.expires_at < time.time():
-            self._remove_refresh_token(token.token)
-            return None
-        return token
-
-    async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken,
-                                     scopes: list[str]) -> OAuthToken:
-        # Rotate: the old refresh token and its access token stop working.
-        self._remove_refresh_token(refresh_token.token)
-        return self._issue_tokens(str(client.client_id), scopes or refresh_token.scopes, refresh_token.resource,
-                                  refresh_token.subject)
-
-    async def load_access_token(self, token: str) -> AccessToken | None:
-        access_token = self.access_tokens.get(token)
-        if access_token is None:
-            return None
-        if access_token.expires_at is not None and access_token.expires_at < time.time():
-            self.access_tokens.pop(token, None)
-            self.token_pairs.pop(token, None)
-            return None
-        return access_token
-
-    async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
-        if isinstance(token, AccessToken):
-            refresh_token = self.token_pairs.get(token.token)
-            if refresh_token:
-                self._remove_refresh_token(refresh_token)
-            self.access_tokens.pop(token.token, None)
-            self.token_pairs.pop(token.token, None)
-        else:
-            self._remove_refresh_token(token.token)
-
-    def _issue_tokens(self, client_id: str, scopes: list[str], resource: str | None,
-                      subject: str | None) -> OAuthToken:
-        """
-        New access and refresh token pair.
-
-        :param client_id:
-        :param scopes:
-        :param resource:
-        :param subject:
-        :return:
-        """
-
-        now = int(time.time())
-        access_token = AccessToken(token=secrets.token_urlsafe(32), client_id=client_id, scopes=scopes,
-                                   expires_at=now + self.configuration.access_token_ttl_seconds,
-                                   resource=resource, subject=subject)
-        refresh_token = RefreshToken(token=secrets.token_urlsafe(32), client_id=client_id, scopes=scopes,
-                                     expires_at=now + self.configuration.refresh_token_ttl_seconds,
-                                     resource=resource, subject=subject)
-        self.access_tokens[access_token.token] = access_token
-        self.refresh_tokens[refresh_token.token] = refresh_token
-        self.token_pairs[access_token.token] = refresh_token.token
-        return OAuthToken(access_token=access_token.token, expires_in=self.configuration.access_token_ttl_seconds,
-                          scope=" ".join(scopes), refresh_token=refresh_token.token)
-
-    def _remove_refresh_token(self, refresh_token: str) -> None:
-        """
-        Remove the refresh token and the access tokens issued with it.
-
-        :param refresh_token:
-        :return:
-        """
-
-        self.refresh_tokens.pop(refresh_token, None)
-        for access_token in [key for key, value in self.token_pairs.items() if value == refresh_token]:
-            self.token_pairs.pop(access_token, None)
-            self.access_tokens.pop(access_token, None)
-
-    def _purge_expired(self) -> None:
-        """
-        Drop abandoned logins and unused authorization codes.
-
-        :return:
-        """
-
-        now = time.time()
-        for state in [key for key, value in self.pending_authorizations.items() if value[2] < now]:
-            del self.pending_authorizations[state]
-        for code in [key for key, value in self.authorization_codes.items() if value.expires_at < now]:
-            del self.authorization_codes[code]
-
-    @staticmethod
-    def _redirect_error(params: AuthorizationParams, error: str, description: str) -> Response:
-        """
-        OAuth error redirect to the MCP client.
-
-        :param params:
-        :param error:
-        :param description:
-        :return:
-        """
-
-        return RedirectResponse(construct_redirect_uri(str(params.redirect_uri), error=error,
-                                                       error_description=description, state=params.state),
-                                status_code=302)
