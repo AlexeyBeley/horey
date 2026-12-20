@@ -7,7 +7,7 @@ import copy
 import json
 import re
 import time
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Iterator, TypeVar
 
 import requests
 from horey.h_logger import get_logger
@@ -53,7 +53,25 @@ class GrafanaAPIError(RuntimeError):
         super().__init__(f"Request to grafana api returned an error {status_code}, the response is:\n{response_text}")
 
 
-class GrafanaAPI:
+class GrafanaDeadlineError(TimeoutError):
+    """
+    The request was not sent, or was cut, because GrafanaAPI.deadline is (almost) reached: nothing failed on the Grafana
+    side, the work can be done later.
+    """
+
+
+class GrafanaQueryError(ValueError):
+    """
+    Grafana refused to run queries (e.g. an alert rule evaluation answered 400). str() is cut for the MCP outputs,
+    full_message is the whole message.
+    """
+
+    def __init__(self, message: str, full_message: str):
+        self.full_message = full_message
+        super().__init__(message)
+
+
+class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
     """
     API to work with Grafana 8 API
     """
@@ -76,6 +94,15 @@ class GrafanaAPI:
     ROUTING_TREE_NAME_ALIAS = "default"
     # How /api/v1/provisioning/contact-points returns secure settings.
     PROVISIONING_SECRET_VALUE = "[REDACTED]"
+    # API versions tried in order, the first one served is used (cached in api_variants). Grafana 12.2 serves neither
+    # folder.grafana.app/v1 nor dashboard.grafana.app/v1, the legacy APIs work on every version.
+    FOLDER_API_VERSIONS = ("folder.grafana.app/v1", "folder.grafana.app/v1beta1")
+    DASHBOARD_API_VERSIONS = ("dashboard.grafana.app/v1", "dashboard.grafana.app/v1beta1")
+    LEGACY_FOLDERS_VARIANT = "legacy:/api/folders"
+    LEGACY_DASHBOARDS_VARIANT = "legacy:/api/search"
+    LEGACY_PAGE_SIZE = 1000
+    # A request is not sent when less than this is left before the deadline.
+    MIN_REQUEST_SECONDS = 1.0
 
     def __init__(self, configuration: GrafanaAPIConfigurationPolicy = None):
         self.dashboards = []
@@ -87,6 +114,14 @@ class GrafanaAPI:
         # Seconds. 5xx retries of the alert rule, folder and contact point methods.
         self.retry_timeout: int = 60
         self.retry_sleep_time: int = 5
+        # The API versions that answered, e.g. {"folders": "folder.grafana.app/v1beta1"}, see FOLDER_API_VERSIONS.
+        self.api_variants: dict[str, str] = {}
+        # Seconds per request. With a deadline (a clock() value) every request ends before it, else
+        # GrafanaDeadlineError is raised.
+        self.request_timeout: float = 60
+        self.deadline: float | None = None
+        self.min_request_seconds: float = self.MIN_REQUEST_SECONDS
+        self.clock: Callable[[], float] = time.monotonic
 
         # A trailing "/" would make the request paths start with "//", which Grafana answers with 404.
         self.base_address = configuration.server_address.rstrip("/")
@@ -162,10 +197,21 @@ class GrafanaAPI:
         headers = {"Content-Type": "application/json"}
         if self.token is not None:
             headers["Authorization"] = f"Bearer {self.token}"
-        kwargs: dict[str, Any] = {"headers": headers, "timeout": 60, "params": params}
+        timeout = self.request_timeout
+        if self.deadline is not None:
+            remaining = self.deadline - self.clock()
+            if remaining < self.min_request_seconds:
+                raise GrafanaDeadlineError(f"Not sending {method.upper()} {request_path.lstrip('/')}: the time budget is used up")
+            timeout = min(timeout, remaining)
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": timeout, "params": params}
         if method in ["post", "put"]:
             kwargs["data"] = json.dumps(data)
-        response = getattr(requests, method)(self.create_request(request_path, old_style=old_style), **kwargs)
+        try:
+            response = getattr(requests, method)(self.create_request(request_path, old_style=old_style), **kwargs)
+        except requests.Timeout as error_inst:
+            if timeout < self.request_timeout:
+                raise GrafanaDeadlineError(f"{method.upper()} {request_path.lstrip('/')} was cut by the time budget") from error_inst
+            raise
         if response.status_code not in expected:
             raise GrafanaAPIError(response.status_code, response.text, method.upper(), request_path.lstrip("/"))
         return response
@@ -181,20 +227,66 @@ class GrafanaAPI:
         :return: the items of all the pages
         """
 
-        items: list[dict[str, Any]] = []
+        return list(self.iterate_paginated_items(request_path, params=params, page_size=page_size))
+
+    def iterate_paginated_items(self, request_path: str, params: dict[str, Any] | None = None,
+                                page_size: int = 500) -> Iterator[dict[str, Any]]:
+        """
+        get_paginated_items one page at a time: only one page is held in memory.
+
+        :param request_path:
+        :param params:
+        :param page_size:
+        :return:
+        """
+
         continue_token = None
         while True:
             page_params = {"limit": page_size, **(params or {})}
             if continue_token:
                 page_params["continue"] = continue_token
             response = self.get(request_path, params=page_params)
-            items.extend(response.get("items") or [])
+            yield from response.get("items") or []
             next_continue_token = (response.get("metadata") or {}).get("continue")
             if not next_continue_token:
-                return items
+                return
             if next_continue_token == continue_token:
                 raise RuntimeError(f"Listing {request_path} returned the same continue token twice")
             continue_token = next_continue_token
+
+    def _negotiated_items(self, kind: str, versions: tuple[str, ...], legacy_lister: Callable[[], list[dict[str, Any]]],
+                          transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None, page_size: int = 500) -> list[dict[str, Any]]:
+        """
+        The items of the first API version served (404 - the next one), the legacy lister last. The variant that answered
+        is cached in api_variants[kind], later calls use it directly.
+
+        :param kind: "folders" or "dashboards": the resource name and the api_variants key
+        :param versions: App Platform group versions, in order
+        :param legacy_lister: returns the items in the App Platform shape
+        :param transform: applied to each item while the pages are read
+        :param page_size:
+        :return:
+        """
+
+        legacy_variant = {"folders": self.LEGACY_FOLDERS_VARIANT, "dashboards": self.LEGACY_DASHBOARDS_VARIANT}[kind]
+        cached = self.api_variants.get(kind)
+        candidates = [cached] if cached else [*versions, legacy_variant]
+        transform = transform or (lambda item: item)
+        for index, candidate in enumerate(candidates):
+            try:
+                if candidate == legacy_variant:
+                    items = [transform(item) for item in legacy_lister()]
+                else:
+                    items = [transform(item) for item in self.iterate_paginated_items(
+                        f"{candidate}/namespaces/{self.namespace}/{kind}", page_size=page_size)]
+            except GrafanaAPIError as error_inst:
+                if error_inst.status_code != 404 or index == len(candidates) - 1:
+                    raise
+                logger.info(f"Grafana does not serve {candidate} {kind} (404), trying the next API")
+                continue
+            self.api_variants[kind] = candidate
+            return items
+        raise RuntimeError(f"No {kind} API to try")
 
     def _call_with_retries(self, description: str, function: Callable[[], ReturnType]) -> ReturnType:
         """
@@ -398,8 +490,19 @@ class GrafanaAPI:
         :return:
         """
 
+        return GrafanaAPI.full_error_message(error_inst)[:500]
+
+    @staticmethod
+    def full_error_message(error_inst: GrafanaAPIError) -> str:
+        """
+        error_message, not cut.
+
+        :param error_inst:
+        :return:
+        """
+
         payload = GrafanaAPI.error_payload(error_inst)
-        return str(payload.get("message") or payload.get("error") or error_inst.response_text)[:500]
+        return str(payload.get("message") or payload.get("error") or error_inst.response_text)
 
     @staticmethod
     def build_query(datasource, query, ref_id="A", extra=None):
@@ -668,7 +771,7 @@ class GrafanaAPI:
 
     def get_panel_data_details(self, dashboard_uid: str, panel_id: int, time_from: str | int = "now-1h",  # pylint: disable= too-many-arguments, too-many-positional-arguments
                                time_to: str | int = "now", variables: dict[str, Any] | None = None,
-                               max_data_points: int = 1000) -> dict[str, Any]:
+                               max_data_points: int = 1000, interval_ms: int | None = None) -> dict[str, Any]:
         """
         Run a dashboard panel's queries with the dashboard variables, formatted for each target's data source
         (TemplateVariables: e.g. CloudWatch dimensions get value lists, InfluxQL escaped regexes, SQL quoted lists).
@@ -682,13 +785,56 @@ class GrafanaAPI:
         :param time_to:
         :param variables: {name: value or [values]} overriding the dashboard's current values.
         :param max_data_points:
+        :param interval_ms: sent as each query's intervalMs. None - not sent, the data source backend decides.
         :return: {"panel", "queries": the queries sent, "response": the /api/ds/query body, "resolved_variables": {name:
             value used}, "warnings": [...]}
         """
 
         dashboard = self.get_dashboard(dashboard_uid)["dashboard"]
         panel = self.find_panel(dashboard, panel_id, dashboard_uid)
-        template = TemplateVariables(dashboard, variables, resolver=self.variable_options_resolver(dashboard))
+        return self.get_panel_data_for_model(dashboard, panel, time_from=time_from, time_to=time_to,
+                                             template=TemplateVariables(dashboard, variables, resolver=self.variable_options_resolver(dashboard)),
+                                             max_data_points=max_data_points, interval_ms=interval_ms)
+
+    def get_panel_data_for_model(self, dashboard: dict[str, Any], panel: dict[str, Any], time_from: str | int = "now-1h",  # pylint: disable= too-many-arguments
+                                 time_to: str | int = "now", *, template: TemplateVariables | None = None,
+                                 max_data_points: int = 1000, interval_ms: int | None = None) -> dict[str, Any]:
+        """
+        get_panel_data_details for a dashboard model already in memory: nothing is fetched again. Pass the same template
+        for every panel of a dashboard: each variable's options are then resolved once per dashboard.
+
+        :param dashboard: dashboard JSON model
+        :param panel: one of its panels
+        :param time_from: see time_utils
+        :param time_to:
+        :param template: TemplateVariables of the dashboard. None - a new one with the dashboard's current values.
+        :param max_data_points:
+        :param interval_ms: sent as each query's intervalMs. None - not sent.
+        :return: see get_panel_data_details; resolved_variables are the values this panel used.
+        """
+
+        template = template or TemplateVariables(dashboard, resolver=self.variable_options_resolver(dashboard))
+        template.used, warnings_before = {}, len(template.warnings)
+        queries = self.build_panel_queries(panel, template, max_data_points=max_data_points, interval_ms=interval_ms)
+        if not queries:
+            raise ValueError(f"Panel {panel.get('id')} has no queries")
+        response = self.query_datasources(queries, time_from=time_from, time_to=time_to, allow_partial=True)
+        return {"panel": panel, "queries": queries, "response": response, "resolved_variables": dict(template.used),
+                "warnings": template.warnings[warnings_before:]}
+
+    def build_panel_queries(self, panel: dict[str, Any], template: TemplateVariables, max_data_points: int = 1000,
+                            interval_ms: int | None = None) -> list[dict[str, Any]]:
+        """
+        The /api/ds/query queries of a panel: hidden targets skipped, the data source of the target else of the panel,
+        variables interpolated for that data source type.
+
+        :param panel:
+        :param template:
+        :param max_data_points:
+        :param interval_ms: None - not sent
+        :return:
+        """
+
         queries = []
         for target in panel.get("targets") or []:
             if target.get("hide"):
@@ -697,12 +843,10 @@ class GrafanaAPI:
             query = template.interpolate_target(target, datasource.get("type"))
             query["datasource"] = {"uid": datasource["uid"], "type": datasource.get("type")}
             query["maxDataPoints"] = max_data_points
+            if interval_ms is not None:
+                query["intervalMs"] = interval_ms
             queries.append(query)
-        if not queries:
-            raise ValueError(f"Panel {panel_id} has no queries")
-        response = self.query_datasources(queries, time_from=time_from, time_to=time_to, allow_partial=True)
-        return {"panel": panel, "queries": queries, "response": response, "resolved_variables": template.used,
-                "warnings": template.warnings}
+        return queries
 
     @staticmethod
     def find_panel(dashboard: dict[str, Any], panel_id: int, dashboard_uid: str) -> dict[str, Any]:
@@ -821,22 +965,94 @@ class GrafanaAPI:
 
     def init_dashboards(self):
         """
-        Init dashboards
+        Init dashboards, all the pages, from the first dashboard API served: DASHBOARD_API_VERSIONS, then the legacy
+        GET /api/search?type=dash-db (paged), whose hits get the same shape (metadata.name, the folder annotation,
+        spec.title and spec.tags). The variant is recorded in api_variants["dashboards"].
         @return:
         """
 
-        ret = self.get("dashboard.grafana.app/v1beta1/namespaces/default/dashboards")
-        self.dashboards = [Dashboard(dict_src) for dict_src in ret["items"]]
+        self.dashboards = [Dashboard(dict_src) for dict_src in
+                           self._negotiated_items("dashboards", self.DASHBOARD_API_VERSIONS, self._legacy_dashboards)]
         return self.dashboards
+
+    def list_dashboard_refs(self) -> list[dict[str, Any]]:
+        """
+        Every dashboard as {"uid", "title", "folder_uid", "tags"}, sorted by uid, from the API init_dashboards
+        negotiates. The App Platform APIs return the whole models: they are read in pages of 100 and reduced at once.
+
+        :return:
+        """
+
+        def reference(item: dict[str, Any]) -> dict[str, Any]:
+            metadata, spec = item.get("metadata") or {}, item.get("spec") or {}
+            return {"uid": metadata.get("name"), "title": spec.get("title"), "tags": list(spec.get("tags") or []),
+                    "folder_uid": (metadata.get("annotations") or {}).get(Folder.PARENT_ANNOTATION_KEY) or None}
+
+        refs = self._negotiated_items("dashboards", self.DASHBOARD_API_VERSIONS, self._legacy_dashboards, transform=reference,
+                                      page_size=100)
+        return sorted((ref for ref in refs if ref["uid"]), key=lambda ref: str(ref["uid"]))
+
+    def _legacy_dashboards(self) -> list[dict[str, Any]]:
+        """
+        Every dashboard from GET /api/search?type=dash-db, paged, in the App Platform shape.
+
+        :return:
+        """
+
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            hits = self.get("search", old_style=True, params={"type": "dash-db", "limit": self.LEGACY_PAGE_SIZE, "page": page}) or []
+            items += [{"metadata": {"name": hit["uid"], "annotations": {Folder.PARENT_ANNOTATION_KEY: hit["folderUid"]} if hit.get("folderUid") else {}},
+                       "spec": {"title": hit.get("title"), "tags": list(hit.get("tags") or [])}}
+                      for hit in hits if isinstance(hit, dict) and hit.get("uid")]
+            if len(hits) < self.LEGACY_PAGE_SIZE:
+                return items
+            page += 1
 
     def init_folders(self) -> list[Folder]:
         """
-        Init folders, all the pages.
+        Init folders, all the pages, from the first folder API served: FOLDER_API_VERSIONS (Grafana 12.2 serves only
+        v1beta1), then the legacy GET /api/folders (paged, the nested folders through parentUid). The variant is
+        recorded in api_variants["folders"].
         @return:
         """
 
-        self.folders = [Folder(dict_src) for dict_src in self.get_paginated_items(self._folders_path())]
+        self.folders = [Folder(dict_src) for dict_src in
+                        self._negotiated_items("folders", self.FOLDER_API_VERSIONS, self._legacy_folders)]
         return self.folders
+
+    def _legacy_folders(self) -> list[dict[str, Any]]:
+        """
+        Every folder from GET /api/folders, paged, nested folders listed through parentUid, in the App Platform shape.
+
+        :return:
+        """
+
+        items: list[dict[str, Any]] = []
+        pending: list[str | None] = [None]
+        seen: set[str] = set()
+        while pending:
+            parent_uid = pending.pop(0)
+            page = 1
+            while True:
+                params: dict[str, Any] = {"limit": self.LEGACY_PAGE_SIZE, "page": page}
+                if parent_uid:
+                    params["parentUid"] = parent_uid
+                hits = self.get("folders", old_style=True, params=params) or []
+                for hit in hits:
+                    uid = hit.get("uid") if isinstance(hit, dict) else None
+                    if not uid or uid in seen:
+                        continue
+                    seen.add(uid)
+                    parent = hit.get("parentUid") or parent_uid
+                    items.append({"kind": Folder.KIND, "metadata": {"name": uid, "annotations": {Folder.PARENT_ANNOTATION_KEY: parent} if parent else {}},
+                                  "spec": {"title": hit.get("title")}})
+                    pending.append(uid)
+                if len(hits) < self.LEGACY_PAGE_SIZE:
+                    break
+                page += 1
+        return items
 
     def _folders_path(self, name: str | None = None) -> str:
         """
@@ -1868,7 +2084,8 @@ class GrafanaAPI:
             return self.post("v1/eval", body, old_style=True)
         except GrafanaAPIError as error_inst:
             if error_inst.status_code == 400:
-                raise ValueError(f"Grafana could not evaluate the queries: {self.error_message(error_inst)}") from error_inst
+                raise GrafanaQueryError(f"Grafana could not evaluate the queries: {self.error_message(error_inst)}",
+                                        f"Grafana could not evaluate the queries: {self.full_error_message(error_inst)}") from error_inst
             raise
 
     def evaluate_alert_rule(self, uid: str, now: str | int | None = None) -> dict[str, Any]:
@@ -2073,6 +2290,8 @@ class GrafanaAPI:
 
         current = model.get("current") or {}
         current_value = current.get("value")
+        if model.get("type") == "constant":
+            return True, None
         if model.get("type") in VALIDATED_VARIABLE_TYPES:
             fallback, _, how = validate_current(model, options, current_value, current.get("text"))
             return not how, fallback if how else None

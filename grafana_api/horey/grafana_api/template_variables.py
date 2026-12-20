@@ -349,6 +349,9 @@ class TemplateVariables:
         if name in self.overrides:
             value, text = self.overrides[name], None
             self.check_override(name, model, value)
+        elif model.get("type") == "constant":
+            # A constant's value is its query (scenes ConstantVariable): the saved current is ignored, often missing.
+            value, text = model.get("query"), model.get("query")
         else:
             current = model.get("current") or {}
             value, text = self.check_saved_value(name, model, current.get("value"), current.get("text"))
@@ -410,7 +413,7 @@ class TemplateVariables:
             options = self.options(name)
         except (ValueError, RuntimeError) as error_inst:
             self.warnings.append(f"{name}: the saved value {value!r} could not be checked against the variable's options "
-                                 f"({str(error_inst)[:200]}): used as it is")
+                                 f"({error_inst}): used as it is")
             return value, text
         if options is None:
             return value, text

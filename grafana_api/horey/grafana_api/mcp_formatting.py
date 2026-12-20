@@ -641,7 +641,8 @@ def summarize_panel_data(details: dict[str, Any], max_rows: int, include_queries
         if list_cap and "queries" in ret:
             ret["queries"] = shrink_lists(ret["queries"], list_cap)
         if details["warnings"]:
-            ret["warnings"] = details["warnings"]
+            # The snapshot layer keeps the full texts, the tool output cuts them.
+            ret["warnings"] = [truncate(str(warning), TEXT_LENGTH) for warning in details["warnings"]]
         if rows < max_rows or list_cap:
             ret["truncated"] = True
         if len(json.dumps(ret, default=str)) <= MAX_OUTPUT_CHARACTERS:

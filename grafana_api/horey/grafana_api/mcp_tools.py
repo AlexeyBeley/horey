@@ -1,8 +1,10 @@
 """
 MCP tools of horey.grafana_api. Loaded by horey.mcp, see mcp/README.md.
 
-Every tool is read only: GET requests, or POST to the endpoints that query or evaluate and change nothing (/api/ds/query,
-/api/v1/eval). The results are formatted by mcp_formatting: compact, size capped, without secrets or personal data.
+No tool changes Grafana: they send GET requests, or POST to the endpoints that query or evaluate and change nothing
+(/api/ds/query, /api/v1/eval). The snapshot tools (snapshot_*) write files on the MCP host only: snapshots and
+comparisons in a temporary directory, lost when the MCP server restarts. The results are formatted by mcp_formatting:
+compact, size capped, without secrets or personal data.
 """
 
 from typing import TYPE_CHECKING, Any, Callable
@@ -17,6 +19,7 @@ from horey.grafana_api.mcp_formatting import (
     MAX_ROUTES,
     SCAN_DASHBOARDS,
     SILENCE_STATES,
+    TEXT_LENGTH,
     check_limit,
     count_routes,
     fit_to_size,
@@ -37,9 +40,11 @@ from horey.grafana_api.mcp_formatting import (
     summarize_state_history,
     summarize_time_interval,
     title_and_uid,
+    truncate,
 )
 from horey.grafana_api.notification_policy import NotificationPolicyTree
 from horey.grafana_api.receiver import Receiver
+from horey.grafana_api.snapshot_mcp import register_snapshot_tools
 
 if TYPE_CHECKING:
     from horey.mcp.mcp_tools_registry import MCPToolsRegistry
@@ -62,6 +67,7 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     register_datasource_tools(registry, grafana_api)
     register_alerting_tools(registry, grafana_api)
     register_notification_tools(registry, grafana_api)
+    register_snapshot_tools(registry, grafana_api)
 
 
 def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFactory) -> None:
@@ -107,6 +113,7 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
     @registry.tool(read_only=True)
     def get_panel_data(dashboard_uid: str, panel_id: int, time_from: str = "now-1h", time_to: str = "now",  # pylint: disable= too-many-arguments, too-many-positional-arguments
                        variables: dict[str, Any] | None = None, max_rows: int = 100, include_queries: bool = False,
+                       max_data_points: int = 1000, interval_ms: int | None = None,
                        configuration_name: str | None = None) -> dict[str, Any]:
         """
         Run a dashboard panel's own queries and return compact frames (as query_datasource). The dashboard template
@@ -122,10 +129,14 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
         have no rows), empty_series (the labels of those empty frames, e.g. ServiceName=service-horey), warnings, and
         the compact queries of the refIds with no data or an error (include_queries=True: every query sent, in full).
         When some targets fail, the others' results are still returned. time_from / time_to: "now-6h", "now", epoch ms
-        or ISO 8601. Get the panel ids with get_dashboard.
+        or ISO 8601. Get the panel ids with get_dashboard. max_data_points and interval_ms (sent as each query's
+        intervalMs; empty - the data source decides) reproduce a snapshot's query exactly: snapshot findings pass them.
         """
+        if not isinstance(max_data_points, int) or isinstance(max_data_points, bool) or not 1 <= max_data_points <= 100000:
+            raise ValueError(f"max_data_points must be between 1 and 100000, got {max_data_points!r}")
         details = grafana_api(configuration_name).get_panel_data_details(
-            dashboard_uid, panel_id, time_from=time_from, time_to=time_to, variables=variables)
+            dashboard_uid, panel_id, time_from=time_from, time_to=time_to, variables=variables, max_data_points=max_data_points,
+            interval_ms=interval_ms)
         return summarize_panel_data(details, max_rows, include_queries)
 
     @registry.tool(read_only=True)
@@ -150,7 +161,8 @@ def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFacto
         result = grafana_api(configuration_name).get_variable_options(dashboard_uid, name, variables=variables)
         options = [{"text": EMAIL_REGEX.sub(EMAIL_REDACTED, option["text"]), "value": EMAIL_REGEX.sub(EMAIL_REDACTED, option["value"])}
                    for option in result["options"]]
-        return {**result, "options": options[:limit], "option_count": len(options), "truncated": len(options) > limit}
+        return {**result, "options": options[:limit], "option_count": len(options), "truncated": len(options) > limit,
+                "warnings": [truncate(str(warning), TEXT_LENGTH) for warning in result["warnings"]]}
 
     @registry.tool(read_only=True)
     def search_dashboards(text: str = "", tag: str = "", limit: int = 50, configuration_name: str | None = None) -> dict[str, Any]:

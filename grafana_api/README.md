@@ -13,7 +13,10 @@ points.
 - A service account token allowed to read and write folders, alert rules and contact points (and to test contact
   points, for `test_receiver`).
 - The read-only MCP tools (see MCP tools) also work with Grafana 12: where an App Platform API is not served they fall
-  back to the provisioning API.
+  back to the provisioning API. Folder and dashboard listing negotiate the API version too (`folder.grafana.app` v1, then
+  v1beta1, then `/api/folders`; `dashboard.grafana.app` v1, then v1beta1, then `/api/search`), the variant that answered
+  is in `grafana_api.api_variants`.
+- Snapshots and upgrade comparisons (see below) support Grafana 12.2.1 and every later release.
 
 ## Configuration
 
@@ -163,8 +166,9 @@ Notes:
 
 ## MCP tools
 
-`mcp_tools.py` registers read-only tools for horey.mcp, named `grafana_api_<tool>`, for debugging production problems.
-They send GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, which change nothing.
+`mcp_tools.py` registers tools for horey.mcp, named `grafana_api_<tool>`, for debugging production problems.
+They never change Grafana: GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, which change nothing. The
+snapshot tools write files on the MCP host (see Snapshots and upgrade comparison).
 
 | Area | Tools |
 |---|---|
@@ -172,6 +176,7 @@ They send GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, whic
 | Data sources | `list_datasources`, `query_datasource`, `query_datasources`, `check_datasource_health`, `get_server_info` |
 | Alert rules | `list_alert_rules`, `get_alert_rule`, `list_alert_states`, `get_alert_state_history`, `evaluate_alert_rule` |
 | Notifications | `list_contact_points`, `get_contact_point`, `get_notification_policies`, `list_alertmanager_alerts`, `list_silences` |
+| Snapshots | `snapshot_create`, `snapshot_status`, `snapshot_list`, `snapshot_get`, `snapshot_health`, `snapshot_compare`, `snapshot_get_finding`, `snapshot_delete` |
 
 - Outputs are compact and stay under about 20,000 characters (`mcp_formatting.py`): lists take a `limit` and say
   `truncated` when cut. `get_dashboard` lists the panels of a large dashboard without their targets: call it again with
@@ -206,6 +211,219 @@ They send GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, whic
   `get_notification_policy_tree`, `get_notification_routing`, `get_time_intervals`, `evaluate_alert_rule`, `get_annotations`,
   `check_datasource_health`, `get_server_health`, `search_dashboards`, `find_dashboard_panels`, `build_queries`.
 
+## Snapshots and upgrade comparison
+
+Before a Grafana upgrade, take a snapshot; after it, take a snapshot that replays the first one exactly; compare them.
+The comparison tells whether anything users rely on changed (dashboards, panels, template variables, the data panels
+return, data sources, plugins, alerting) and separates regressions from expected upgrade changes, changes made by
+people between the snapshots and problems that existed already. Grafana is never changed: a snapshot sends GET
+requests, and POST only to `/api/ds/query` and the alert rule evaluation (`/api/v1/eval`).
+
+### How it works
+
+- **Deterministic capture.** Every panel's window is absolute: the dashboard's default time range resolved against an
+  anchor, by default an hour before the capture rounded down to 5 minutes (late data has landed by then), with the
+  panel's relative time and time shift applied as Grafana applies them. Grafana's date math is resolved as the browser
+  does it (`now-1d/d`, `now/w` with the dashboard's week start, `now/fy` with its fiscal year start month, IANA time
+  zones; a `browser` time zone is handled as UTC and reported). `intervalMs` is computed as Grafana does (window,
+  `maxDataPoints` 1000 or the panel's, the panel's min interval or the data source's `timeInterval`). The queries are
+  built as `get_panel_data` builds them and sent one request per panel, the hidden targets left out.
+- **Replay.** A snapshot taken with a baseline reuses the baseline's dashboard list, anchor, per panel windows,
+  `intervalMs` / `maxDataPoints` and the variable values the panels used. It also records how each variable resolves
+  now: a difference is a finding of its own (`variable_resolution_changed`), not noise in the data. Dashboards added
+  since the baseline are captured with their own windows against the baseline anchor and marked new; dashboards that
+  no longer exist are marked missing. Alert rules are evaluated at the (baseline) anchor.
+- **Live check.** Each panel's queries are also run over the last minutes (`now-15m` to `now-2m`): whether data is
+  flowing. Only the presence of data and errors are compared, never values.
+- **Fingerprints.** Per data frame: name, refId, fields (name, type, labels, unit, display name), row count, statistics
+  (count, nulls, min, max, sum, avg, first, last; distinct counts and hashes of strings), a schema hash and a values hash
+  on values rounded to 12 significant digits. Raw rows are stored compressed (newest 10,000 rows per frame, 5 MB per
+  panel at most), except log rows (logs panels and log frames), unless `store_log_rows`.
+- **Comparison.** Items are matched by uid (data sources, dashboards, alert rules, plugins by id), panels by dashboard
+  and panel id, results by refId, variables by name, contact points by uid then title. Each finding has a category, a
+  severity (critical, major, minor, info) and a classification; identical findings at many locations are grouped.
+
+### Agent workflow (MCP)
+
+1. `grafana_api_snapshot_create(label="before-upgrade")`. Every call returns within `max_runtime_seconds` (10 to 600,
+   default 50). While `status` is `"incomplete"`, call `grafana_api_snapshot_create` again with the arguments in
+   `next_call` (they hold the `snapshot_id`; every other option is read from the snapshot) until it is `"complete"`.
+   Nothing runs between calls: what `snapshot_status` shows is the whole state.
+2. `grafana_api_snapshot_health(snapshot_id=...)`: the problems that exist before the upgrade and the upgrade risks
+   (Angular or deprecated plugins, panel types Grafana migrates, unsigned plugins, old schemas; `target_version="13.4.0"`
+   adds plugins that do not support it).
+3. Upgrade Grafana. Do not restart the MCP server: the snapshots live in a temporary directory.
+4. `grafana_api_snapshot_create(label="after-upgrade", baseline_snapshot_id=<the before snapshot id>)`, repeated with
+   `next_call` until complete.
+5. `grafana_api_snapshot_compare(before_snapshot_id=..., after_snapshot_id=...)`: verdict, headlines, counts, warnings
+   and a page of findings (`offset`, `next_offset`). Pre-existing problems and improvements are hidden by default
+   (`classifications=["pre_existing"]` shows them).
+6. `grafana_api_snapshot_get_finding(comparison_id=..., finding_id=...)`: the full finding with its evidence (the
+   fragments of the snapshot files on both sides), a link to the panel at the captured window and next steps, e.g.
+   `grafana_api_get_panel_data(dashboard_uid='dashboard-horey', panel_id=2, time_from='1797710700000',
+   time_to='1797732300000', variables={'host': ['host-horey-1']}, max_data_points=1000, interval_ms=20000)`, which runs
+   the panel's queries exactly as the snapshot did, `grafana_api_check_datasource_health` or
+   `grafana_api_query_datasources` with the stored queries (`grafana_api_snapshot_get` reads any snapshot file).
+7. Optionally take another after snapshot later (e.g. the next day) and compare it with the before snapshot too.
+
+Verdict: **FAIL** when there is a critical regression or a critical unexplained difference, **WARN** for a major one or
+a partial comparison (an incomplete snapshot, corrupted files), **PASS** otherwise.
+
+Classifications:
+
+| Classification | Meaning |
+|---|---|
+| `regression` | Fine before, a problem after: a new error, data lost, a data source unhealthy, a panel / dashboard / rule / plugin missing, a variable now invalid, live data stopped. |
+| `unknown` | A difference no rule explains. Data findings are `unknown` too when the after snapshot is not a replay of the before one. |
+| `environment_change` | Explained by something other than the upgrade: a dashboard edited between the snapshots (its version changed), data source settings changed, a metrics retention rollup crossed between the captures, a baseline window too close to its capture (late data), queries built differently by another horey version. |
+| `expected_upgrade_change` | Inherent to an upgrade: Grafana version and commit, core plugin versions, `schemaVersion` and `pluginVersion` bumped by migrations, feature toggle defaults, new built-in plugins. |
+| `pre_existing` | The same problem on both sides (the same error text once volatile values are masked). |
+| `improvement` | A problem before, fine after. |
+| `current_state` | A health check finding of one snapshot. |
+
+Categories, their defaults and what to look at (`snapshot_findings.CATEGORIES`, table driven: severities can be
+overridden with `CompareOptions(severity_overrides=...)`):
+
+| Category | Severity | Classification | Likely causes, next steps |
+|---|---|---|---|
+| `server_version_changed` | info | expected_upgrade_change | |
+| `server_edition_changed` | major | unknown (expected with `intended_edition_change`) | licensing and features |
+| `server_database_unhealthy` | critical | regression (pre_existing if it was unhealthy) | Grafana logs, database connectivity |
+| `feature_toggle_changed` | minor | expected_upgrade_change | the release notes of the toggle |
+| `plugin_added` / `plugin_removed` | info / critical if used, else minor | expected_upgrade_change / regression | reinstall the plugin or migrate the panels |
+| `plugin_version_changed` | info (minor if its panels have findings) | expected_upgrade_change | the plugin's changelog |
+| `datasource_missing` | critical | regression | provisioning, permissions |
+| `datasource_settings_changed` | minor | environment_change | who changed it |
+| `datasource_health_degraded` | critical | regression (pre_existing if it was failing) | `grafana_api_check_datasource_health`; network, credentials, plugin version |
+| `folder_missing` / `folder_renamed` | major / minor | regression / environment_change | |
+| `dashboard_missing` / `dashboard_added` | critical / info | regression / environment_change | provisioning, permissions, the dashboard API |
+| `dashboard_edited_between_snapshots` | info | environment_change | meta updatedBy / updated |
+| `dashboard_schema_migrated` | info | expected_upgrade_change | |
+| `dashboard_definition_changed` | major | unknown (the version did not change: a server-side migration?) | inspect the diff |
+| `panel_missing` / `panel_type_changed` / `panel_plugin_missing` | critical / major / critical | regression / expected_upgrade_change / regression | check the migrated panel visually; install or migrate |
+| `panel_definition_changed` | minor (migration) or major | expected_upgrade_change or unknown | inspect the diff |
+| `library_panel_changed` / `library_panel_missing` | major / critical | unknown / regression | |
+| `variable_definition_changed` / `variable_options_changed` | minor (major if the current value is now invalid) | unknown | `grafana_api_get_variable_options` |
+| `variable_now_invalid` | major | regression | `grafana_api_get_variable_options` |
+| `variable_resolution_error_new` | critical | regression | data source permissions, plugin version |
+| `query_error_new` | critical | regression | reproduce with `grafana_api_get_panel_data` over the window; data source health, plugin version |
+| `query_error_changed` / `query_error_resolved` | minor / info | unknown / improvement | compare the masked messages |
+| `capture_error_new` | critical | regression | the error type |
+| `no_data_new` | critical (major if the panel's other refIds return data) | regression | the window, the pinned variables, the data source |
+| `data_returned_again` | info | improvement | |
+| `series_set_changed` | major | unknown | labels or frame names changed by a plugin? |
+| `frame_schema_changed` | major | unknown (expected when the data source plugin version changed) | overrides and transformations may break |
+| `row_count_changed` / `values_changed` | major | unknown (environment_change for late data and retention) | |
+| `tiny_numeric_differences` | info | expected_upgrade_change | within the tolerance (1e-9 relative and absolute) |
+| `live_data_stopped` | major | regression | is data flowing after the upgrade? |
+| `query_duration_regressed` | minor | unknown | at least 3x slower and at least 2 s |
+| `alert_rule_missing` / `alert_rule_changed` | critical / major | regression / unknown (environment_change when edited) | `grafana_api_get_alert_rule` |
+| `alert_rule_evaluation_changed` | major (critical if it now fails) | unknown / regression | `grafana_api_evaluate_alert_rule` |
+| `contact_point_missing` / `contact_point_changed` | critical / major | regression / unknown | |
+| `notification_policy_changed` | major | unknown | `grafana_api_get_notification_policies` |
+| `time_interval_changed` / `template_changed` | minor | unknown | |
+| `tool_query_build_changed` | minor | environment_change | the horey versions differ |
+| `retention_rollup` | info | environment_change | compare sooner after the baseline |
+
+### Library
+
+```python
+from horey.grafana_api.grafana_api import GrafanaAPI
+from horey.grafana_api.snapshot import GrafanaSnapshotter, SnapshotOptions
+from horey.grafana_api.snapshot_compare import CompareOptions, SnapshotComparator
+from horey.grafana_api.snapshot_health import health_check
+from horey.grafana_api.snapshot_storage import SnapshotStorage
+
+storage = SnapshotStorage("/var/lib/horey/grafana-snapshots")   # default: the system temp directory
+snapshotter = GrafanaSnapshotter(GrafanaAPI(configuration), storage, configuration_name="grafana_api_configuration_horey.json")
+
+before = snapshotter.create("before-tag-horey", SnapshotOptions(context={"image_tag": "tag-horey"}))
+problems = health_check(storage, before.id, target_version="13.4.0")
+# ... update the Grafana service, wait until it is healthy ...
+after = snapshotter.create("after-tag-horey", SnapshotOptions(), baseline_id=before.id)
+comparison = SnapshotComparator(storage).compare(before.id, after.id, CompareOptions())
+if comparison.verdict == "FAIL":
+    ...  # notify, stop the rollout: the pipeline decides
+```
+
+Without `max_runtime_seconds` a library call runs until the snapshot is complete; with it, call `create` again with
+`snapshot_id=snapshot.id` while `snapshot.status == "incomplete"`. `GrafanaSnapshotter(..., progress_callback=...)` gets
+(items done, items known). Options (`SnapshotOptions`, all recorded in the manifest): `dashboard_uids`, `folder_uids`
+(subfolders included), `tags` (combined with AND; any of the tags), `include_data`, `include_alerting`,
+`include_live_check`, `store_rows`, `store_log_rows`, `max_rows_per_frame` (10,000), `max_bytes_per_panel` (5 MB),
+`max_data_points` (1000), `max_variable_options` (500), `max_panels` (2000), `max_window_days` (7: longer windows are cut
+to their last 7 days, recorded), `window_from` / `window_to` (one window for every dashboard), `anchor`,
+`anchor_lag_minutes` (60), `anchor_granularity_minutes` (5), `live_window_minutes` (15), `live_lag_minutes` (2),
+`concurrency` (4 requests at once) and `concurrency_per_datasource` (2), `request_timeout_seconds` (60, 30 in MCP calls),
+`request_delay_seconds`, `max_runtime_seconds`, `max_total_seconds` (once used up, the rest is recorded as not captured),
+`retry_attempts` (2) and `retry_max_seconds`, `allow_unsupported_version`, `context`. `SnapshotOptions.low_impact()`
+sends one request at a time with a pause. 429, 500, 502, 503, 504, timeouts and connection errors are retried with
+exponential backoff and jitter; an item that fails (a dashboard, a panel, a variable, a rule) is recorded in its file
+and the snapshot carries on. `CompareOptions`: tolerances, masking of volatile values (AWS request ids, also cut ones,
+trace ids, UUIDs, timestamps, durations; `mask_patterns` adds regexes), `ignore_paths` (glob patterns over the finding
+paths, e.g. `dashboards/*/panels/*/options.legend.*`), `suppressions` (finding ids), `severity_overrides`.
+
+### Command line
+
+```bash
+python -m horey.grafana_api.snapshot create --configuration grafana_api_configuration_horey.json --label before-tag-horey
+python -m horey.grafana_api.snapshot create --configuration grafana_api_configuration_horey.json --label after-tag-horey \
+    --baseline 20261220T030700Z-before-tag-horey-3fa2c1
+python -m horey.grafana_api.snapshot compare 20261220T030700Z-before-tag-horey-3fa2c1 20261220T050700Z-after-tag-horey-9c1d2e
+```
+
+`compare` exits with 0 for PASS, 1 for WARN, 2 for FAIL and 3 on an error, so a pipeline can gate on it. The other
+commands: `resume`, `status`, `list`, `health`, `report` (a comparison's or a snapshot's health report.md), `delete`,
+`export` and `import` (a tar.gz of a complete snapshot, checksums verified on import). `--root` chooses the storage.
+
+### Storage and retention
+
+- MCP: `<system temp>/horey_mcp/grafana_api/snapshots`, the opensearch_api downloads convention. **A restart of the MCP
+  server (its container) loses every snapshot**: no persistent storage is provisioned. The MCP server must not restart
+  between the before and the after snapshot; upgrading Grafana does not restart it, redeploying the MCP service does.
+  The library and the CLI may pass another directory, or set `HOREY_GRAFANA_SNAPSHOTS_DIR`. A marker file records since
+  when the storage exists; an unknown snapshot id says so.
+- At most **3 snapshots per Grafana server** (identified by the server key: scheme, host, port and path of the address,
+  plus the namespace; several configuration files may point at one server), incomplete ones included. Creating one
+  more deletes, after the pre-flight check, the oldest snapshot that is not the baseline of a kept one (failed
+  snapshots first), never the new snapshot's baseline, with its comparisons; `deleted_by_retention` lists them. Before,
+  after and next-day after fit exactly.
+- One writer per snapshot: a second call on a snapshot being written fails at once. A new snapshot of a server that
+  has an incomplete one fails until that one is continued or deleted.
+- Layout of `<root>/<snapshot id>/`: `manifest.json` (options, inputs, progress, counts, errors, the sha256 of every
+  file), `server/`, `datasources/`, `folders.json`, `dashboards/<uid>/` (`model.json`, `meta.json`, `summary.json`,
+  `panels/<id>.json`, `variables/<name>.json`, `data/<id>.json` and `.rows.json.gz`, `live/<id>.json`),
+  `library_panels/`, `alerting/`, `health/findings.json` and `report.md`. Comparisons:
+  `<root>/comparisons/<before id>__<after id>/` with `findings.json`, `summary.json` and `report.md`. JSON files have
+  sorted keys, directories are 0700 and files 0600.
+- No secrets or email addresses are written: data source secrets and secret looking `jsonData` keys are dropped (only
+  the names of the secure fields are kept), user info and credential parameters are removed from URLs, contact points
+  keep only allowlisted settings, email addresses everywhere (rows included) become consistent hashes, `createdBy` and
+  `updatedBy` too.
+
+### Permissions
+
+A pre-flight check runs before anything is created: connectivity (a timeout means a wrong address, the network or a
+security group: use a stable address such as the load balancer's DNS name, not a task IP, and let Grafana's side accept
+the MCP host's egress address), the credentials (401), the Grafana version and the identity's permissions (403). The
+identity needs Viewer on every folder (or org-wide), permission to query the data sources and alerting read
+(`include_alerting=False` skips alerting). Data source settings and health checks need data source read permission; a
+403 there is recorded as a capture error, not a failure.
+
+### Limitations
+
+- Only what the Grafana API returns is compared: rendering, transformations that run in the browser, Angular panels
+  and the frontend's dashboard migrations are not exercised.
+- A repeated panel (`repeat`) is captured once, with the repeat variable's full value, not once per value.
+- The live check is not deterministic: only whether data and errors come back is compared.
+- Data retention: CloudWatch aggregates metrics more coarsely as they age (periods under 60 s after 3 hours, 60 s after
+  15 days, 300 s after 63 days, 1 hour after 455 days). Differences explained by such a rollup are classified
+  `retention_rollup`; compare within 15 days of the baseline for CloudWatch dashboards.
+- A variable value that holds an email address is masked in the files and can not be replayed: it is resolved by
+  default in the replay, with a warning.
+- Not implemented yet: legacy manual snapshots as the before side, an HTML report, several orgs per snapshot, the
+  export and import MCP tools.
+
 ## Tests
 
 Offline unit tests, the Grafana API is mocked. From the repository root of a clean checkout, with
@@ -219,11 +437,15 @@ uv run --no-project --python 3.13 --with pytest --with requests --with mcp --wit
     grafana_api/tests/test_grafana_api_receivers.py grafana_api/tests/test_mcp_tools.py \
     grafana_api/tests/test_mcp_debugging_tools.py grafana_api/tests/test_mcp_bug_fixes.py \
     grafana_api/tests/test_template_variables.py grafana_api/tests/test_time_utils.py \
-    grafana_api/tests/test_notification_policy.py
+    grafana_api/tests/test_notification_policy.py grafana_api/tests/test_snapshot_time.py \
+    grafana_api/tests/test_snapshot_fingerprint.py grafana_api/tests/test_snapshot_create.py \
+    grafana_api/tests/test_snapshot_compare.py grafana_api/tests/test_snapshot_health.py \
+    grafana_api/tests/test_snapshot_mcp_tools.py grafana_api/tests/test_snapshot_cli.py
 ```
 
 The files are listed because `test_grafana_api.py` and `test_panel.py` read the live configuration below when they are
-collected. To use the build venv (`build/_build/_venv`) instead, install horey.grafana_api and horey.mcp into it first
+collected. The snapshot tests run against `tests/grafana_fake.py`, an in-memory Grafana answering in the shapes of
+Grafana 12.2 and 13 (the versions of `snapshot.TESTED_GRAFANA_VERSIONS`); any write request fails them. To use the build venv (`build/_build/_venv`) instead, install horey.grafana_api and horey.mcp into it first
 (`bash build/create_wheel.sh grafana_api`, then `build/_build/_venv/bin/python -m pip install
 build/_build/grafana_api/dist/*.whl`, the same for `mcp`, plus `pip install mcp pytest`): the tests import the installed
 packages.
