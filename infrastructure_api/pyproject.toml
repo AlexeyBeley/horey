@@ -22,6 +22,7 @@ dependencies = [
     "horey.pip_api>=1.0.0",
     "horey.github_api>=1.0.0",
     "horey.jenkins_api>=1.0.0",
+    "horey.snapshot_contract>=1.0.0",
 ]
 
 [tool.uv.build-backend]

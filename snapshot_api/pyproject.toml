@@ -1,0 +1,21 @@
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "horey.snapshot_api"
+version = "1.0.0"
+description = "Horey snapshot_api package: product snapshots before and after an upgrade, compared - MCP tools and CLI"
+readme = "README.md"
+license-files = ["LICENSE"]
+authors = [{ name = "Horey", email = "user-horey@horey.com" }]
+dependencies = [
+    "horey.snapshot_contract>=1.0.0",
+    "horey.infrastructure_api>=1.0.0",
+    "horey.grafana_api>=1.0.0",
+    "horey.opensearch_api>=1.0.0",
+]
+
+[tool.uv.build-backend]
+module-name = "horey.snapshot_api"
+module-root = ""
