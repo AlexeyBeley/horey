@@ -1,0 +1,104 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "datasources": [
+  "influxdb:ds-horey-influx"
+ ],
+ "panel_id": 9,
+ "panel_key": "9",
+ "panel_title": "Per host",
+ "panel_type": "timeseries",
+ "queries": [
+  {
+   "datasource": {
+    "type": "influxdb",
+    "uid": "ds-horey-influx"
+   },
+   "intervalMs": 20000,
+   "maxDataPoints": 1000,
+   "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^(host-horey-1|host-horey-2)$/ AND $timeFilter",
+   "rawQuery": true,
+   "refId": "A"
+  }
+ ],
+ "query_parameters": {
+  "interval": "20s",
+  "interval_ms": 20000,
+  "max_data_points": 1000,
+  "min_interval": "10s"
+ },
+ "results": {
+  "A": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 20,
+        "first": 1797709680000,
+        "last": 1797730200000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {
+        "host": "host-horey-1"
+       },
+       "name": "Value",
+       "stats": {
+        "avg": 566.25,
+        "count": 20,
+        "first": 552.0,
+        "last": 580.5,
+        "max": 580.5,
+        "min": 552.0,
+        "null_count": 0,
+        "sum": 11325.0
+       },
+       "type": "number"
+      }
+     ],
+     "meta": {
+      "executedQueryString": "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^(host-horey-1|host-horey-2)$/ AND $timeFilter"
+     },
+     "name": "SELECT mean(\"usage\") FROM \"cpu",
+     "ref_id": "A",
+     "row_count": 20,
+     "schema_hash": "d0095f852da60b1d",
+     "values_hash": "8a45de18547a2ed9bd76a57715590ff7"
+    }
+   ],
+   "row_count": 20,
+   "status": "ok"
+  }
+ },
+ "rows": {
+  "cut_to_max_bytes": false,
+  "file": "dashboards/dashboard-horey-status/data/9.rows.json.gz",
+  "frames": 1,
+  "truncated": false
+ },
+ "status": "ok",
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "variables": {
+  "pinned": true,
+  "used": {
+   "host": [
+    "host-horey-1",
+    "host-horey-2"
+   ]
+  }
+ },
+ "warnings": [],
+ "window": {
+  "from": 1797710700000,
+  "to": 1797732300000
+ },
+ "window_source": "baseline"
+}

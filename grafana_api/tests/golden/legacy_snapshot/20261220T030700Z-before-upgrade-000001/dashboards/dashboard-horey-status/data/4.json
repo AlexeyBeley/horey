@@ -1,0 +1,114 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "datasources": [
+  "grafana-postgresql-datasource:ds-horey-pg"
+ ],
+ "panel_id": 4,
+ "panel_key": "4",
+ "panel_title": "Incidents",
+ "panel_type": "table",
+ "queries": [
+  {
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "ds-horey-pg"
+   },
+   "format": "table",
+   "intervalMs": 60000,
+   "maxDataPoints": 500,
+   "rawSql": "SELECT time, value, host FROM incidents WHERE $__timeFilter(time) AND host IN ('host-horey-1','host-horey-2') LIMIT 10",
+   "refId": "A"
+  }
+ ],
+ "query_parameters": {
+  "interval": "1m",
+  "interval_ms": 60000,
+  "max_data_points": 500,
+  "min_interval": "1m"
+ },
+ "results": {
+  "A": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 20,
+        "first": 1797709680000,
+        "last": 1797730200000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {},
+       "name": "Value",
+       "stats": {
+        "avg": 643.25,
+        "count": 20,
+        "first": 629.0,
+        "last": 657.5,
+        "max": 657.5,
+        "min": 629.0,
+        "null_count": 0,
+        "sum": 12865.0
+       },
+       "type": "number"
+      },
+      {
+       "labels": {},
+       "name": "host",
+       "stats": {
+        "count": 20,
+        "distinct": 1,
+        "hash": "191a5fa5597c0b53",
+        "null_count": 0
+       },
+       "type": "string"
+      }
+     ],
+     "meta": {
+      "executedQueryString": "SELECT time, value, host FROM incidents WHERE $__timeFilter(time) AND host IN ('host-horey-1','host-horey-2') LIMIT 10"
+     },
+     "name": "SELECT time, value, host FROM ",
+     "ref_id": "A",
+     "row_count": 20,
+     "schema_hash": "ee70810d4c42c4eb",
+     "values_hash": "865c9d9d22f44a8c23adc21f70bdbdf9"
+    }
+   ],
+   "row_count": 20,
+   "status": "ok"
+  }
+ },
+ "rows": {
+  "cut_to_max_bytes": false,
+  "file": "dashboards/dashboard-horey-status/data/4.rows.json.gz",
+  "frames": 1,
+  "truncated": false
+ },
+ "status": "ok",
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "variables": {
+  "pinned": false,
+  "used": {
+   "host": [
+    "host-horey-1",
+    "host-horey-2"
+   ],
+   "limit": "10"
+  }
+ },
+ "warnings": [],
+ "window": {
+  "from": 1797710700000,
+  "to": 1797732300000
+ },
+ "window_source": "computed"
+}

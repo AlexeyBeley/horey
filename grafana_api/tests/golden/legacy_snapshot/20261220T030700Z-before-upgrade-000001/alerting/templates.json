@@ -1,0 +1,9 @@
+{
+ "api_variant": "provisioning",
+ "templates": [
+  {
+   "content_sha256": "21b52a125b687eb262e2c2460d308d816ee5f8815c69d2e9e0d5847225c806ec",
+   "name": "template-horey"
+  }
+ ]
+}

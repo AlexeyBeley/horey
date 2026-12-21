@@ -1,0 +1,39 @@
+{
+ "current_is_valid": true,
+ "definition": {
+  "current": {
+   "text": null,
+   "value": "ds-horey-influx"
+  },
+  "name": "ds",
+  "query": "influxdb",
+  "type": "datasource"
+ },
+ "fallback_value": null,
+ "name": "ds",
+ "options": {
+  "count": 1,
+  "hash": "115db9f1fae00b2fba61e9520a374e48",
+  "truncated": false,
+  "values": [
+   {
+    "text": "influx-horey",
+    "value": "ds-horey-influx"
+   }
+  ]
+ },
+ "pinned": null,
+ "resolved": {
+  "all_value": null,
+  "multi": false,
+  "text": "ds-horey-influx",
+  "value": "ds-horey-influx"
+ },
+ "used": {
+  "all_value": null,
+  "multi": false,
+  "text": "ds-horey-influx",
+  "value": "ds-horey-influx"
+ },
+ "warnings": []
+}

@@ -1,0 +1,421 @@
+[
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "\nCompare the before snapshot with the after one (normally the snapshot taken with\nbaseline_snapshot_id=before_snapshot_id after the upgrade): verdict FAIL (a critical regression or unknown\ndifference), WARN (a major one, or a partial comparison) or PASS; headlines; counts by severity and\nclassification; warnings (incomplete snapshots, other server, not a replay); a page of findings. Each finding:\nid, severity, classification, category, title, location, before / after, grafana_url (the panel at the\ncaptured window), next_steps (e.g. grafana_api_get_panel_data with the same window and variables).\nClassifications: regression (fine before, a problem after), unknown (no rule explains it), environment_change\n(explained by something else: a dashboard edited between the snapshots, data source settings changed, a\nmetrics rollup, another horey version), expected_upgrade_change (version, migrations, plugin updates),\npre_existing (the same problem before and after) and improvement. classifications=None shows all but\npre_existing and improvement (see snapshot_health for those). Writes the comparison files on the MCP host and\nreturns comparison_id; offset > 0 pages through the stored comparison. Open a finding with\nsnapshot_get_finding.\n",
+  "input_schema": {
+   "properties": {
+    "after_snapshot_id": {
+     "title": "After Snapshot Id",
+     "type": "string"
+    },
+    "before_snapshot_id": {
+     "title": "Before Snapshot Id",
+     "type": "string"
+    },
+    "categories": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Categories"
+    },
+    "classifications": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Classifications"
+    },
+    "dashboard_uid": {
+     "default": "",
+     "title": "Dashboard Uid",
+     "type": "string"
+    },
+    "limit": {
+     "default": 50,
+     "title": "Limit",
+     "type": "integer"
+    },
+    "min_severity": {
+     "default": "minor",
+     "title": "Min Severity",
+     "type": "string"
+    },
+    "offset": {
+     "default": 0,
+     "title": "Offset",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "before_snapshot_id",
+    "after_snapshot_id"
+   ],
+   "title": "snapshot_compareArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_compare"
+ },
+ {
+  "annotations": {
+   "destructive_hint": true,
+   "idempotent_hint": false,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "Snapshot a Grafana instance before and after an upgrade, to find what changed. Never changes Grafana; writes\nfiles on the MCP host only. Workflow:\n1. Before the upgrade: snapshot_create(label=\"before-upgrade\"). While status is \"incomplete\", call\n   snapshot_create again with the arguments in next_call (the snapshot_id) until status is \"complete\"; each call\n   returns within max_runtime_seconds (10 to 600, default 50) and continues where the last one stopped. Then\n   read snapshot_health for the problems that exist already and the upgrade risks.\n2. Upgrade Grafana.\n3. After the upgrade: snapshot_create(label=\"after-upgrade\", baseline_snapshot_id=<the before snapshot id>),\n   again repeated with next_call until complete. It replays the before snapshot exactly: the same anchor,\n   windows, query parameters and variable values, plus a live check of the last minutes.\n4. snapshot_compare(before_snapshot_id, after_snapshot_id): verdict PASS / WARN / FAIL and findings; open one\n   with snapshot_get_finding.\nCaptured: server and build info, feature toggles, plugins, data sources (settings without secrets, health),\nfolders, dashboards (models, panels, variables), the data of every panel with queries (fingerprints, rows),\nlibrary panels, alert rules evaluated at the anchor, contact points, policies.\nScope: all dashboards, or dashboard_uids / folder_uids (subfolders included) / tags (combined with AND). The\nanchor (the end of the windows) defaults to an hour before now, rounded to 5 minutes; anchor: ISO 8601 or\nepoch ms. Snapshots live in a temporary directory: an MCP server restart loses them all, so do not restart\nit between the before and after snapshots. Only 3 snapshots per Grafana server are kept: creating a 4th\ndeletes the oldest (never the baseline), deleted_by_retention lists them. A snapshot of the same server that\nis incomplete must be continued (snapshot_id) or deleted (snapshot_delete) first.\nReturns snapshot_id, status, progress, counts, next_call (when incomplete), deleted_by_retention, the first\nerrors, a health summary (counts by severity) when complete, and the path.\nconfiguration_name: a configuration file name from grafana_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "anchor": {
+     "default": "",
+     "title": "Anchor",
+     "type": "string"
+    },
+    "baseline_snapshot_id": {
+     "default": "",
+     "title": "Baseline Snapshot Id",
+     "type": "string"
+    },
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "dashboard_uids": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Dashboard Uids"
+    },
+    "folder_uids": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Folder Uids"
+    },
+    "include_alerting": {
+     "default": true,
+     "title": "Include Alerting",
+     "type": "boolean"
+    },
+    "include_data": {
+     "default": true,
+     "title": "Include Data",
+     "type": "boolean"
+    },
+    "include_live_check": {
+     "default": true,
+     "title": "Include Live Check",
+     "type": "boolean"
+    },
+    "label": {
+     "title": "Label",
+     "type": "string"
+    },
+    "max_runtime_seconds": {
+     "default": 50,
+     "title": "Max Runtime Seconds",
+     "type": "integer"
+    },
+    "snapshot_id": {
+     "default": "",
+     "title": "Snapshot Id",
+     "type": "string"
+    },
+    "store_rows": {
+     "default": true,
+     "title": "Store Rows",
+     "type": "boolean"
+    },
+    "tags": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Tags"
+    }
+   },
+   "required": [
+    "label"
+   ],
+   "title": "snapshot_createArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_create"
+ },
+ {
+  "annotations": {
+   "destructive_hint": true,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "\nDelete a snapshot and the comparisons that used it, e.g. an incomplete snapshot that blocks a new one. Only\n3 snapshots per Grafana server are kept anyway (the oldest is deleted when a 4th is created).\n",
+  "input_schema": {
+   "properties": {
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "snapshot_deleteArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_delete"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nRead one file of a snapshot (or of a comparison: pass its comparison id <before>__<after>, path findings.json,\nsummary.json or report.md). Paths as in the manifest's files, e.g. dashboards/<uid>/data/<panel id>.json,\ndashboards/<uid>/variables/<name>.json, health/report.md. .gz files are decompressed, rows one per line.\nReturns content from offset (characters) and next_offset while more remains.\n",
+  "input_schema": {
+   "properties": {
+    "max_characters": {
+     "default": 20000,
+     "title": "Max Characters",
+     "type": "integer"
+    },
+    "offset": {
+     "default": 0,
+     "title": "Offset",
+     "type": "integer"
+    },
+    "path": {
+     "default": "manifest.json",
+     "title": "Path",
+     "type": "string"
+    },
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "snapshot_getArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_get"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nOne finding in full: details (changed JSON paths, statistics deltas, counts), hint (likely causes),\nnext_steps (MCP calls to investigate, e.g. grafana_api_get_panel_data with the captured window and pinned\nvariables, grafana_api_check_datasource_health), grafana_urls of both snapshots, occurrences (grouped\nfindings: every location) and the evidence: the fragments of the snapshot files on both sides. comparison_id\nfrom snapshot_compare; for a health finding pass the snapshot id.\n",
+  "input_schema": {
+   "properties": {
+    "comparison_id": {
+     "title": "Comparison Id",
+     "type": "string"
+    },
+    "finding_id": {
+     "title": "Finding Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "comparison_id",
+    "finding_id"
+   ],
+   "title": "snapshot_get_findingArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_get_finding"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nThe problems one snapshot shows without a second one (unhealthy data sources, panels with capture errors,\nquery errors or no data, invalid variables, missing data sources or plugins, library panels that fail, alert\nrules in Error / NoData or failing evaluation, missing contact points) and the upgrade risks (Angular or\ndeprecated plugins, panel types Grafana migrates, unsigned plugins, old dashboard schemas; with\ntarget_version, e.g. \"13.4.0\", plugins that do not support it). Identical problems are grouped with their\nlocations. Read it on the before snapshot to know what was already broken. Filters: min_severity (critical,\nmajor, minor, info), categories, dashboard_uid. Pages: offset, limit, next_offset. Open a finding with\nsnapshot_get_finding(comparison_id=<the snapshot id>, finding_id).\n",
+  "input_schema": {
+   "properties": {
+    "categories": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Categories"
+    },
+    "dashboard_uid": {
+     "default": "",
+     "title": "Dashboard Uid",
+     "type": "string"
+    },
+    "limit": {
+     "default": 50,
+     "title": "Limit",
+     "type": "integer"
+    },
+    "min_severity": {
+     "default": "minor",
+     "title": "Min Severity",
+     "type": "string"
+    },
+    "offset": {
+     "default": 0,
+     "title": "Offset",
+     "type": "integer"
+    },
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    },
+    "target_version": {
+     "default": "",
+     "title": "Target Version",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "snapshot_healthArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_health"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "List the snapshots, newest first: id, label, created, status, Grafana version, baseline, counts. Filters:\nlabel_contains, configuration_name (only that Grafana server's snapshots). Also returns since when the storage\nexists (snapshots live in a temporary directory and are lost when the MCP server restarts) and the retention\nlimit (3 snapshots per Grafana server).\nconfiguration_name: a configuration file name from grafana_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "label_contains": {
+     "default": "",
+     "title": "Label Contains",
+     "type": "string"
+    },
+    "limit": {
+     "default": 50,
+     "title": "Limit",
+     "type": "integer"
+    }
+   },
+   "title": "snapshot_listArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_list"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nThe state of a snapshot as the last snapshot_create call left it: status (running, incomplete, complete,\nfailed), progress per item type (done / total / errors), counts, the first errors, next_call when work remains\n(call grafana_api_snapshot_create with it). Does no work: nothing runs between snapshot_create calls.\nSnapshots are lost when the MCP server restarts.\n",
+  "input_schema": {
+   "properties": {
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "snapshot_statusArguments",
+   "type": "object"
+  },
+  "name": "grafana_api_snapshot_status"
+ }
+]

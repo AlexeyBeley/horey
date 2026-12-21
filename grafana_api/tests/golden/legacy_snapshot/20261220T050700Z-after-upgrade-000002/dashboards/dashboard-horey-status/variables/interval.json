@@ -1,0 +1,52 @@
+{
+ "current_is_valid": true,
+ "definition": {
+  "current": {
+   "text": null,
+   "value": "5m"
+  },
+  "name": "interval",
+  "query": "1m,5m,10m",
+  "type": "interval"
+ },
+ "fallback_value": null,
+ "name": "interval",
+ "options": {
+  "count": 3,
+  "hash": "4a50424227391e4932e215354158517a",
+  "truncated": false,
+  "values": [
+   {
+    "text": "1m",
+    "value": "1m"
+   },
+   {
+    "text": "5m",
+    "value": "5m"
+   },
+   {
+    "text": "10m",
+    "value": "10m"
+   }
+  ]
+ },
+ "pinned": {
+  "all_value": null,
+  "multi": false,
+  "text": "5m",
+  "value": "5m"
+ },
+ "resolved": {
+  "all_value": null,
+  "multi": false,
+  "text": "5m",
+  "value": "5m"
+ },
+ "used": {
+  "all_value": null,
+  "multi": false,
+  "text": "5m",
+  "value": "5m"
+ },
+ "warnings": []
+}

@@ -1,0 +1,314 @@
+{
+ "panels": [
+  {
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 0
+   },
+   "id": 1,
+   "panels": [],
+   "title": "Overview",
+   "type": "row"
+  },
+  {
+   "datasource": {
+    "type": "influxdb",
+    "uid": "ds-horey-influx"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent"
+    },
+    "overrides": []
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 1
+   },
+   "id": 2,
+   "pluginVersion": "12.2.1",
+   "targets": [
+    {
+     "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^$host$/ AND $timeFilter GROUP BY time($__interval)",
+     "rawQuery": true,
+     "refId": "A"
+    },
+    {
+     "hide": true,
+     "query": "SELECT hidden",
+     "rawQuery": true,
+     "refId": "B"
+    }
+   ],
+   "title": "CPU",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "influxdb",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 1
+   },
+   "id": 3,
+   "targets": [
+    {
+     "query": "SELECT count(\"usage\") FROM \"cpu\" WHERE $timeFilter AND env = '$env'",
+     "rawQuery": true,
+     "refId": "A"
+    }
+   ],
+   "timeFrom": "1h",
+   "timeShift": "1d",
+   "title": "Last hour",
+   "type": "stat"
+  },
+  {
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "ds-horey-pg"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 24,
+    "x": 0,
+    "y": 9
+   },
+   "id": 4,
+   "interval": "1m",
+   "maxDataPoints": 500,
+   "targets": [
+    {
+     "format": "table",
+     "rawSql": "SELECT time, value, host FROM incidents WHERE $__timeFilter(time) AND host IN ($host) LIMIT $limit",
+     "refId": "A"
+    }
+   ],
+   "title": "Incidents",
+   "type": "table"
+  },
+  {
+   "datasource": {
+    "type": "datasource",
+    "uid": "-- Mixed --"
+   },
+   "id": 5,
+   "targets": [
+    {
+     "datasource": {
+      "type": "influxdb",
+      "uid": "ds-horey-influx"
+     },
+     "query": "SELECT mean(\"load\") FROM \"system\" WHERE $timeFilter",
+     "rawQuery": true,
+     "refId": "A"
+    },
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "ds-horey-pg"
+     },
+     "format": "time_series",
+     "rawSql": "SELECT time, value FROM load WHERE $__timeFilter(time)",
+     "refId": "B"
+    },
+    {
+     "datasource": {
+      "type": "__expr__",
+      "uid": "__expr__"
+     },
+     "expression": "$A * 2",
+     "refId": "C",
+     "type": "math"
+    }
+   ],
+   "title": "Mixed",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "datasource",
+    "uid": "-- Dashboard --"
+   },
+   "id": 6,
+   "targets": [
+    {
+     "datasource": {
+      "type": "datasource",
+      "uid": "-- Dashboard --"
+     },
+     "panelId": 2,
+     "refId": "A"
+    }
+   ],
+   "title": "Reused",
+   "type": "timeseries"
+  },
+  {
+   "id": 7,
+   "options": {
+    "content": "Owner [email:5c363760d6]"
+   },
+   "title": "Notes",
+   "type": "text"
+  },
+  {
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 17
+   },
+   "id": 8,
+   "libraryPanel": {
+    "name": "Library Horey",
+    "uid": "library-horey"
+   },
+   "title": "Library",
+   "type": "timeseries"
+  },
+  {
+   "datasource": {
+    "type": "influxdb",
+    "uid": "ds-horey-influx"
+   },
+   "id": 9,
+   "repeat": "host",
+   "targets": [
+    {
+     "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^$host$/ AND $timeFilter",
+     "rawQuery": true,
+     "refId": "A"
+    }
+   ],
+   "title": "Per host",
+   "type": "timeseries"
+  },
+  {
+   "collapsed": true,
+   "id": 10,
+   "panels": [
+    {
+     "datasource": {
+      "type": "influxdb",
+      "uid": "ds-horey-influx"
+     },
+     "id": 11,
+     "targets": [
+      {
+       "query": "SELECT last(\"usage\") FROM \"mem\" WHERE $timeFilter AND $filter",
+       "rawQuery": true,
+       "refId": "A"
+      }
+     ],
+     "title": "Plugin",
+     "type": "plugin-horey-panel"
+    }
+   ],
+   "title": "Details",
+   "type": "row"
+  }
+ ],
+ "schemaVersion": 39,
+ "tags": [
+  "status"
+ ],
+ "templating": {
+  "list": [
+   {
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "datasource": {
+     "type": "influxdb",
+     "uid": "ds-horey-influx"
+    },
+    "includeAll": true,
+    "multi": true,
+    "name": "host",
+    "query": "SHOW TAG VALUES FROM \"cpu\" WITH KEY = \"host\"",
+    "refresh": 1,
+    "type": "query"
+   },
+   {
+    "current": {
+     "text": "prod",
+     "value": "prod"
+    },
+    "name": "env",
+    "options": [
+     {
+      "text": "prod",
+      "value": "prod"
+     },
+     {
+      "text": "staging",
+      "value": "staging"
+     }
+    ],
+    "query": "prod,staging",
+    "type": "custom"
+   },
+   {
+    "current": {
+     "text": "gone-horey",
+     "value": "gone-horey"
+    },
+    "name": "region",
+    "query": "region-horey-1,region-horey-2",
+    "type": "custom"
+   },
+   {
+    "name": "limit",
+    "query": "10",
+    "type": "constant"
+   },
+   {
+    "current": {
+     "value": "filter-horey"
+    },
+    "name": "filter",
+    "query": "",
+    "type": "textbox"
+   },
+   {
+    "current": {
+     "value": "5m"
+    },
+    "name": "interval",
+    "query": "1m,5m,10m",
+    "type": "interval"
+   },
+   {
+    "current": {
+     "value": "ds-horey-influx"
+    },
+    "name": "ds",
+    "query": "influxdb",
+    "type": "datasource"
+   }
+  ]
+ },
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "timezone": "utc",
+ "title": "Dashboard Horey Status",
+ "uid": "dashboard-horey-status",
+ "version": 7
+}

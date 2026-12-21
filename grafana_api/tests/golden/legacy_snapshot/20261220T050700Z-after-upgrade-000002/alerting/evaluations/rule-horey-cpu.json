@@ -1,0 +1,140 @@
+{
+ "condition": "C",
+ "condition_instances": [
+  {
+   "labels": {
+    "host": "host-horey-1"
+   },
+   "state": "normal",
+   "value": 0
+  }
+ ],
+ "endpoint": "/api/v1/eval",
+ "evaluated_at": "2026-12-20T02:05:00Z",
+ "results": {
+  "A": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 10,
+        "first": 1797731700000,
+        "last": 1797732240000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {
+        "host": "host-horey-1"
+       },
+       "name": "Value",
+       "stats": {
+        "avg": 615.75,
+        "count": 10,
+        "first": 609.0,
+        "last": 622.5,
+        "max": 622.5,
+        "min": 609.0,
+        "null_count": 0,
+        "sum": 6157.5
+       },
+       "type": "number"
+      }
+     ],
+     "meta": {
+      "executedQueryString": "SELECT mean(\"usage\") FROM \"cpu\" WHERE $timeFilter"
+     },
+     "name": "SELECT mean(\"usage\") FROM \"cpu",
+     "ref_id": "A",
+     "row_count": 10,
+     "schema_hash": "d0095f852da60b1d",
+     "values_hash": "a55b439e16b3168b32956e564ef930b6"
+    }
+   ],
+   "row_count": 10,
+   "status": "ok"
+  },
+  "B": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {
+        "host": "host-horey-1"
+       },
+       "name": "B",
+       "stats": {
+        "avg": 0.0,
+        "count": 1,
+        "first": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0,
+        "null_count": 0,
+        "sum": 0.0
+       },
+       "type": "number"
+      }
+     ],
+     "name": "",
+     "ref_id": "B",
+     "row_count": 1,
+     "schema_hash": "413d8a8a0f4259e8",
+     "values_hash": "240c57e1cfdc2e20ef3278958cfdcb28"
+    }
+   ],
+   "row_count": 1,
+   "status": "ok"
+  },
+  "C": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {
+        "host": "host-horey-1"
+       },
+       "name": "C",
+       "stats": {
+        "avg": 0.0,
+        "count": 1,
+        "first": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0,
+        "null_count": 0,
+        "sum": 0.0
+       },
+       "type": "number"
+      }
+     ],
+     "name": "",
+     "ref_id": "C",
+     "row_count": 1,
+     "schema_hash": "84ec81d55577c4a5",
+     "values_hash": "240c57e1cfdc2e20ef3278958cfdcb28"
+    }
+   ],
+   "row_count": 1,
+   "status": "ok"
+  }
+ },
+ "status": "ok",
+ "summary": {
+  "firing": 0,
+  "no value": 0,
+  "normal": 1
+ },
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "uid": "rule-horey-cpu"
+}

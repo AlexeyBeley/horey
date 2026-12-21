@@ -1,0 +1,28 @@
+{
+ "dashboard_uid": "dashboard-horey-sql",
+ "definition_hash": "436446e218121077cf9d7d5c777e2480",
+ "has_queries": true,
+ "library_panel_uid": null,
+ "model": {
+  "datasource": {
+   "type": "grafana-postgresql-datasource",
+   "uid": "ds-horey-pg"
+  },
+  "id": 2,
+  "targets": [
+   {
+    "format": "table",
+    "rawSql": "SELECT time, missing_column FROM table_horey_2 WHERE $__timeFilter(time)",
+    "refId": "A"
+   },
+   {
+    "format": "table",
+    "rawSql": "SELECT time, value FROM table_horey_2 WHERE $__timeFilter(time)",
+    "refId": "B"
+   }
+  ],
+  "title": "Query 2",
+  "type": "table"
+ },
+ "panel_id": 2
+}

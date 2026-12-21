@@ -1,0 +1,65 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "datasources": [
+  "grafana-postgresql-datasource:ds-horey-pg"
+ ],
+ "panel_id": 4,
+ "panel_key": "4",
+ "panel_title": "Incidents",
+ "panel_type": "table",
+ "queries": [
+  {
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "ds-horey-pg"
+   },
+   "format": "table",
+   "intervalMs": 60000,
+   "maxDataPoints": 500,
+   "rawSql": "SELECT time, value, host FROM incidents WHERE $__timeFilter(time) AND host IN ('host-horey-1','host-horey-2') LIMIT 10",
+   "refId": "A"
+  }
+ ],
+ "query_parameters": {
+  "interval": "1m",
+  "interval_ms": 60000,
+  "max_data_points": 500,
+  "min_interval": "1m"
+ },
+ "results": {
+  "A": {
+   "error": "pq: password authentication failed for user grafana-horey",
+   "error_masked": "pq: password authentication failed for user grafana-horey",
+   "frame_count": 0,
+   "frames": [],
+   "row_count": 0,
+   "status": "error",
+   "status_code": 400
+  }
+ },
+ "rows": {
+  "file": null,
+  "reason": "no rows to store, or only log rows (store_log_rows is off)"
+ },
+ "status": "ok",
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "variables": {
+  "pinned": true,
+  "used": {
+   "host": [
+    "host-horey-1",
+    "host-horey-2"
+   ],
+   "limit": "10"
+  }
+ },
+ "warnings": [],
+ "window": {
+  "from": 1797710700000,
+  "to": 1797732300000
+ },
+ "window_source": "baseline"
+}
