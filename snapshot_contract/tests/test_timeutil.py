@@ -1,5 +1,5 @@
 """
-Testing horey.grafana_api time_utils: the time arguments of the GrafanaAPI methods and the MCP tools. Offline.
+Testing horey.snapshot_contract.timeutil: time arguments, ISO 8601 and epoch milliseconds, the anchor. Offline.
 """
 
 import datetime
@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 
-from horey.grafana_api import time_utils
-from horey.grafana_api.time_utils import (check_time_range, parse_time, to_iso, to_query_time, to_unix_milliseconds,
-                                          to_unix_seconds)
+from horey.snapshot_contract import timeutil
+from horey.snapshot_contract.timeutil import (check_time_range, compute_anchor, from_milliseconds, iso_to_milliseconds, parse_time, to_iso,
+                                              to_milliseconds, to_query_time, to_unix_milliseconds, to_unix_seconds)
 
 # pylint: disable= missing-function-docstring
 
@@ -20,7 +20,7 @@ MIDNIGHT_MS = 1767225600000
 
 @pytest.fixture(autouse=True, name="now")
 def fixture_now(monkeypatch: pytest.MonkeyPatch) -> datetime.datetime:
-    monkeypatch.setattr(time_utils, "utc_now", lambda: NOW)
+    monkeypatch.setattr(timeutil, "utc_now", lambda: NOW)
     return NOW
 
 
@@ -86,3 +86,19 @@ def test_check_time_range() -> None:
 ], ids=["datetime", "epoch ms", "milliseconds", "offset", "nanoseconds", "other string", "none"])
 def test_to_iso(value: Any, expected: str | None) -> None:
     assert to_iso(value) == expected
+
+
+@pytest.mark.unit
+def test_compute_anchor() -> None:
+    now = datetime.datetime(2026, 12, 20, 3, 7, 41, tzinfo=datetime.timezone.utc)
+    assert to_iso(compute_anchor(None, 60, 5, now)) == "2026-12-20T02:05:00Z"
+    assert to_iso(compute_anchor("", 30, 15, now)) == "2026-12-20T02:30:00Z"
+    assert to_iso(compute_anchor("2026-12-01T00:00:00Z", 60, 5, now)) == "2026-12-01T00:00:00Z"
+    assert compute_anchor(1767225600000, 60, 5, now) == 1767225600000
+
+
+@pytest.mark.unit
+def test_milliseconds() -> None:
+    assert to_milliseconds(MIDNIGHT) == MIDNIGHT_MS and from_milliseconds(MIDNIGHT_MS) == MIDNIGHT
+    assert iso_to_milliseconds("2026-01-01T00:00:00Z") == MIDNIGHT_MS
+    assert iso_to_milliseconds("") is None and iso_to_milliseconds(None) is None and iso_to_milliseconds("not a time") is None

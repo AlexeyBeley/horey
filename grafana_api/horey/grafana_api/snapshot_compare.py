@@ -24,7 +24,7 @@ from horey.grafana_api.snapshot_fingerprint import canonical_json, mask_volatile
 from horey.grafana_api.snapshot_health import AUTO_MIGRATED_PANEL_TYPES, SnapshotView
 from horey.grafana_api.snapshot_report import comparison_report, headlines
 from horey.grafana_api.snapshot_storage import SnapshotStorage, dumps, safe_name
-from horey.grafana_api.time_utils import parse_iso
+from horey.snapshot_contract.timeutil import iso_to_milliseconds as to_milliseconds
 
 logger = get_logger()
 
@@ -187,18 +187,6 @@ def changes_message(changes: list[dict[str, Any]], limit: int = 5) -> str:
 
     paths = sorted({".".join(str(change["path"]).split(".")[:3]) for change in changes})
     return ", ".join(paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
-
-
-def to_milliseconds(iso: Any) -> int | None:
-    """
-    Epoch milliseconds of an ISO 8601 time.
-
-    :param iso:
-    :return:
-    """
-
-    parsed = parse_iso(str(iso)) if iso else None
-    return round(parsed.timestamp() * 1000) if parsed else None
 
 
 @dataclasses.dataclass

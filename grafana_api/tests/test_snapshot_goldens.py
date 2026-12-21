@@ -26,7 +26,6 @@ from grafana_fake import (NOW, URL, FakeClock, FakeGrafana, fixture_clock, fixtu
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from horey.grafana_api import time_utils
 from horey.grafana_api.mcp_tools import register_mcp_tools
 from horey.grafana_api.snapshot import SnapshotClock, SnapshotOptions
 from horey.grafana_api.snapshot_cli import main
@@ -35,6 +34,7 @@ from horey.grafana_api.snapshot_health import health_check
 from horey.grafana_api.snapshot_report import health_report
 from horey.grafana_api.snapshot_storage import SnapshotStorage
 from horey.mcp.mcp_tools_registry import MCPToolsRegistry
+from horey.snapshot_contract import timeutil
 
 # pylint: disable= missing-function-docstring, unused-argument, redefined-outer-name
 
@@ -58,7 +58,7 @@ def freeze_time(monkeypatch: pytest.MonkeyPatch, wall: datetime.datetime = NOW) 
     monkeypatch.setattr(SnapshotClock, "now", lambda self: state["wall"])
     monkeypatch.setattr(SnapshotClock, "monotonic", lambda self: 1000.0)
     monkeypatch.setattr(SnapshotClock, "sleep", lambda self, seconds: None)
-    monkeypatch.setattr(time_utils, "utc_now", lambda: state["wall"])
+    monkeypatch.setattr(timeutil, "utc_now", lambda: state["wall"])
     return state
 
 

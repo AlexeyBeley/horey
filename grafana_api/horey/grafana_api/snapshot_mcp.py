@@ -8,12 +8,14 @@ import json
 from typing import TYPE_CHECKING, Any, Callable
 
 from horey.grafana_api.grafana_api import GrafanaAPI
-from horey.grafana_api.mcp_formatting import EMAIL_REDACTED, EMAIL_REGEX, MAX_OUTPUT_CHARACTERS, check_limit, truncate
+from horey.grafana_api.mcp_formatting import MAX_OUTPUT_CHARACTERS, check_limit, truncate
 from horey.grafana_api.snapshot import MCP_MAX_RUNTIME_RANGE, GrafanaSnapshotter, Snapshot, SnapshotOptions, server_identity, snapshot_from_storage
 from horey.grafana_api.snapshot_compare import CompareOptions, Comparison, SnapshotComparator
 from horey.grafana_api.snapshot_findings import CLASSIFICATIONS, Finding, filter_findings
 from horey.grafana_api.snapshot_health import health_check
 from horey.grafana_api.snapshot_storage import COMPARISON_ID_REGEX, SnapshotNotFoundError, SnapshotStorage, check_relative_path
+from horey.snapshot_contract.output import OUTPUT_MARGIN, fit_dict, output_size, redact_output
+from horey.snapshot_contract.output import page as output_page
 
 if TYPE_CHECKING:
     from horey.mcp.mcp_tools_registry import MCPToolsRegistry
@@ -24,7 +26,6 @@ MCP_REQUEST_TIMEOUT_SECONDS = 30
 DEFAULT_CLASSIFICATIONS = [classification for classification in CLASSIFICATIONS if classification not in ("pre_existing", "improvement")]
 EVIDENCE_CHARACTERS = 4000
 MAX_OCCURRENCES_IN_FINDING = 50
-OUTPUT_MARGIN = 500
 
 
 def snapshot_storage() -> SnapshotStorage:
@@ -35,34 +36,6 @@ def snapshot_storage() -> SnapshotStorage:
     """
 
     return SnapshotStorage()
-
-
-def redact_output(value: Any) -> Any:
-    """
-    Email addresses replaced in every string of an output (the snapshot files already mask them).
-
-    :param value:
-    :return:
-    """
-
-    if isinstance(value, str):
-        return EMAIL_REGEX.sub(EMAIL_REDACTED, value) if "@" in value else value
-    if isinstance(value, dict):
-        return {key: redact_output(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [redact_output(item) for item in value]
-    return value
-
-
-def output_size(value: Any) -> int:
-    """
-    The size of an output as the MCP server serializes it.
-
-    :param value:
-    :return:
-    """
-
-    return len(json.dumps(value, default=str))
 
 
 def page(findings: list[Finding], offset: int, limit: int, base: dict[str, Any]) -> dict[str, Any]:
@@ -76,40 +49,7 @@ def page(findings: list[Finding], offset: int, limit: int, base: dict[str, Any])
     :return:
     """
 
-    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
-        raise ValueError(f"offset must be an integer >= 0, got {offset!r}")
-    check_limit(limit, 200)
-    result = {**base, "total": len(findings), "offset": offset, "findings": []}
-    for finding in findings[offset:offset + limit]:
-        compact = finding.to_compact(max_locations=5)
-        if output_size(result) + output_size(compact) + OUTPUT_MARGIN > MAX_OUTPUT_CHARACTERS:
-            result["truncated"] = True
-            break
-        result["findings"].append(compact)
-    end = offset + len(result["findings"])
-    result["next_offset"] = end if end < len(findings) else None
-    result.setdefault("truncated", end < len(findings))
-    return redact_output(result)
-
-
-def fit_dict(result: dict[str, Any], keys: list[str]) -> dict[str, Any]:
-    """
-    Shorten the lists under keys (from the end) until the output fits, setting "truncated".
-
-    :param result:
-    :param keys:
-    :return:
-    """
-
-    for key in keys:
-        items = result.get(key)
-        while isinstance(items, list) and items and output_size(result) > MAX_OUTPUT_CHARACTERS:
-            if len(items) > 1:
-                del items[len(items) * 3 // 4:]
-            else:
-                items.clear()
-            result["truncated"] = True
-    return result
+    return output_page(findings, offset, limit, base, render=lambda finding: finding.to_compact(max_locations=5))
 
 
 def snapshot_output(snapshot: Snapshot, storage: SnapshotStorage, configuration_name: str | None) -> dict[str, Any]:
@@ -172,7 +112,7 @@ def register_snapshot_tools(registry: "MCPToolsRegistry", grafana_api: ApiFactor
     """
 
     @registry.tool(read_only=False, destructive=True, idempotent=False)
-    def snapshot_create(label: str, baseline_snapshot_id: str = "", snapshot_id: str = "", dashboard_uids: list[str] | None = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+    def snapshot_create(label: str, baseline_snapshot_id: str = "", snapshot_id: str = "", dashboard_uids: list[str] | None = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments, too-many-locals
                         folder_uids: list[str] | None = None, tags: list[str] | None = None, include_data: bool = True,
                         include_alerting: bool = True, include_live_check: bool = True, store_rows: bool = True, anchor: str = "",
                         max_runtime_seconds: int = 50, configuration_name: str | None = None) -> dict[str, Any]:

@@ -605,7 +605,7 @@ def fixture_clock() -> FakeClock:
 @pytest.fixture(name="fake")
 def fixture_fake(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> FakeGrafana:
     """A Grafana 12.2.1 with the fixture dashboards."""
-    monkeypatch.setattr("horey.grafana_api.time_utils.utc_now", lambda: NOW)
+    monkeypatch.setattr("horey.snapshot_contract.timeutil.utc_now", lambda: NOW)
     return FakeGrafana("12.2.1", clock).install(monkeypatch)
 
 

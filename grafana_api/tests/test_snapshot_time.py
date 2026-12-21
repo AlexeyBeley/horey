@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from horey.grafana_api.snapshot_windows import (calculate_interval, compute_anchor, dashboard_window, describe_text_range, interval_to_ms,
+from horey.grafana_api.snapshot_windows import (calculate_interval, dashboard_window, describe_text_range, interval_to_ms,
                                                 panel_window, query_parameters, round_interval, seconds_to_hms)
 from horey.grafana_api.time_utils import CalendarSettings, resolve_grafana_time, resolve_grafana_time_range
 
@@ -103,15 +103,6 @@ def test_resolve_grafana_time_range() -> None:
     assert resolve_grafana_time_range("now/d", "now/d", ANCHOR) == (ANCHOR_MS - 2 * HOUR, ANCHOR_MS - 2 * HOUR + DAY - 1, [])
     with pytest.raises(ValueError, match="empty or reversed"):
         resolve_grafana_time_range("now", "now-1h", ANCHOR)
-
-
-@pytest.mark.unit
-def test_compute_anchor() -> None:
-    now = datetime.datetime(2026, 12, 20, 3, 7, 41, tzinfo=UTC)
-    assert iso(compute_anchor(None, 60, 5, now)) == "2026-12-20T02:05:00Z"
-    assert iso(compute_anchor("", 30, 15, now)) == "2026-12-20T02:30:00Z"
-    assert iso(compute_anchor("2026-12-01T00:00:00Z", 60, 5, now)) == "2026-12-01T00:00:00Z"
-    assert compute_anchor(1767225600000, 60, 5, now) == 1767225600000
 
 
 @pytest.mark.unit

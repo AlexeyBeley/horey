@@ -1,7 +1,8 @@
 """
 Formatting of the horey.grafana_api MCP tool results: compact summaries that stay under MAX_OUTPUT_CHARACTERS, and
 redaction. Secrets and personal data are never returned: contact point settings are allowlisted per integration type,
-email addresses and URLs in free text are replaced.
+email addresses and URLs in free text are replaced. The generic output helpers (truncate, redact_text, redact_message,
+fit_to_size, check_limit) moved to horey.snapshot_contract.output; their names stay importable from here.
 """
 # pylint: disable= too-many-lines
 
@@ -14,9 +15,10 @@ from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.receiver import Receiver
 from horey.grafana_api.template_variables import VARIABLE_REGEX
 from horey.grafana_api.time_utils import to_iso
+from horey.snapshot_contract.output import (EMAIL_REDACTED, EMAIL_REGEX, MAX_OUTPUT_CHARACTERS, REDACTED,  # pylint: disable= unused-import
+                                           SECRET_PARAMETER_REGEX, TEXT_LENGTH, URL_CREDENTIALS_REGEX, URL_REDACTED, URL_REGEX, check_limit,
+                                           fit_to_size, redact_message, redact_text, truncate)
 
-MAX_OUTPUT_CHARACTERS = 20000
-TEXT_LENGTH = 300
 SCAN_DASHBOARDS = 100
 # Notification policy routes rendered at most.
 MAX_ROUTES = 200
@@ -24,13 +26,6 @@ MAX_ROUTES = 200
 RESOLVED_VALUES_SHOWN = 10
 # Grafana stores this alertUID on alert annotations whose rule no longer exists (pkg/services/annotations/models.go).
 ORPHANED_ALERT_RULE = "!orphaned_alert_rule"
-EMAIL_REGEX = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
-URL_REGEX = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>]+")
-URL_CREDENTIALS_REGEX = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@")
-SECRET_PARAMETER_REGEX = re.compile(r"(?i)\b((?:access_?)?token|api_?key|key|secret|password|passwd|signature|sig|auth)=[^&\s\"']+")
-EMAIL_REDACTED = "[email redacted]"
-URL_REDACTED = "[url redacted]"
-REDACTED = "[redacted]"
 # Target fields holding the query text, by data source type.
 TEXT_KEYS = ("query", "rawSql", "expr", "expression", "sqlExpression")
 LABEL_KEYS = ("alias", "legendFormat", "label")
@@ -64,49 +59,6 @@ ANNOTATION_TEXT_REGEX = re.compile(r"^(?P<title>.*?) \{(?P<labels>.*)\} - (?P<va
 LABEL_PAIR_REGEX = re.compile(r"([^\s=,{}]+)=(.*?)(?:, (?=[^\s=,{}]+=)|$)", re.DOTALL)
 
 
-def truncate(text: str, length: int) -> str:
-    """
-    Cut a text, marking the cut.
-
-    :param text:
-    :param length:
-    :return:
-    """
-
-    return text if len(text) <= length else text[:length] + "...[truncated]"
-
-
-def redact_text(value: Any, length: int = TEXT_LENGTH) -> str:
-    """
-    Free text written by people (annotations, comments, alert summaries, templates, label values): email addresses
-    and URLs replaced, cut.
-
-    :param value:
-    :param length:
-    :return:
-    """
-
-    # URLs first: the credentials of "https://user-horey:password-horey@horey.com" would otherwise look like an email address.
-    text = EMAIL_REGEX.sub(EMAIL_REDACTED, URL_REGEX.sub(URL_REDACTED, "" if value is None else str(value)))
-    return truncate(text, length)
-
-
-def redact_message(value: Any, length: int = 1000) -> str:
-    """
-    Messages written by systems (query and health errors): email addresses, credentials in URLs and secret URL
-    parameters replaced, cut.
-
-    :param value:
-    :param length:
-    :return:
-    """
-
-    # URL credentials first: "https://user-horey:password-horey@horey.com" would otherwise look like an email address.
-    text = URL_CREDENTIALS_REGEX.sub(rf"\1{REDACTED}@", "" if value is None else str(value))
-    text = SECRET_PARAMETER_REGEX.sub(lambda match: f"{match.group(1)}={REDACTED}", EMAIL_REGEX.sub(EMAIL_REDACTED, text))
-    return truncate(text, length)
-
-
 def safe_labels(labels: Any) -> dict[str, str]:
     """
     Labels without Grafana's internal "__" ones, the values redacted.
@@ -117,36 +69,6 @@ def safe_labels(labels: Any) -> dict[str, str]:
 
     return {str(key): redact_text(value, 200) for key, value in (labels if isinstance(labels, dict) else {}).items()
             if not str(key).startswith("__")}
-
-
-def fit_to_size(result: dict[str, Any], key: str, max_characters: int = MAX_OUTPUT_CHARACTERS) -> dict[str, Any]:
-    """
-    Drop items from the end of result[key] until the JSON of result fits, setting "truncated".
-
-    :param result:
-    :param key:
-    :param max_characters:
-    :return: result
-    """
-
-    items = result.get(key)
-    while isinstance(items, list) and items and len(json.dumps(result, default=str)) > max_characters:
-        del items[len(items) * 3 // 4:]
-        result["truncated"] = True
-    return result
-
-
-def check_limit(limit: int, maximum: int) -> None:
-    """
-    A limit argument.
-
-    :param limit:
-    :param maximum:
-    :return: None, raises ValueError
-    """
-
-    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= maximum:
-        raise ValueError(f"limit must be between 1 and {maximum}, got {limit!r}")
 
 
 def title_and_uid(dict_src: dict[str, Any]) -> dict[str, Any]:

@@ -147,7 +147,7 @@ def fixture_http(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     for method in ["put", "delete", "patch"]:
         monkeypatch.setattr(f"horey.grafana_api.grafana_api.requests.{method}",
                             lambda *_, method=method, **__: pytest.fail(f"read only tools must not send {method.upper()}"))
-    monkeypatch.setattr("horey.grafana_api.time_utils.utc_now", lambda: NOW)
+    monkeypatch.setattr("horey.snapshot_contract.timeutil.utc_now", lambda: NOW)
     return http
 
 

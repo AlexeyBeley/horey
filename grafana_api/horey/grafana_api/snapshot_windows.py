@@ -4,12 +4,11 @@ fixed anchor instead of now so a later snapshot can replay them: the anchor, eac
 the panels' relative time and time shift, the maximum window length, maxDataPoints and intervalMs.
 """
 
-import datetime
 import re
 from typing import Any, Callable
 
-from horey.grafana_api.time_utils import (CalendarSettings, apply_date_math, grafana_time_zone, parse_time,
-                                          resolve_grafana_time_range)
+from horey.grafana_api.time_utils import CalendarSettings, apply_date_math, grafana_time_zone, resolve_grafana_time_range
+from horey.snapshot_contract.timeutil import compute_anchor, from_milliseconds, to_milliseconds  # pylint: disable= unused-import
 
 DEFAULT_TIME_FROM = "now-6h"
 DEFAULT_TIME_TO = "now"
@@ -27,46 +26,6 @@ ROUND_INTERVALS = ((10, 1), (15, 10), (35, 20), (75, 50), (150, 100), (350, 200)
                    (2700000, 1800000), (5400000, 3600000), (9000000, 7200000), (16200000, 10800000), (32400000, 21600000),
                    (86400000, 43200000), (604800000, 86400000), (1814400000, 604800000), (3628800000, 2592000000))
 ROUND_INTERVAL_MAX = 31536000000
-
-
-def to_milliseconds(value: datetime.datetime) -> int:
-    """
-    Epoch milliseconds of an aware datetime.
-
-    :param value:
-    :return:
-    """
-
-    return round(value.timestamp() * 1000)
-
-
-def from_milliseconds(value: int) -> datetime.datetime:
-    """
-    UTC datetime of epoch milliseconds.
-
-    :param value:
-    :return:
-    """
-
-    return datetime.datetime.fromtimestamp(value / 1000, tz=datetime.timezone.utc)
-
-
-def compute_anchor(anchor: str | int | None, lag_minutes: float, granularity_minutes: float, now: datetime.datetime) -> int:
-    """
-    The instant all baseline windows end at: the given anchor (ISO 8601 or epoch milliseconds), else
-    floor(now - lag, granularity). The lag lets late data land before the baseline is taken.
-
-    :param anchor:
-    :param lag_minutes:
-    :param granularity_minutes:
-    :param now:
-    :return: epoch milliseconds
-    """
-
-    if anchor not in (None, ""):
-        return to_milliseconds(parse_time(anchor))
-    granularity = max(int(granularity_minutes * 60000), 1)
-    return (to_milliseconds(now) - int(lag_minutes * 60000)) // granularity * granularity
 
 
 def _cut(window: dict[str, Any], max_window_ms: int | None) -> dict[str, Any]:
@@ -133,7 +92,7 @@ def describe_text_range(text: str) -> tuple[str, str] | None:
     return (expression, "now") if is_last else ("now", expression)
 
 
-def panel_window(panel: dict[str, Any], window: dict[str, Any], anchor_ms: int, calendar: CalendarSettings,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+def panel_window(panel: dict[str, Any], window: dict[str, Any], anchor_ms: int, calendar: CalendarSettings,  # pylint: disable= too-many-arguments, too-many-positional-arguments, too-many-locals
                  interpolate: Callable[[str], str], max_window_ms: int | None = None) -> dict[str, Any]:
     """
     A panel's window: the dashboard window with the panel's relative time (timeFrom, only when the dashboard range is
