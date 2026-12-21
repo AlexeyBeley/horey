@@ -706,3 +706,144 @@ class CloudfrontClient(Boto3Client):
                 filters_req=request_dict
         ):
             return response
+
+    def yield_marker_list_items_raw(self, func_command, list_key, filters_req=None):
+        """
+        Items of a CloudFront list operation, whose response nests the items and the next page marker:
+        {list_key: {"Items": [...], "NextMarker": "..."}}. Pages requested only while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param func_command: bound boto3 client method, e.g. self.get_session_client(region=region).list_distributions
+        :param list_key: e.g. "DistributionList"
+        :param filters_req: the request
+        :return:
+        """
+
+        request = dict(filters_req or {})
+        while True:
+            container = self.call_raw(func_command, filters_req=request).get(list_key) or {}
+            yield from container.get("Items") or []
+            marker = container.get("NextMarker")
+            if not marker or marker == request.get("Marker"):
+                return
+            request["Marker"] = marker
+
+    def yield_list_distributions_raw(self, region, filters_req=None):
+        """
+        ListDistributions "DistributionList.Items" (distribution summaries), page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the ListDistributions request
+        :return:
+        """
+
+        yield from self.yield_marker_list_items_raw(self.get_session_client(region=region).list_distributions,
+                                                    "DistributionList", filters_req=filters_req)
+
+    def get_distribution_raw(self, region, filters_req=None):
+        """
+        GetDistribution response without ResponseMetadata: Distribution (Status, DistributionConfig,
+        ActiveTrustedSigners...) and ETag.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the GetDistribution request ({"Id": ...})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_distribution, filters_req=filters_req)
+
+    def list_tags_for_resource_raw(self, region, filters_req=None):
+        """
+        ListTagsForResource response without ResponseMetadata: {"Tags": {"Items": [{"Key", "Value"}]}}.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the ListTagsForResource request ({"Resource": distribution ARN})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).list_tags_for_resource, filters_req=filters_req)
+
+    def get_response_headers_policy_raw(self, region, filters_req=None):
+        """
+        GetResponseHeadersPolicy response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the GetResponseHeadersPolicy request ({"Id": ...})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_response_headers_policy,
+                             filters_req=filters_req)
+
+    def yield_list_response_headers_policies_raw(self, region, filters_req=None):
+        """
+        ListResponseHeadersPolicies "ResponseHeadersPolicyList.Items" ({"Type", "ResponseHeadersPolicy"}),
+        page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the ListResponseHeadersPolicies request, e.g. {"Type": "custom"}
+        :return:
+        """
+
+        yield from self.yield_marker_list_items_raw(
+            self.get_session_client(region=region).list_response_headers_policies, "ResponseHeadersPolicyList",
+            filters_req=filters_req)
+
+    def get_cache_policy_raw(self, region, filters_req=None):
+        """
+        GetCachePolicy response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the GetCachePolicy request ({"Id": ...})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_cache_policy, filters_req=filters_req)
+
+    def get_origin_request_policy_raw(self, region, filters_req=None):
+        """
+        GetOriginRequestPolicy response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the GetOriginRequestPolicy request ({"Id": ...})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_origin_request_policy,
+                             filters_req=filters_req)
+
+    def get_function_raw(self, region, filters_req=None):
+        """
+        GetFunction (CloudFront Functions) response without ResponseMetadata. The FunctionCode stream is read:
+        bytes.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the GetFunction request ({"Name": ..., "Stage": "LIVE" | "DEVELOPMENT"})
+        :return:
+        """
+
+        response = self.call_raw(self.get_session_client(region=region).get_function, filters_req=filters_req)
+        if hasattr(response.get("FunctionCode"), "read"):
+            response["FunctionCode"] = response["FunctionCode"].read()
+        return response
+
+    def describe_function_raw(self, region, filters_req=None):
+        """
+        DescribeFunction (CloudFront Functions) response without ResponseMetadata: FunctionSummary (name, status,
+        runtime, comment, ARN, stage, times) and ETag; no code.
+        Errors raised at once as AWSAPIError.
+
+        :param region: CloudFront is global: us-east-1
+        :param filters_req: the DescribeFunction request ({"Name": ..., "Stage": "LIVE" | "DEVELOPMENT"})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_function, filters_req=filters_req)

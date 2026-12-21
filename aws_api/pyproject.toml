@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "horey.aws_api"
-version = "1.0.146"
+version = "1.0.147"
 description = "Horey aws_api package"
 readme = "README.md"
 license-files = ["LICENSE"]

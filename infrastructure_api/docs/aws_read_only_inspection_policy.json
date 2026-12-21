@@ -21,6 +21,22 @@
       "Resource": "*"
     },
     {
+      "Sid": "ReadOnlyCloudfront",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:DescribeFunction",
+        "cloudfront:GetCachePolicy",
+        "cloudfront:GetDistribution",
+        "cloudfront:GetFunction",
+        "cloudfront:GetOriginRequestPolicy",
+        "cloudfront:GetResponseHeadersPolicy",
+        "cloudfront:ListDistributions",
+        "cloudfront:ListResponseHeadersPolicies",
+        "cloudfront:ListTagsForResource"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "ReadOnlyCloudtrail",
       "Effect": "Allow",
       "Action": [
@@ -170,6 +186,16 @@
         "iam:ListRolePolicies",
         "iam:ListRoles",
         "iam:SimulatePrincipalPolicy"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ReadOnlyLambda",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:ListVersionsByFunction"
       ],
       "Resource": "*"
     },

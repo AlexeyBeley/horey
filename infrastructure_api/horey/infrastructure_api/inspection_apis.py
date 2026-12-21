@@ -9,6 +9,7 @@ Regenerate the published policy (docs/aws_read_only_inspection_policy.json) afte
 import json
 from typing import Any
 
+from horey.infrastructure_api.cloudfront_inspection_api import CloudFrontInspectionAPI
 from horey.infrastructure_api.cloudtrail_api import CloudtrailAPI
 from horey.infrastructure_api.dynamodb_inspection_api import DynamoDBInspectionAPI
 from horey.infrastructure_api.ecs_inspection_api import ECSInspectionAPI
@@ -17,6 +18,7 @@ from horey.infrastructure_api.elasticache_inspection_api import ElastiCacheInspe
 from horey.infrastructure_api.elb_inspection_api import ELBInspectionAPI
 from horey.infrastructure_api.iam_inspection_api import IAMInspectionAPI
 from horey.infrastructure_api.inspection_api import InspectionAPI
+from horey.infrastructure_api.lambda_inspection_api import LambdaInspectionAPI
 from horey.infrastructure_api.monitoring_inspection_api import MonitoringInspectionAPI
 from horey.infrastructure_api.opensearch_inspection_api import OpenSearchInspectionAPI
 from horey.infrastructure_api.route53_inspection_api import Route53InspectionAPI
@@ -29,7 +31,8 @@ INSPECTION_API_CLASSES: list[type[InspectionAPI]] = [ELBInspectionAPI, ECSInspec
                                                      VPCInspectionAPI, IAMInspectionAPI, EKSInspectionAPI,
                                                      SESInspectionAPI, DynamoDBInspectionAPI, S3InspectionAPI,
                                                      MonitoringInspectionAPI, ElastiCacheInspectionAPI,
-                                                     SecretsInspectionAPI, OpenSearchInspectionAPI]
+                                                     SecretsInspectionAPI, OpenSearchInspectionAPI,
+                                                     CloudFrontInspectionAPI, LambdaInspectionAPI]
 
 # Every class declaring AWS_OPERATIONS covered by the policy: the inspection APIs and the read-only APIs calling
 # horey.aws_api clients directly.
@@ -46,7 +49,13 @@ FORBIDDEN_IAM_ACTIONS = ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket",
                          # OpenSearch Service data plane (index contents, search, cluster REST API): ESHttpGet,
                          # ESHttpHead and ESCrossClusterGet have the IAM access level Read.
                          "es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete", "es:ESHttpHead",
-                         "es:ESHttpPatch", "es:ESCrossClusterGet"]
+                         "es:ESHttpPatch", "es:ESCrossClusterGet",
+                         # Running code or changing the edge: lambda:GetFunction (code download URL) is allowed, the
+                         # code is not customer data, but nothing runs or changes it.
+                         "lambda:InvokeFunction", "lambda:InvokeFunctionUrl", "lambda:InvokeAsync",
+                         "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "cloudfront:TestFunction",
+                         "cloudfront:CreateInvalidation", "cloudfront:UpdateDistribution",
+                         "cloudfront:DeleteDistribution", "cloudfront:UpdateFunction", "cloudfront:PublishFunction"]
 
 
 def get_iam_actions_by_service() -> dict[str, list[str]]:

@@ -45,6 +45,12 @@ needs `secretsmanager:GetSecretValue`):
 | `ses:GetSuppressedDestination` | email addresses |
 | `kms:Decrypt` | decrypted data |
 | `es:ESHttpGet`, `es:ESHttpPost`, `es:ESHttpPut`, `es:ESHttpDelete`, `es:ESHttpHead`, `es:ESHttpPatch`, `es:ESCrossClusterGet` | OpenSearch data plane: index contents, search, the cluster REST API (`ESHttpGet`, `ESHttpHead` and `ESCrossClusterGet` have the IAM access level Read) |
+| `lambda:InvokeFunction`, `lambda:InvokeFunctionUrl`, `lambda:InvokeAsync`, `cloudfront:TestFunction` | running code |
+| `lambda:UpdateFunctionCode`, `lambda:UpdateFunctionConfiguration`, `cloudfront:CreateInvalidation`, `cloudfront:UpdateDistribution`, `cloudfront:DeleteDistribution`, `cloudfront:UpdateFunction`, `cloudfront:PublishFunction` | changing functions or the edge (write actions, listed so the generator refuses them explicitly) |
+
+`lambda:GetFunction` is in the policy although its response contains a pre-signed URL of the function's code zip
+(valid 10 minutes): `lambda_get_function_code` needs it. Function code is not customer data; the URL is treated as a
+credential and never returned or logged, and no IAM `s3` action is used to download it.
 
 ## Finding a service address (P0)
 
@@ -231,6 +237,64 @@ Metrics: `cloudwatch_get_metric_data` with `AWS/ES` (`ClusterStatus.green|yellow
 `JVMMemoryPressure`, `FreeStorageSpace`; dimensions `DomainName` and `ClientId` = the account id) in the domain's
 region.
 
+## CloudFront and Lambda@Edge
+
+CORS, CSP, framing (X-Frame-Options / `frame-ancestors`), TLS and caching problems of sites served by CloudFront.
+CloudFront is a global service: the `cloudfront_*` tools always call us-east-1, whatever the configuration region,
+and Lambda@Edge functions and CloudFront certificates live in us-east-1. Origin custom header values (e.g. a shared
+secret header the origin checks) are never returned, only their names.
+
+| Tool | Returns | Answers |
+|------|---------|---------|
+| `cloudfront_list_distributions(domain_contains, alias_contains, limit)` | id, ARN, CloudFront domain, aliases, status, enabled, comment, origins, certificate, price class, HTTP version, WAF web ACL, `has_lambda_edge`, `has_cloudfront_functions` | "which distribution serves app.horey.com?" |
+| `cloudfront_get_distribution(distribution_id_or_domain_or_alias)` | the live configuration: origins (S3 / custom, OAC / OAI, custom header names, protocols), cache behaviors (policies, legacy forwarded values, Lambda@Edge and function associations), error responses, viewer certificate, restrictions, logging, ETag, tags, and `diagnostics` (below) | "how is the site configured, where do its headers come from?" |
+| `cloudfront_get_response_headers_policy(policy_id)`, `cloudfront_list_response_headers_policies(type, limit)` | CORS config, security headers (CSP, X-Frame-Options, HSTS, referrer policy...), custom and removed headers | "which CSP / CORS headers does CloudFront add?" |
+| `cloudfront_get_cache_policy(policy_id)` | TTLs, headers / cookies / query strings in the cache key, compression, `origin_in_cache_key` | "is the response cached per Origin?" |
+| `cloudfront_get_origin_request_policy(policy_id)` | headers / cookies / query strings forwarded to the origin, `forwards_origin_header` | "does the origin see the Origin header?" |
+| `cloudfront_get_function(name, stage)` | CloudFront Function metadata and code (credentials scrubbed) | "what does the viewer-request / viewer-response function do?" |
+| `lambda_get_function(function_name_or_arn, qualifier, region)` | runtime, handler, role, memory, timeout, code size and SHA-256, state, layers, VPC, environment variable NAMES (never values) | "which Lambda@Edge version runs, is it healthy?" |
+| `lambda_list_versions(function_name_or_arn, region, limit)` | versions newest first with code SHA-256 | "did the code change between versions?" |
+| `lambda_get_function_code(function_name_or_arn, qualifier, region, max_chars)` | the text of the .js / .mjs / .cjs / .py / .json files outside node_modules (at most 25), each cut to `max_chars`, credentials scrubbed; counts of skipped files | "which headers does the Lambda@Edge function set?" |
+| `http_probe(url, method, origin, request_headers, follow_redirects)` | status, response headers, TLS (version, verified, certificate subject / SANs / issuer / expiry, also when verification fails), DNS answers, timings, `cors_verdict` when `origin` is given | "what does a browser actually receive, before and after the fix?" |
+
+`cloudfront_get_distribution` `diagnostics` (facts only, null when a policy or the certificate could not be read,
+see `errors`):
+
+* `certificate_status` (the ACM status, `MISSING`, `CLOUDFRONT_DEFAULT`), `alias_covered_by_certificate`,
+  `aliases_not_covered`;
+* for the default cache behavior, and per path pattern in `cache_behaviors`: `cors_headers_sources` - where CloudFront
+  itself can add CORS headers: `response_headers_policy` (a policy with a CORS config), `lambda_edge` or
+  `cloudfront_function` (viewer / origin-response associations: read the code to confirm); `cors_headers_source` is
+  that one source, `multiple` or `none` (only the origin's own headers pass through);
+  `origin_header_in_cache_key` and `forwards_origin_header`, from the cache policy, the origin request policy or the
+  legacy forwarded values;
+* `s3_origin_cors_notes`: behaviors whose S3 origin gets no CORS headers from CloudFront.
+
+`lambda_get_function` / `lambda_get_function_code` region: the `region` argument, else the ARN's region, else
+us-east-1 for a Lambda@Edge replica name (`us-east-1.<name>`, also inside a replica ARN), else the environment region.
+The code zip (at most 2 MiB) is downloaded with the pre-signed URL on the MCP server and unzipped in memory.
+
+`http_probe` is not an AWS call: the request leaves from the MCP server's egress IP. It sends only GET, HEAD or
+OPTIONS (with `origin`, OPTIONS is a CORS preflight), HTTP/1.1, 5 s timeout, never reads the body, redacts Set-Cookie
+values and caps header values at 2 KiB. DNS, connection, TLS and HTTP failures are returned in `error`. SSRF guard:
+http/https only, no credentials in the URL, the host is resolved first and refused unless every address is public
+(private, loopback, link-local - the instance metadata address included -, shared, unique local and multicast ranges
+are refused), the connection goes to the checked address, and every redirect is checked again. A configuration can
+restrict the reachable hosts with `http_probe_allowed_hosts`, e.g. `["*.horey.com", "horey.com"]`.
+
+Flow for a CORS / CSP / framing problem on a CloudFront site:
+
+1. `cloudfront_list_distributions(alias_contains="app.horey.com")` -> the distribution id.
+2. `cloudfront_get_distribution(id)`: read `diagnostics` and the behavior matching the failing path.
+3. A `response_headers_policy_id`: `cloudfront_get_response_headers_policy` (CORS origins, CSP, X-Frame-Options).
+   Lambda@Edge associations: `lambda_get_function_code(arn)` (the ARN pins the version). Function associations:
+   `cloudfront_get_function`.
+4. `cloudfront_get_cache_policy`: is `Origin` in the cache key? Without it a cached response for one origin is served
+   to the others.
+5. `acm_get_certificate(certificate_arn)` (us-east-1): expired, alias not covered?
+6. S3 origin: `s3_get_bucket_config(bucket, sections=["cors"])`.
+7. `http_probe(url, origin="https://app.horey.com", method="OPTIONS")` to see the real headers, before and after a fix.
+
 ## Write tools
 
 Not read-only: annotated `destructive`, so MCP clients ask for approval before each call. Their actions are not in
@@ -265,5 +329,16 @@ the read-only policy; grant them to the MCP service role separately.
   (see `cloudtrail_get_event`); new `cloudtrail_lookup_events_all_regions`, `cloudtrail_get_event`,
   `cloudtrail_list_trails`, `cloudtrail_summarize_activity`. IAM policy: + `cloudtrail:DescribeTrails`,
   `cloudtrail:GetTrailStatus`, `ec2:DescribeRegions`.
+* CloudFront and Lambda@Edge: `cloudfront_*` (`CloudFrontInspectionAPI`), `lambda_*` (`LambdaInspectionAPI`),
+  `http_probe` (`HTTPProbeAPI`, no AWS call; new configuration value `http_probe_allowed_hosts`). New
+  `horey.aws_api` raw methods: `CloudfrontClient` `yield_list_distributions_raw`, `get_distribution_raw`,
+  `list_tags_for_resource_raw`, `get_response_headers_policy_raw`, `yield_list_response_headers_policies_raw`,
+  `get_cache_policy_raw`, `get_origin_request_policy_raw`, `get_function_raw`, `describe_function_raw`;
+  `LambdaClient` `get_function_raw`, `get_function_configuration_raw`, `yield_list_versions_by_function_raw`.
+  IAM policy: + `cloudfront:ListDistributions`, `cloudfront:GetDistribution`, `cloudfront:ListTagsForResource`,
+  `cloudfront:GetResponseHeadersPolicy`, `cloudfront:ListResponseHeadersPolicies`, `cloudfront:GetCachePolicy`,
+  `cloudfront:GetOriginRequestPolicy`, `cloudfront:GetFunction`, `cloudfront:DescribeFunction`,
+  `lambda:GetFunction`, `lambda:GetFunctionConfiguration`, `lambda:ListVersionsByFunction`; forbidden: + the Lambda
+  invoke / update and CloudFront write / test actions above.
 * Tests: `infrastructure_api/tests/test_inspection_*.py` (botocore Stubber, no AWS calls). Tests against real AWS are
   marked `aws_live` and are not part of `-m unit`.
