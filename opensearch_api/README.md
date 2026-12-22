@@ -57,3 +57,39 @@ An endpoint the cluster does not have (400, 404, 405, 501: a plugin that is not 
 `list_security_role_mappings`, `list_security_users`, `list_security_tenants`, `list_security_action_groups`,
 `list_saved_objects`, `get_notification_channels` (masked) and `execute_monitor_dry_run`. Requests time out after 30 s;
 long strings are cut and every answer fits the output limit (lists say `truncated`).
+
+## Snapshot provider
+
+`snapshot_provider.OpenSearchSnapshotProvider`: the OpenSearch REST provider of the snapshot feature
+(horey.snapshot_contract; horey.snapshot_api joins it with the AWS provider of horey.infrastructure_api as the
+`opensearch` product). Sections, one file per item, a resumed call continuing the stored index / monitor / tenant /
+repository lists:
+
+| section | files |
+|---|---|
+| cluster | info, health (per index), settings (persistent, transient, defaults), nodes, plugins, shards, allocation, tasks, nodes stats |
+| indices | the list, per index its settings (volatile ones dropped), mapping hash (the mapping stored once per hash), aliases, stats; templates; data streams |
+| ism | policies, explain, rollups / transforms / snapshot management |
+| alerting | monitors, their dry runs at the anchor (`_execute?dryrun=true`: no action sent), alert counts, workflows, notification channels (secrets as host + sha256) |
+| security | roles, role mappings, internal users (no password hashes), tenants, action groups |
+| dashboards | saved objects per tenant (the `securitytenant` header) and type |
+| backups | repositories and their newest snapshots |
+| data | per data index the documents before the anchor; per day of the anchored window (`data_window_days`, default 7) the count, each fingerprint field's values, the job ids |
+| live | the documents of the last minutes before now, took |
+
+Options (`snapshot_options.OpenSearchSnapshotOptions`, recorded in the manifest): concurrency (2), request timeout
+(30 s), max runtime per call (50 s), index include / exclude, `data_window_days`, `include_data`, `target_version`,
+`kind`, `allow_unsupported_version`, `allow_yellow_cluster`, and the target's `profile` (`SnapshotProfile`: index
+patterns, timestamp / fingerprint / job id fields, known oddities, live check, thresholds; no horey default).
+
+Load safeguards: every request holds one of the endpoint's process-wide slots (at most 2 in flight), each search a
+governor permit (halved on HTTP 429, slow or timed out searches, a search queue), `max_concurrent_shard_requests=1`, a
+pause as long as each search's took, the request cache on closed days, and the data sections stop (the snapshot fails)
+when the cluster is red, yellow (unless allowed) or has pending cluster tasks.
+
+Preflight (`snapshot_preflight`): the gate (connection, credentials, version >= 3.7, the server's time) and one REST
+check per route the capture reads, plus the profile's fields in the newest data index; 400 / 404 are not_available
+(not blocking), 401 / 403 / 5xx / timeouts fail with the permission needed and a fix. Health (`snapshot_health`) and
+compare (`snapshot_compare`) cover the categories of `snapshot_findings`; version-pair rules (`snapshot_rules`) are
+generic: the specifics of an upgrade are added from the OpenSearch release notes, never invented. `testing/opensearch_fake`
+is a deterministic fake cluster for these tests and horey.snapshot_api's.

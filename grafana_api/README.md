@@ -168,7 +168,7 @@ Notes:
 
 `mcp_tools.py` registers tools for horey.mcp, named `grafana_api_<tool>`, for debugging production problems.
 They never change Grafana: GET requests only, or POST to `/api/ds/query` and `/api/v1/eval`, which change nothing. The
-snapshot tools write files on the MCP host (see Snapshots and upgrade comparison).
+snapshot tools are horey.snapshot_api's (see Snapshots and upgrade comparison).
 
 | Area | Tools |
 |---|---|
@@ -176,7 +176,6 @@ snapshot tools write files on the MCP host (see Snapshots and upgrade comparison
 | Data sources | `list_datasources`, `query_datasource`, `query_datasources`, `check_datasource_health`, `get_server_info` |
 | Alert rules | `list_alert_rules`, `get_alert_rule`, `list_alert_states`, `get_alert_state_history`, `evaluate_alert_rule` |
 | Notifications | `list_contact_points`, `get_contact_point`, `get_notification_policies`, `list_alertmanager_alerts`, `list_silences` |
-| Snapshots | `snapshot_create`, `snapshot_status`, `snapshot_list`, `snapshot_get`, `snapshot_health`, `snapshot_compare`, `snapshot_get_finding`, `snapshot_delete` |
 
 - Outputs are compact and stay under about 20,000 characters (`mcp_formatting.py`): lists take a `limit` and say
   `truncated` when cut. `get_dashboard` lists the panels of a large dashboard without their targets: call it again with
@@ -213,6 +212,16 @@ snapshot tools write files on the MCP host (see Snapshots and upgrade comparison
 
 ## Snapshots and upgrade comparison
 
+**Moved in grafana_api 2.0.0.** The snapshot tools, the engine and the command line are now in horey.snapshot_api
+(tools, CLI, targets) and horey.infrastructure_api.snapshot_engine (storage, runs, compare, health); grafana_api keeps
+the Grafana provider (`snapshot_provider.py`, `snapshot_compare.py`, `snapshot_health.py`, `snapshot_findings.py`,
+`snapshot_report.py`). The tools were renamed, no alias kept: `grafana_api_snapshot_create` ->
+`snapshot_api_grafana_create`; `grafana_api_snapshot_status` / `_list` / `_get` / `_health` / `_compare` /
+`_get_finding` / `_delete` -> `snapshot_api_status` / `snapshot_api_list` / ... (the product is read from the
+snapshot). The Grafana instance is a target: `snapshot_api_configuration[_<suffix>].json` with `"product": "grafana"` and
+`providers.grafana.configuration_name`. Snapshot files, manifests, finding ids, reports and
+`HOREY_GRAFANA_SNAPSHOTS_DIR` are unchanged: snapshots taken before still load and compare.
+
 Before a Grafana upgrade, take a snapshot; after it, take a snapshot that replays the first one exactly; compare them.
 The comparison tells whether anything users rely on changed (dashboards, panels, template variables, the data panels
 return, data sources, plugins, alerting) and separates regressions from expected upgrade changes, changes made by
@@ -245,25 +254,25 @@ requests, and POST only to `/api/ds/query` and the alert rule evaluation (`/api/
 
 ### Agent workflow (MCP)
 
-1. `grafana_api_snapshot_create(label="before-upgrade")`. Every call returns within `max_runtime_seconds` (10 to 600,
-   default 50). While `status` is `"incomplete"`, call `grafana_api_snapshot_create` again with the arguments in
+1. `snapshot_api_grafana_create(label="before-upgrade")`. Every call returns within `max_runtime_seconds` (10 to 600,
+   default 50). While `status` is `"incomplete"`, call `snapshot_api_grafana_create` again with the arguments in
    `next_call` (they hold the `snapshot_id`; every other option is read from the snapshot) until it is `"complete"`.
-   Nothing runs between calls: what `snapshot_status` shows is the whole state.
-2. `grafana_api_snapshot_health(snapshot_id=...)`: the problems that exist before the upgrade and the upgrade risks
+   Nothing runs between calls: what `snapshot_api_status` shows is the whole state.
+2. `snapshot_api_health(snapshot_id=...)`: the problems that exist before the upgrade and the upgrade risks
    (Angular or deprecated plugins, panel types Grafana migrates, unsigned plugins, old schemas; `target_version="13.4.0"`
    adds plugins that do not support it).
 3. Upgrade Grafana. Do not restart the MCP server: the snapshots live in a temporary directory.
-4. `grafana_api_snapshot_create(label="after-upgrade", baseline_snapshot_id=<the before snapshot id>)`, repeated with
+4. `snapshot_api_grafana_create(label="after-upgrade", baseline_snapshot_id=<the before snapshot id>)`, repeated with
    `next_call` until complete.
-5. `grafana_api_snapshot_compare(before_snapshot_id=..., after_snapshot_id=...)`: verdict, headlines, counts, warnings
+5. `snapshot_api_compare(before_snapshot_id=..., after_snapshot_id=...)`: verdict, headlines, counts, warnings
    and a page of findings (`offset`, `next_offset`). Pre-existing problems and improvements are hidden by default
    (`classifications=["pre_existing"]` shows them).
-6. `grafana_api_snapshot_get_finding(comparison_id=..., finding_id=...)`: the full finding with its evidence (the
+6. `snapshot_api_get_finding(comparison_id=..., finding_id=...)`: the full finding with its evidence (the
    fragments of the snapshot files on both sides), a link to the panel at the captured window and next steps, e.g.
    `grafana_api_get_panel_data(dashboard_uid='dashboard-horey', panel_id=2, time_from='1797710700000',
    time_to='1797732300000', variables={'host': ['host-horey-1']}, max_data_points=1000, interval_ms=20000)`, which runs
    the panel's queries exactly as the snapshot did, `grafana_api_check_datasource_health` or
-   `grafana_api_query_datasources` with the stored queries (`grafana_api_snapshot_get` reads any snapshot file).
+   `grafana_api_query_datasources` with the stored queries (`snapshot_api_get` reads any snapshot file).
 7. Optionally take another after snapshot later (e.g. the next day) and compare it with the before snapshot too.
 
 Verdict: **FAIL** when there is a critical regression or a critical unexplained difference, **WARN** for a major one or
@@ -327,27 +336,32 @@ overridden with `CompareOptions(severity_overrides=...)`):
 
 ### Library
 
+The engine is horey.infrastructure_api's (install horey.snapshot_api, or horey.infrastructure_api, next to grafana_api):
+
 ```python
 from horey.grafana_api.grafana_api import GrafanaAPI
-from horey.grafana_api.snapshot import GrafanaSnapshotter, SnapshotOptions
-from horey.grafana_api.snapshot_compare import CompareOptions, SnapshotComparator
-from horey.grafana_api.snapshot_health import health_check
-from horey.grafana_api.snapshot_storage import SnapshotStorage
+from horey.grafana_api.snapshot_compare import CompareOptions
+from horey.grafana_api.snapshot_provider import GRAFANA_DESCRIPTOR, GRAFANA_STORAGE_SETTINGS, GrafanaSnapshotProvider, SnapshotOptions
+from horey.infrastructure_api.snapshot_engine.compare import SnapshotComparator
+from horey.infrastructure_api.snapshot_engine.health import health_check
+from horey.infrastructure_api.snapshot_engine.runtime import Snapshotter
+from horey.infrastructure_api.snapshot_engine.storage import SnapshotStorage
 
-storage = SnapshotStorage("/var/lib/horey/grafana-snapshots")   # default: the system temp directory
-snapshotter = GrafanaSnapshotter(GrafanaAPI(configuration), storage, configuration_name="grafana_api_configuration_horey.json")
+storage = SnapshotStorage(GRAFANA_STORAGE_SETTINGS, "/var/lib/horey/grafana-snapshots")   # default: the system temp directory
+provider = GrafanaSnapshotProvider(GrafanaAPI(configuration), "grafana_api_configuration_horey.json")
+snapshotter = Snapshotter(provider, storage, configuration_name="grafana_api_configuration_horey.json")
 
 before = snapshotter.create("before-tag-horey", SnapshotOptions(context={"image_tag": "tag-horey"}))
-problems = health_check(storage, before.id, target_version="13.4.0")
+problems = health_check(storage, GRAFANA_DESCRIPTOR, before.id, target_version="13.4.0")
 # ... update the Grafana service, wait until it is healthy ...
 after = snapshotter.create("after-tag-horey", SnapshotOptions(), baseline_id=before.id)
-comparison = SnapshotComparator(storage).compare(before.id, after.id, CompareOptions())
+comparison = SnapshotComparator(storage, GRAFANA_DESCRIPTOR).compare(before.id, after.id, CompareOptions())
 if comparison.verdict == "FAIL":
     ...  # notify, stop the rollout: the pipeline decides
 ```
 
 Without `max_runtime_seconds` a library call runs until the snapshot is complete; with it, call `create` again with
-`snapshot_id=snapshot.id` while `snapshot.status == "incomplete"`. `GrafanaSnapshotter(..., progress_callback=...)` gets
+`snapshot_id=snapshot.id` while `snapshot.status == "incomplete"`. `Snapshotter(..., progress_callback=...)` gets
 (items done, items known). Options (`SnapshotOptions`, all recorded in the manifest): `dashboard_uids`, `folder_uids`
 (subfolders included), `tags` (combined with AND; any of the tags), `include_data`, `include_alerting`,
 `include_live_check`, `store_rows`, `store_log_rows`, `max_rows_per_frame` (10,000), `max_bytes_per_panel` (5 MB),
@@ -365,11 +379,14 @@ paths, e.g. `dashboards/*/panels/*/options.legend.*`), `suppressions` (finding i
 
 ### Command line
 
+The command line is horey.snapshot_api's; `--configurations` is the directory of the target file
+(`snapshot_api_configuration.json`, `"product": "grafana"`) and the Grafana configuration file:
+
 ```bash
-python -m horey.grafana_api.snapshot create --configuration grafana_api_configuration_horey.json --label before-tag-horey
-python -m horey.grafana_api.snapshot create --configuration grafana_api_configuration_horey.json --label after-tag-horey \
+python -m horey.snapshot_api.cli --configurations ./configurations create --product grafana --label before-tag-horey
+python -m horey.snapshot_api.cli --configurations ./configurations create --product grafana --label after-tag-horey \
     --baseline 20261220T030700Z-before-tag-horey-3fa2c1
-python -m horey.grafana_api.snapshot compare 20261220T030700Z-before-tag-horey-3fa2c1 20261220T050700Z-after-tag-horey-9c1d2e
+python -m horey.snapshot_api.cli --configurations ./configurations compare 20261220T030700Z-before-tag-horey-3fa2c1 20261220T050700Z-after-tag-horey-9c1d2e
 ```
 
 `compare` exits with 0 for PASS, 1 for WARN, 2 for FAIL and 3 on an error, so a pipeline can gate on it. The other
