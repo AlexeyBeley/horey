@@ -307,6 +307,8 @@ class OpenSearchAWSSnapshotProvider(OpenSearchAWSSnapshotDescriptor):
                 "engine_version": status.get("EngineVersion"),
                 "service_software_version": (status.get("ServiceSoftwareOptions") or {}).get("CurrentVersion"),
                 "endpoint": status.get("Endpoint"), "endpoints": status.get("Endpoints"), "endpoint_v2": status.get("EndpointV2"),
+                "custom_endpoint": (status.get("DomainEndpointOptions") or {}).get("CustomEndpoint")
+                if (status.get("DomainEndpointOptions") or {}).get("CustomEndpointEnabled") else None,
                 "domain_processing_status": status.get("DomainProcessingStatus"), "processing": status.get("Processing"),
                 "upgrade_processing": status.get("UpgradeProcessing")}
         if status.get("Deleted") or status.get("Created") is False:
