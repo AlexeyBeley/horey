@@ -4,6 +4,7 @@ fallbacks per Grafana version, read-only requests), determinism, the bounded res
 retries, secrets, retention, locks, pre-flight checks and the replay of a baseline. Offline.
 """
 
+import dataclasses
 import gzip
 import json
 import os
@@ -15,14 +16,14 @@ from typing import Any
 
 import pytest
 import requests
+from grafana_fake import (ANCHOR_MS, NOW, SECRETS, FakeClock, FakeGrafana, fixture_clock, fixture_fake, fixture_storage,  # pylint: disable= unused-import
+                          make_api, read, snapshotter, status_dashboard, without_timing)
 
 from horey.grafana_api import snapshot as snapshot_module
 from horey.grafana_api.snapshot import (FORMAT_VERSION, TESTED_GRAFANA_VERSIONS, PreflightError, SnapshotClock, SnapshotError, SnapshotOptions,
                                         snapshot_from_storage)
 from horey.grafana_api.snapshot_compare import SnapshotComparator
-from horey.grafana_api.snapshot_storage import SNAPSHOT_ID_REGEX, SnapshotLockedError, SnapshotNotFoundError, SnapshotStorage
-from grafana_fake import (ANCHOR_MS, NOW, SECRETS, FakeClock, FakeGrafana, fixture_clock, fixture_fake, fixture_storage,  # pylint: disable= unused-import
-                          make_api, read, snapshotter, status_dashboard, without_timing)
+from horey.grafana_api.snapshot_storage import GRAFANA_STORAGE_SETTINGS, SNAPSHOT_ID_REGEX, SnapshotLockedError, SnapshotNotFoundError, SnapshotStorage
 
 # pylint: disable= missing-function-docstring, too-many-lines, unused-argument
 
@@ -450,7 +451,8 @@ def test_retention_keeps_three_snapshots_per_server(storage: SnapshotStorage, cl
 @pytest.mark.unit
 def test_unknown_snapshot_ids_say_where_snapshots_live(tmp_path: Path, clock: FakeClock, fake: FakeGrafana, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HOREY_GRAFANA_SNAPSHOTS_DIR", raising=False)
-    monkeypatch.setattr("horey.grafana_api.snapshot_storage.DEFAULT_ROOT", tmp_path / "restarted")
+    monkeypatch.setattr("horey.grafana_api.snapshot_storage.GRAFANA_STORAGE_SETTINGS",
+                        dataclasses.replace(GRAFANA_STORAGE_SETTINGS, default_directory=str(tmp_path / "restarted")))
     storage = SnapshotStorage()
     with pytest.raises(SnapshotNotFoundError) as error_info:
         snapshotter(storage, clock).create("after", SnapshotOptions(), baseline_id="20261220T030700Z-before-upgrade-3fa2c1")
