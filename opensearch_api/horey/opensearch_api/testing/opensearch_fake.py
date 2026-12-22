@@ -505,10 +505,8 @@ class FakeOpenSearch:  # pylint: disable= too-many-instance-attributes, too-many
                 text = str(clause["query_string"].get("query"))
             for key in ("bool", "filter", "must"):
                 value = clause.get(key)
-                if isinstance(value, dict):
-                    clauses += list(value.values()) if key == "bool" else [value]
-                elif isinstance(value, list):
-                    clauses += value
+                for item in (value.values() if key == "bool" and isinstance(value, dict) else [value]):
+                    clauses += item if isinstance(item, list) else [item]
         return gte, lt, text
 
     def query_times(self, indices: list[dict[str, Any]], query: dict[str, Any]) -> list[tuple[str, int, int]]:
