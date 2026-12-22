@@ -4,14 +4,14 @@ build-backend = "uv_build"
 
 [project]
 name = "horey.infrastructure_api"
-version = "1.0.25"
+version = "1.1.0"
 description = "Horey infrastructure_api package"
 readme = "README.md"
 license-files = ["LICENSE"]
 authors = [{ name = "Horey", email = "user-horey@horey.com" }]
 dependencies = [
     "horey.h_logger>=1.0.0",
-    "horey.aws_api>=1.0.147",
+    "horey.aws_api>=1.0.148",
     "horey.deployer>=1.0.0",
     "horey.alert_system>=1.0.0",
     "horey.aws_cleaner>=1.0.0",
