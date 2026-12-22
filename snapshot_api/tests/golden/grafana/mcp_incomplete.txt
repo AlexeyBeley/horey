@@ -1,0 +1,30 @@
+### first
+{
+ "next_call": {
+  "arguments": {
+   "configuration_name": "snapshot_api_configuration.json",
+   "label": "before-upgrade",
+   "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+  },
+  "tool": "snapshot_api_grafana_create"
+ },
+ "note": "Work remains: call snapshot_api_grafana_create again with next_call's arguments until the status is complete.",
+ "status": "incomplete"
+}
+### status
+{
+ "being_written": false,
+ "next_call": {
+  "arguments": {
+   "configuration_name": "snapshot_api_configuration.json",
+   "label": "before-upgrade",
+   "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+  },
+  "tool": "snapshot_api_grafana_create"
+ },
+ "status": "incomplete"
+}
+### blocked
+{
+ "error": "Error executing tool snapshot_api_grafana_create: SnapshotError: Snapshot 20261220T030700Z-before-upgrade-000001 of this Grafana server is incomplete. Continue it with snapshot_api_grafana_create(label='before-upgrade', snapshot_id='20261220T030700Z-before-upgrade-000001') or delete it with snapshot_api_delete(snapshot_id='20261220T030700Z-before-upgrade-000001') before starting a new one"
+}

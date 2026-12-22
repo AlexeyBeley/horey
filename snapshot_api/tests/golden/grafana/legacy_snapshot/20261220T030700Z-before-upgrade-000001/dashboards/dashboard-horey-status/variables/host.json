@@ -1,0 +1,60 @@
+{
+ "current_is_valid": true,
+ "definition": {
+  "current": {
+   "text": [
+    "All"
+   ],
+   "value": [
+    "$__all"
+   ]
+  },
+  "datasource": {
+   "type": "influxdb",
+   "uid": "ds-horey-influx"
+  },
+  "includeAll": true,
+  "multi": true,
+  "name": "host",
+  "query": "SHOW TAG VALUES FROM \"cpu\" WITH KEY = \"host\"",
+  "refresh": 1,
+  "type": "query"
+ },
+ "fallback_value": null,
+ "name": "host",
+ "options": {
+  "count": 2,
+  "hash": "703a48e81940f71fc303866b69dbd9da",
+  "truncated": false,
+  "values": [
+   {
+    "text": "host-horey-1",
+    "value": "host-horey-1"
+   },
+   {
+    "text": "host-horey-2",
+    "value": "host-horey-2"
+   }
+  ]
+ },
+ "pinned": null,
+ "resolved": {
+  "all_value": null,
+  "multi": true,
+  "text": "All",
+  "value": [
+   "host-horey-1",
+   "host-horey-2"
+  ]
+ },
+ "used": {
+  "all_value": null,
+  "multi": true,
+  "text": "All",
+  "value": [
+   "host-horey-1",
+   "host-horey-2"
+  ]
+ },
+ "warnings": []
+}

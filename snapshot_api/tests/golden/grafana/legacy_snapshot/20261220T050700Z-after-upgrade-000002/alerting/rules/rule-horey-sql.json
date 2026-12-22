@@ -1,0 +1,79 @@
+{
+ "api_variant": "rules.alerting.grafana.app/v1beta1",
+ "normalized": {
+  "annotations": {},
+  "condition": "A",
+  "exec_err_state": "Alerting",
+  "folder_uid": "folder-horey-other",
+  "for_seconds": 0,
+  "group": "group-horey-sql",
+  "interval_seconds": 300,
+  "keep_firing_for_seconds": 0,
+  "labels": {},
+  "no_data_state": "OK",
+  "notification_settings": null,
+  "paused": false,
+  "queries": [
+   {
+    "datasource_uid": "ds-horey-pg",
+    "model": {
+     "format": "time_series",
+     "rawSql": "SELECT now() AS time, count(*) AS value FROM incidents"
+    },
+    "query_type": "",
+    "ref_id": "A",
+    "relative_time_range": {
+     "from": 300,
+     "to": 0
+    }
+   }
+  ],
+  "title": "SQL rows",
+  "uid": "rule-horey-sql"
+ },
+ "raw": {
+  "apiVersion": "rules.alerting.grafana.app/v1beta1",
+  "kind": "AlertRule",
+  "metadata": {
+   "annotations": {
+    "grafana.app/folder": "folder-horey-other",
+    "grafana.app/updatedTimestamp": null
+   },
+   "labels": {
+    "grafana.app/folder": "folder-horey-other",
+    "grafana.com/group": "group-horey-sql",
+    "grafana.com/group-index": "0"
+   },
+   "name": "rule-horey-sql"
+  },
+  "spec": {
+   "annotations": {},
+   "execErrState": "Alerting",
+   "expressions": {
+    "A": {
+     "datasourceUID": "ds-horey-pg",
+     "model": {
+      "format": "time_series",
+      "rawSql": "SELECT now() AS time, count(*) AS value FROM incidents",
+      "refId": "A"
+     },
+     "relativeTimeRange": {
+      "from": "300s",
+      "to": "0s"
+     },
+     "source": true
+    }
+   },
+   "for": "0s",
+   "labels": {},
+   "noDataState": "OK",
+   "paused": false,
+   "title": "SQL rows",
+   "trigger": {
+    "interval": "300s"
+   }
+  }
+ },
+ "uid": "rule-horey-sql",
+ "updated": null
+}

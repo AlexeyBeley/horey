@@ -6,7 +6,6 @@ horey.snapshot_contract, a create tool), and "broken" (its provider fails to imp
 import dataclasses
 from typing import Any
 
-from horey.infrastructure_api.snapshot_engine.runtime import Snapshotter
 from horey.snapshot_api.config import TargetConfigurationError
 from horey.snapshot_api.output import snapshot_output
 from horey.snapshot_api.products import Product
@@ -148,13 +147,7 @@ class FakeProduct(Product):
             """
             Create a snapshot of a fake target (tests). Continue an incomplete one with next_call.
             """
-            storage = api.storage(product)
-            if snapshot_id and not configuration_name:
-                configuration_name = storage.load_manifest(snapshot_id).get("configuration_name")
-            target = api.target(configuration_name, product.name)
-            provider, name = api.provider(target)
-            snapshot = Snapshotter(provider, storage, configuration_name=name, clock=CLOCK).create(label, baseline_id=baseline_snapshot_id or None,
-                                                                                                   snapshot_id=snapshot_id or None)
+            snapshot, storage, name = product.create(api, label, {}, baseline_snapshot_id, snapshot_id, configuration_name, clock=CLOCK)
             return snapshot_output(snapshot, storage, product.name, name)
 
 

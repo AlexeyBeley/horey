@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from horey.infrastructure_api.snapshot_engine.runtime import Snapshotter
 from horey.infrastructure_api.snapshot_engine.storage import SnapshotStorage
 from horey.snapshot_contract import CONTRACT_VERSION, contract_major
 
@@ -140,6 +141,30 @@ class Product:
 
         return self.descriptor.make_compare_options(**({"suppressions": list(target.suppressions)} if target is not None else {}))
 
+    def create(self, api: Any, label: str, values: dict[str, Any], baseline_snapshot_id: str = "", snapshot_id: str = "",  # pylint: disable= too-many-arguments, too-many-positional-arguments
+               configuration_name: str | None = None, **snapshotter_arguments: Any) -> tuple[Any, Any, str]:
+        """
+        Create or continue a snapshot of a target.
+
+        :param api: the SnapshotApi
+        :param label:
+        :param values: the options, the provider's make_options (when continuing only max_runtime_seconds counts)
+        :param baseline_snapshot_id:
+        :param snapshot_id: continue this snapshot
+        :param configuration_name: the target, None - the target the snapshot was taken with, or the only one
+        :param snapshotter_arguments: progress_callback, clock, preflight_runner
+        :return: (snapshot, storage, the target file name)
+        """
+
+        storage = api.storage(self)
+        if snapshot_id and not configuration_name:
+            configuration_name = self.target_for_manifest(storage.load_manifest(snapshot_id), api.resolver)
+        target = api.target(configuration_name, self.name)
+        provider, recorded_name = api.provider(target)
+        snapshotter = Snapshotter(provider, storage, configuration_name=recorded_name, **snapshotter_arguments)
+        snapshot = snapshotter.create(label, provider.make_options(**values), baseline_id=baseline_snapshot_id or None, snapshot_id=snapshot_id or None)
+        return snapshot, storage, target.file_name
+
     def register_tools(self, registry: Any, api: Any) -> None:
         """
         The product's own tools (create, preflight). Must not import the provider package at registration.
@@ -187,8 +212,14 @@ class ProductRegistry:
             if name not in self._products:
                 if name not in self.classes:
                     raise ProductUnavailableError(f"Unknown product {name!r}, one of {list(self.classes)}")
+                if name in self._errors:
+                    raise ProductUnavailableError(self._errors[name])
                 module_name, class_name = self.classes[name].split(":")
-                self._products[name] = getattr(importlib.import_module(module_name), class_name)()
+                try:
+                    self._products[name] = getattr(importlib.import_module(module_name), class_name)()
+                except Exception as error_inst:  # pylint: disable= broad-exception-caught
+                    self._errors[name] = f"The {name} product is not available: {module_name} failed to import ({type(error_inst).__name__}: {error_inst})"
+                    raise ProductUnavailableError(self._errors[name]) from error_inst
             return self._products[name]
 
     def get(self, name: str) -> Product:

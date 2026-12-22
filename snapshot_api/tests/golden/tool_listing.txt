@@ -1,0 +1,504 @@
+[
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "Compare the before snapshot with the after one (normally the snapshot taken with\nbaseline_snapshot_id=before_snapshot_id after the upgrade); both must be of the same product. Returns the\nverdict FAIL (a critical regression or unknown difference), WARN (a major one, or a partial comparison) or PASS;\nheadlines; counts by severity and classification; warnings (incomplete snapshots, other server, not a replay); a\npage of findings. Each finding: id, severity, classification, category, title, location, before / after, a link\nwhere the product has one, next_steps (the exact tool calls to investigate). Classifications: regression (fine\nbefore, a problem after), unknown (no rule explains it), environment_change (explained by something else: an\nitem edited between the snapshots, retention, late data, cold caches), expected_upgrade_change (version,\nmigrations, plugin updates), pre_existing (the same problem before and after) and improvement.\nclassifications=None shows all but pre_existing and improvement (see health for those). configuration_name: the\ntarget whose suppressions apply. Writes the comparison files on the MCP host and returns comparison_id; offset > 0\npages through the stored comparison. Open a finding with get_finding.\nconfiguration_name: a configuration file name from snapshot_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "after_snapshot_id": {
+     "title": "After Snapshot Id",
+     "type": "string"
+    },
+    "before_snapshot_id": {
+     "title": "Before Snapshot Id",
+     "type": "string"
+    },
+    "categories": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Categories"
+    },
+    "classifications": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Classifications"
+    },
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "limit": {
+     "default": 50,
+     "title": "Limit",
+     "type": "integer"
+    },
+    "location": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Location"
+    },
+    "min_severity": {
+     "default": "minor",
+     "title": "Min Severity",
+     "type": "string"
+    },
+    "offset": {
+     "default": 0,
+     "title": "Offset",
+     "type": "integer"
+    },
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    }
+   },
+   "required": [
+    "before_snapshot_id",
+    "after_snapshot_id"
+   ],
+   "title": "compareArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_compare"
+ },
+ {
+  "annotations": {
+   "destructive_hint": true,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "\nDelete a snapshot and the comparisons that used it, e.g. an incomplete snapshot that blocks a new one. Only a few\nsnapshots per server are kept anyway (the oldest is deleted when a new one would pass the retention limit).\n",
+  "input_schema": {
+   "properties": {
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    },
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "deleteArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_delete"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nRead one file of a snapshot (or of a comparison: pass its comparison id <before>__<after>, path findings.json,\nsummary.json or report.md). Paths as in the manifest's files, e.g. health/report.md or the product's item\nfiles. .gz files are decompressed, rows files one row per line. Returns content from offset (characters) and\nnext_offset while more remains.\n",
+  "input_schema": {
+   "properties": {
+    "max_characters": {
+     "default": 20000,
+     "title": "Max Characters",
+     "type": "integer"
+    },
+    "offset": {
+     "default": 0,
+     "title": "Offset",
+     "type": "integer"
+    },
+    "path": {
+     "default": "manifest.json",
+     "title": "Path",
+     "type": "string"
+    },
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    },
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "getArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_get"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nOne finding in full: details (changed paths, statistics deltas, counts), hint (likely causes), next_steps (the\ntool calls to investigate, with the captured windows), links of both snapshots, occurrences (grouped findings:\nevery location) and the evidence: the fragments of the snapshot files on both sides. comparison_id from compare;\nfor a health finding pass the snapshot id.\n",
+  "input_schema": {
+   "properties": {
+    "comparison_id": {
+     "title": "Comparison Id",
+     "type": "string"
+    },
+    "finding_id": {
+     "title": "Finding Id",
+     "type": "string"
+    },
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    }
+   },
+   "required": [
+    "comparison_id",
+    "finding_id"
+   ],
+   "title": "get_findingArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_get_finding"
+ },
+ {
+  "annotations": {
+   "destructive_hint": true,
+   "idempotent_hint": false,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "Snapshot a Grafana instance before and after an upgrade, to find what changed. Never changes Grafana; writes\nfiles on the MCP host only. Workflow:\n1. Before the upgrade: snapshot_api_grafana_create(label=\"before-upgrade\"). While status is \"incomplete\",\n   call snapshot_api_grafana_create again with the arguments in next_call (the snapshot_id) until status is\n   \"complete\"; each call returns within max_runtime_seconds (10 to 600, default 50) and continues where the\n   last one stopped. Then read snapshot_api_health for the problems that exist already and the upgrade risks.\n2. Upgrade Grafana.\n3. After the upgrade: snapshot_api_grafana_create(label=\"after-upgrade\", baseline_snapshot_id=<the before\n   snapshot id>), again repeated with next_call until complete. It replays the before snapshot exactly: the\n   same anchor, windows, query parameters and variable values, plus a live check of the last minutes.\n4. snapshot_api_compare(before_snapshot_id, after_snapshot_id): verdict PASS / WARN / FAIL and findings; open\n   one with snapshot_api_get_finding.\nCaptured: server and build info, feature toggles, plugins, data sources (settings without secrets, health),\nfolders, dashboards (models, panels, variables), the data of every panel with queries (fingerprints, rows),\nlibrary panels, alert rules evaluated at the anchor, contact points, policies.\nScope: all dashboards, or dashboard_uids / folder_uids (subfolders included) / tags (combined with AND). The\nanchor (the end of the windows) defaults to an hour before now, rounded to 5 minutes; anchor: ISO 8601 or\nepoch ms. Snapshots live in a temporary directory: an MCP server restart loses them all, so do not restart\nit between the before and after snapshots. Only 3 snapshots per Grafana server are kept: creating a 4th\ndeletes the oldest (never the baseline), deleted_by_retention lists them. A snapshot of the same server that\nis incomplete must be continued (snapshot_id) or deleted (snapshot_api_delete) first. configuration_name: a\nGrafana target from snapshot_api_list_configurations (default: the snapshot's own target, or the only one).\nReturns snapshot_id, status, progress, counts, next_call (when incomplete), deleted_by_retention, the first\nerrors, a health summary (counts by severity) when complete, and the path.\nconfiguration_name: a configuration file name from snapshot_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "anchor": {
+     "default": "",
+     "title": "Anchor",
+     "type": "string"
+    },
+    "baseline_snapshot_id": {
+     "default": "",
+     "title": "Baseline Snapshot Id",
+     "type": "string"
+    },
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "dashboard_uids": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Dashboard Uids"
+    },
+    "folder_uids": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Folder Uids"
+    },
+    "include_alerting": {
+     "default": true,
+     "title": "Include Alerting",
+     "type": "boolean"
+    },
+    "include_data": {
+     "default": true,
+     "title": "Include Data",
+     "type": "boolean"
+    },
+    "include_live_check": {
+     "default": true,
+     "title": "Include Live Check",
+     "type": "boolean"
+    },
+    "label": {
+     "title": "Label",
+     "type": "string"
+    },
+    "max_runtime_seconds": {
+     "default": 50,
+     "title": "Max Runtime Seconds",
+     "type": "integer"
+    },
+    "snapshot_id": {
+     "default": "",
+     "title": "Snapshot Id",
+     "type": "string"
+    },
+    "store_rows": {
+     "default": true,
+     "title": "Store Rows",
+     "type": "boolean"
+    },
+    "tags": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Tags"
+    }
+   },
+   "required": [
+    "label"
+   ],
+   "title": "grafana_createArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_grafana_create"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nThe problems one snapshot shows without a second one (unhealthy items, capture and query errors, missing\ndependencies, failing alerting) and the upgrade risks (deprecated plugins and settings, old schemas; with\ntarget_version, what does not support it). Identical problems are grouped with their locations. Read it on the\nbefore snapshot to know what was already broken. Filters: min_severity (critical, major, minor, info),\ncategories, location (e.g. {\"dashboard_uid\": \"...\"} or {\"index\": \"...\"}). Pages: offset, limit, next_offset.\nOpen a finding with get_finding(comparison_id=<the snapshot id>, finding_id).\n",
+  "input_schema": {
+   "properties": {
+    "categories": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Categories"
+    },
+    "limit": {
+     "default": 50,
+     "title": "Limit",
+     "type": "integer"
+    },
+    "location": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Location"
+    },
+    "min_severity": {
+     "default": "minor",
+     "title": "Min Severity",
+     "type": "string"
+    },
+    "offset": {
+     "default": 0,
+     "title": "Offset",
+     "type": "integer"
+    },
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    },
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    },
+    "target_version": {
+     "default": "",
+     "title": "Target Version",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "healthArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_health"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "List the snapshots of every product, newest first: id, product, label, created, status, product version,\nbaseline, counts. Filters: label_contains, product (grafana, opensearch), configuration_name (only that target's\nserver). Also returns since when the storage exists (snapshots live in a temporary directory and are lost when the\nMCP server restarts), the retention limit (snapshots kept per server) and whether each product is available.\nconfiguration_name: a configuration file name from snapshot_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "label_contains": {
+     "default": "",
+     "title": "Label Contains",
+     "type": "string"
+    },
+    "limit": {
+     "default": 50,
+     "title": "Limit",
+     "type": "integer"
+    },
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    }
+   },
+   "title": "list_snapshotsArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_list"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nList the snapshot targets: configuration file names (pass one as configuration_name), each with its product\n(grafana, opensearch) and name, and whether each product is available (a product whose provider failed to load\nis reported here; the others stay usable). Each target is a separate system or environment (e.g. development,\nstaging, production): if it is not clear which one the user means, ask.\n",
+  "input_schema": {
+   "properties": {},
+   "title": "list_configurationsArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_list_configurations"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "\nThe state of a snapshot as the last create call left it: status (running, incomplete, complete, failed),\nprogress per item type (done / total / errors), counts, the first errors, next_call when work remains (call the\ncreate tool with it). Does no work: nothing runs between create calls. Snapshots are lost when the MCP server\nrestarts. product: only when two products hold the id.\n",
+  "input_schema": {
+   "properties": {
+    "product": {
+     "default": "",
+     "title": "Product",
+     "type": "string"
+    },
+    "snapshot_id": {
+     "title": "Snapshot Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "snapshot_id"
+   ],
+   "title": "statusArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_status"
+ }
+]

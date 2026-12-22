@@ -1,0 +1,28 @@
+{
+ "capture": {
+  "api_variant": "legacy:/api/dashboards/uid",
+  "changed_during_snapshot": false,
+  "versions_seen": [
+   1
+  ],
+  "window": {
+   "from": 1797721500000,
+   "raw_from": "now-3h",
+   "raw_to": "now",
+   "source": "dashboard",
+   "time_zone": "browser",
+   "to": 1797732300000
+  }
+ },
+ "meta": {
+  "folderTitle": "Folder Horey Other",
+  "folderUid": "folder-horey-other",
+  "url": "/d/dashboard-horey-sql/dashboard-horey-sql",
+  "version": 1
+ },
+ "schema_version": 39,
+ "title": "Dashboard Horey SQL",
+ "uid": "dashboard-horey-sql",
+ "url": "https://grafana.horey.com/d/dashboard-horey-sql/dashboard-horey-sql",
+ "version": 1
+}

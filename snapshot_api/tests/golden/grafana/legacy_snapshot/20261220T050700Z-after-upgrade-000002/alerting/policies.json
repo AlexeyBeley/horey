@@ -1,0 +1,57 @@
+{
+ "api_variant": "routingtrees",
+ "default": "user-defined",
+ "trees": {
+  "user-defined": {
+   "active_time_intervals": [],
+   "continue": false,
+   "group_by": [
+    "alertname"
+   ],
+   "group_interval": null,
+   "group_wait": null,
+   "matchers": [],
+   "mute_time_intervals": [],
+   "receiver": "contact-point-horey",
+   "repeat_interval": null,
+   "routes": [
+    {
+     "active_time_intervals": [],
+     "continue": false,
+     "group_by": null,
+     "group_interval": null,
+     "group_wait": null,
+     "matchers": [
+      {
+       "label": "team",
+       "type": "=",
+       "value": "horey"
+      }
+     ],
+     "mute_time_intervals": [],
+     "receiver": "contact-point-horey-email",
+     "repeat_interval": null,
+     "routes": []
+    },
+    {
+     "active_time_intervals": [],
+     "continue": false,
+     "group_by": null,
+     "group_interval": null,
+     "group_wait": null,
+     "matchers": [
+      {
+       "label": "team",
+       "type": "=",
+       "value": "other"
+      }
+     ],
+     "mute_time_intervals": [],
+     "receiver": "contact-point-horey-gone",
+     "repeat_interval": null,
+     "routes": []
+    }
+   ]
+  }
+ }
+}

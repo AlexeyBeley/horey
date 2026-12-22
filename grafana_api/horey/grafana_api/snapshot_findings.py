@@ -40,7 +40,7 @@ POLICIES_STEP = "grafana_api_get_notification_policies()"
 CONTACT_POINT_STEP = "grafana_api_get_contact_point(title={contact_point!r})"
 SERVER_STEP = "grafana_api_get_server_info()"
 DATASOURCES_STEP = "grafana_api_list_datasources()"
-EVIDENCE_STEP = "grafana_api_snapshot_get(snapshot_id={after_snapshot_id!r}, path={after_path!r})"
+EVIDENCE_STEP = "snapshot_api_get(snapshot_id={after_snapshot_id!r}, path={after_path!r})"
 
 
 # A finding category: defaults and what changes them (horey.snapshot_contract.model.FindingCategory).
