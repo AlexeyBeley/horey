@@ -170,7 +170,7 @@ def test_one_incomplete_snapshot_per_server_and_baselines(storage: SnapshotStora
     server.seconds_per_request = 1.0
     incomplete = snapshotter(storage, clock, server).create("slow", FakeOptions(concurrency=1, max_runtime_seconds=3, request_timeout_seconds=1))
     assert incomplete.status == "incomplete"
-    with pytest.raises(SnapshotError, match="of this Product Horey server is incomplete. Continue it with snapshot_create"):
+    with pytest.raises(SnapshotError, match="of this Product Horey server is incomplete. Continue it with snapshot_create"):  # the local preflight lane
         snapshotter(storage, clock, server).create("other")
     with pytest.raises(SnapshotError, match="Baseline snapshot .* is incomplete"):
         snapshotter(storage, clock, server).create("replay", baseline_id=incomplete.id)

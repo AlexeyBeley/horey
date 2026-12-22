@@ -64,7 +64,7 @@ calls the provider's hooks with context objects it implements.
 | `format_version` | the snapshot format; another major version is refused by compare |
 | `tool_label`, `tool_version_key` | the package that writes the snapshots and the manifest key of its version (messages, "different versions" warning) |
 | `storage_settings`, `finding_settings`, `categories`, `report_profile` | the value types above |
-| `local_preflight` | run the engine's local preflight lane (storage, incomplete snapshot, retention preview, baseline, clock skew) |
+| `local_preflight` | use the engine's full preflight: the local lane (storage, incomplete snapshot, retention preview, baseline, options, clock skew) and preflight.json in the snapshot |
 | `compare_areas(ctx) -> Sequence[Area]` | the areas of one comparison, in order |
 | `compare_summary(view) -> dict` | the product keys of a side in a comparison's inputs |
 | `health_checks(ctx) -> None` | the problems one snapshot shows and the upgrade risks, through `ctx.add` |
@@ -77,7 +77,7 @@ calls the provider's hooks with context objects it implements.
 | `make_options(**raw) -> SnapshotOptionsBase` | typed options from tool / CLI arguments or a manifest |
 | `error_classifier() -> ErrorClassifier` | `is_budget_stop`, `is_retryable`, `describe` (structured, sanitized error), `unwrap` |
 | `identity() -> Identity` | the server the provider captures |
-| `configure_client(timeout, deadline, clock) -> client` | a client for one run or preflight: its own timeout, the run's deadline (monotonic seconds) and clock |
+| `configure_client(timeout, deadline, clock, budget) -> client` | a client for one run or preflight: its own timeout, the run's deadline (monotonic seconds), clock and budget |
 | `preflight_checks(options) -> Sequence[PreflightCheck]` | every access check, run before anything is written |
 | `preflight_record(report) -> dict` | what the manifest keeps of the preflight (default: the report) |
 | `manifest_fields(options, baseline, preflight) -> dict` | the product keys of a new manifest |

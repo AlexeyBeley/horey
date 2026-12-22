@@ -35,7 +35,8 @@ from horey.snapshot_contract.timeutil import compute_anchor, to_iso
 from horey.snapshot_contract.versions import parse_version  # pylint: disable= unused-import
 
 from horey.infrastructure_api.snapshot_engine.health import health_check
-from horey.infrastructure_api.snapshot_engine.preflight import PreflightError, run_preflight  # pylint: disable= unused-import
+from horey.infrastructure_api.snapshot_engine.preflight import (PreflightError, PreflightReport, PreflightRunner, incomplete_message,  # pylint: disable= unused-import
+                                                               local_checks, run_preflight)
 from horey.infrastructure_api.snapshot_engine.report import health_report
 from horey.infrastructure_api.snapshot_engine.storage import SnapshotStorage, utc_now_iso
 
@@ -253,14 +254,16 @@ class Snapshotter:
     Creates and continues the snapshots of one provider (one configured server).
     """
 
-    def __init__(self, provider: Any, storage: SnapshotStorage | None = None, configuration_name: str | None = None,
-                 progress_callback: Callable[[int, int], None] | None = None, clock: SnapshotClock | None = None) -> None:
+    def __init__(self, provider: Any, storage: SnapshotStorage | None = None, configuration_name: str | None = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                 progress_callback: Callable[[int, int], None] | None = None, clock: SnapshotClock | None = None,
+                 preflight_runner: PreflightRunner | None = None) -> None:
         """
         :param provider: a horey.snapshot_contract SnapshotProvider
         :param storage: default: the provider's storage settings, the temporary directory
         :param configuration_name: recorded in the manifest (the file name, never credentials)
         :param progress_callback: called with (items done, items known) as items finish
         :param clock: time source, for tests
+        :param preflight_runner: pools and timeouts of the preflight, default PreflightRunner()
         """
 
         self.provider = provider
@@ -268,6 +271,7 @@ class Snapshotter:
         self.configuration_name = configuration_name
         self.progress_callback = progress_callback
         self.clock = clock or SnapshotClock()
+        self.preflight_runner = preflight_runner or PreflightRunner()
         self.identity = provider.identity().to_dict()
 
     @property
@@ -280,17 +284,31 @@ class Snapshotter:
 
         return self.identity["server_key"]
 
+    def check_preflight(self, options: SnapshotOptionsBase, baseline: dict[str, Any] | None = None, raise_on_failure: bool = False) -> PreflightReport:
+        """
+        The provider's access checks (and the engine's local lane when the provider uses it), without creating anything.
+
+        :param options:
+        :param baseline: the baseline manifest: checked (local lane), its preflight marks the regression candidates
+        :param raise_on_failure: raise PreflightError listing the failures
+        :return:
+        """
+
+        checks = list(self.provider.preflight_checks(options))
+        if getattr(self.provider, "local_preflight", False):
+            checks += local_checks(self.storage, self.server_key, self.provider.name, self.provider.format_version, options, baseline, self.clock.now)
+        return run_preflight(checks, options, self.clock, baseline, self.preflight_runner, {"server": self.identity["server_host"]}, raise_on_failure)
+
     def preflight(self, options: SnapshotOptionsBase, baseline: dict[str, Any] | None = None) -> dict[str, Any]:
         """
-        The provider's access checks, before anything is created; raises PreflightError listing the failures.
+        The preflight before a create; raises PreflightError listing the failures.
 
         :param options:
         :param baseline:
-        :return: what the manifest keeps of the preflight (the provider's preflight_record)
+        :return: what the manifest keeps of it (the provider's preflight_record)
         """
 
-        report = run_preflight(self.provider.preflight_checks(options), options, self.clock, baseline)
-        return self.provider.preflight_record(report)
+        return self.provider.preflight_record(self.check_preflight(options, baseline, raise_on_failure=True))
 
     def create(self, label: str, options: SnapshotOptionsBase | None = None, baseline_id: str | None = None,
                snapshot_id: str | None = None) -> Snapshot:
@@ -317,17 +335,18 @@ class Snapshotter:
         if baseline is not None and baseline.get("status") != STATUS_COMPLETE:
             raise SnapshotError(f"Baseline snapshot {baseline_id} is {baseline.get('status')}: continue it with {settings.tool('create')}("
                                 f"snapshot_id={baseline_id!r}) until it is complete, then take the replay")
-        preflight = self.preflight(options, baseline)
+        report = self.check_preflight(options, baseline, raise_on_failure=True)
+        preflight = self.provider.preflight_record(report)
         with self.storage.lock_storage():
             for manifest in self.storage.list_manifests():
                 if manifest.get("server_key") == self.server_key and manifest.get("status") in (STATUS_RUNNING, STATUS_INCOMPLETE):
-                    raise SnapshotError(f"Snapshot {manifest.get('snapshot_id')} of this {settings.server_label} is {manifest.get('status')}. Continue "
-                                        f"it with {settings.tool('create')}(label={manifest.get('label')!r}, snapshot_id={manifest.get('snapshot_id')!r}) or "
-                                        f"delete it with {settings.tool('delete')}(snapshot_id={manifest.get('snapshot_id')!r}) before starting a new one")
+                    raise SnapshotError(incomplete_message(manifest, settings))
             deleted = self.storage.apply_retention(self.server_key, {baseline_id} if baseline_id else set())
             manifest = self._initial_manifest(label.strip(), options, baseline, preflight)
             manifest["retention_deleted"] = deleted
             self.storage.write_manifest(manifest["snapshot_id"], manifest)
+            if getattr(self.provider, "local_preflight", False):
+                self.storage.write_json(manifest["snapshot_id"], "preflight.json", report.to_dict())
         logger.info(f"Created snapshot {manifest['snapshot_id']} of {self.identity['server_host']}, baseline {baseline_id}")
         return self._run(manifest["snapshot_id"], deleted, options.max_runtime_seconds)
 
