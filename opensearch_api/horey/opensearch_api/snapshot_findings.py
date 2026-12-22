@@ -144,6 +144,8 @@ CATEGORIES: dict[str, FindingCategory] = {
                                      NODES_STEP),
     "jvm_pressure_high": category("major", "current_state", "Node {item}: heap {after}% used", "High heap pressure precedes circuit breaker trips.",
                                   NODES_STATS_STEP),
+    "ism_index_failing": category("major", "current_state", "ISM failing on index {item}: {message}", "The policy's action fails on the index now.",
+                                  ISM_EXPLAIN_STEP, conditions=(ODDITY,)),
     "monitor_in_error": category("major", "current_state", "Monitor {name} ({item}) errors now: {message}", "The monitor does not alert today.",
                                  DRY_RUN_STEP, conditions=(ODDITY,)),
     "backup_stale": category("major", "current_state", "No successful snapshot in repository {item} since {before}", "A failed upgrade would have no "

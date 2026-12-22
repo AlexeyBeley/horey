@@ -19,6 +19,7 @@ from horey.opensearch_api import __version__
 from horey.opensearch_api.opensearch_api import OpensearchAPI, OpensearchAPIError, OpensearchDeadlineError, OpensearchReadOnlyError
 from horey.opensearch_api.snapshot_data import OpenSearchDataCapture
 from horey.opensearch_api.snapshot_findings import CATEGORIES, FINDING_SETTINGS, REPORT_PROFILE
+from horey.opensearch_api.snapshot_health import OpenSearchHealth
 from horey.opensearch_api.snapshot_options import OpenSearchSnapshotOptions
 from horey.opensearch_api.snapshot_preflight import OpenSearchPreflight, preflight_record
 from horey.opensearch_api.snapshot_rules import parse_opensearch_version
@@ -179,13 +180,13 @@ class OpenSearchSnapshotDescriptor:
     @staticmethod
     def health_checks(ctx: Any) -> None:
         """
-        The health check of one snapshot.
+        The problems one snapshot shows and the risks of upgrading to the target version.
 
         :param ctx:
         :return:
         """
 
-        del ctx
+        OpenSearchHealth(ctx).run()
 
     @staticmethod
     def version_of(manifest: dict[str, Any]) -> tuple[int, int, int] | None:
