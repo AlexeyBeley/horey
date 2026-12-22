@@ -54,7 +54,8 @@ class OpensearchReadsMixin:
     Read-only inspection methods; the host class provides get_json (OpensearchAPI).
     """
 
-    def get_json(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None) -> Any:
+    def get_json(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                 headers: dict[str, str] | None = None) -> Any:
         """
         Provided by OpensearchAPI.
 
@@ -62,12 +63,14 @@ class OpensearchReadsMixin:
         :param params:
         :param method:
         :param body:
+        :param headers:
         :return:
         """
 
         raise NotImplementedError
 
-    def get_optional(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None) -> Any:
+    def get_optional(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                     headers: dict[str, str] | None = None) -> Any:
         """
         get_json, or a not_available result when the endpoint does not exist on this server.
 
@@ -75,12 +78,13 @@ class OpensearchReadsMixin:
         :param params:
         :param method:
         :param body:
+        :param headers:
         :return:
         """
 
         from horey.opensearch_api.opensearch_api import OpensearchAPIError  # pylint: disable= import-outside-toplevel
         try:
-            return self.get_json(request_path, params, method, body)
+            return self.get_json(request_path, params, method, body, headers)
         except OpensearchAPIError as error_inst:
             if error_inst.status_code not in NOT_AVAILABLE_STATUS_CODES:
                 raise
@@ -342,13 +346,13 @@ class OpensearchReadsMixin:
         migration version, updated; or not_available.
 
         :param object_type:
-        :param tenant: default: the user's default tenant
+        :param tenant: selected with the securitytenant header; default: the user's default tenant
         :param per_page:
         :return:
         """
 
-        params = {"type": object_type, "per_page": str(per_page), **({"tenant": tenant} if tenant else {})}
-        result = self.get_optional("_dashboards/api/saved_objects/_find", params)
+        result = self.get_optional("_dashboards/api/saved_objects/_find", {"type": object_type, "per_page": str(per_page)},
+                                   headers={"securitytenant": tenant} if tenant else None)
         if is_not_available(result):
             return result
         return {"total": result.get("total"), "saved_objects": [{"id": item.get("id"), "type": item.get("type"),

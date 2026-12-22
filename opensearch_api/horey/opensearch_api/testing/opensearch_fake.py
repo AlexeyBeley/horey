@@ -213,6 +213,8 @@ class FakeOpenSearch:  # pylint: disable= too-many-instance-attributes, too-many
         parts = urlsplit(url)
         path = unquote(parts.path).lstrip("/")
         query = {key: values[-1] for key, values in parse_qs(parts.query).items()}
+        if (kwargs.get("headers") or {}).get("securitytenant"):
+            query["tenant"] = kwargs["headers"]["securitytenant"]
         body = kwargs.get("json")
         if body is None and kwargs.get("data"):
             body = json.loads(kwargs["data"])

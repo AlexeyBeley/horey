@@ -17,6 +17,7 @@ import requests
 
 from horey.opensearch_api import __version__
 from horey.opensearch_api.opensearch_api import OpensearchAPI, OpensearchAPIError, OpensearchDeadlineError, OpensearchReadOnlyError
+from horey.opensearch_api.snapshot_capture import OpenSearchCapture
 from horey.opensearch_api.snapshot_findings import CATEGORIES, FINDING_SETTINGS, REPORT_PROFILE
 from horey.opensearch_api.snapshot_options import OpenSearchSnapshotOptions
 from horey.opensearch_api.snapshot_rules import parse_opensearch_version
@@ -315,31 +316,30 @@ class OpenSearchSnapshotProvider(OpenSearchSnapshotDescriptor):
 
     def capture_phases(self, ctx: Any) -> list[Phase]:
         """
-        The capture of one call.
+        The sections of one call, in order.
 
         :param ctx:
         :return:
         """
 
-        del ctx
-        return []
+        return OpenSearchCapture(ctx).phases()
 
     def capture_progress(self, ctx: Any) -> None:
         """
-        The progress per item type.
+        The totals per item type.
 
         :param ctx:
         :return:
         """
 
-        ctx.manifest.setdefault("progress", {})
+        OpenSearchCapture(ctx).progress()
 
     def finish_capture(self, ctx: Any) -> None:
         """
-        Counts and errors.
+        The items not captured and the routes the cluster does not have.
 
         :param ctx:
         :return:
         """
 
-        del ctx
+        OpenSearchCapture(ctx).finish()

@@ -173,7 +173,8 @@ class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance
                 pass
         return min(self.retry_base_seconds * 2 ** (attempts - 1), self.retry_max_backoff_seconds)
 
-    def _http(self, method: str, url: str, json_body: Any, data: Any, timeout: float) -> Any:
+    def _http(self, method: str, url: str, json_body: Any, data: Any, timeout: float,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+              headers: dict[str, str] | None = None) -> Any:
         """
         One HTTP request (the module's requests functions, so tests can patch them).
 
@@ -182,17 +183,20 @@ class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance
         :param json_body: GET bodies are sent as json
         :param data: other bodies, already serialized
         :param timeout:
+        :param headers: added to the client's headers
         :return: the response
         """
 
-        arguments: dict[str, Any] = {"auth": (self.configuration.user, self.configuration.password), "headers": self.headers, "timeout": timeout}
+        arguments: dict[str, Any] = {"auth": (self.configuration.user, self.configuration.password), "headers": {**self.headers, **(headers or {})},
+                                     "timeout": timeout}
         if method == "GET":
             return requests.get(url, json=json_body, **arguments)
         if data is not None:
             arguments["data"] = data
         return getattr(requests, method.lower())(url, **arguments)
 
-    def send(self, method: str, request_path: str, json_body: Any = None, data: Any = None, accept: tuple[int, ...] = (200, 201)) -> Any:
+    def send(self, method: str, request_path: str, json_body: Any = None, data: Any = None, accept: tuple[int, ...] = (200, 201),  # pylint: disable= too-many-arguments, too-many-positional-arguments
+             headers: dict[str, str] | None = None) -> Any:
         """
         Send a request: the read-only guard, the timeout (never past the deadline), retries with backoff on 429, 502,
         503 and 504 (Retry-After honored), typed errors with a sanitized body excerpt, the request counters.
@@ -202,6 +206,7 @@ class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance
         :param json_body: a GET body
         :param data: another method's body, serialized
         :param accept: the success status codes
+        :param headers: added to the client's headers (e.g. a Dashboards tenant)
         :return: the response
         """
 
@@ -223,7 +228,7 @@ class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance
                 self.requests_in_flight += 1
                 self.max_in_flight = max(self.max_in_flight, self.requests_in_flight)
             try:
-                response = self._http(method, url, json_body, data, timeout)
+                response = self._http(method, url, json_body, data, timeout, headers)
             finally:
                 with self.counters_lock:
                     self.requests_in_flight -= 1
@@ -238,7 +243,8 @@ class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance
                 continue
             raise OpensearchAPIError(response.status_code, method, request_path.partition("?")[0], getattr(response, "text", ""))
 
-    def get_json(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None) -> Any:
+    def get_json(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                 headers: dict[str, str] | None = None) -> Any:
         """
         A JSON answer, typed errors.
 
@@ -246,15 +252,16 @@ class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance
         :param params: query parameters
         :param method: GET or POST
         :param body: the body (GET: sent as json)
+        :param headers: added to the client's headers
         :return: the parsed JSON
         """
 
         if params:
             request_path = f"{request_path}{'&' if '?' in request_path else '?'}{urlencode(params, doseq=True)}"
         if method.upper() == "GET":
-            response = self.send("GET", request_path, json_body=body)
+            response = self.send("GET", request_path, json_body=body, headers=headers)
         else:
-            response = self.send(method, request_path, data=None if body is None else json.dumps(body))
+            response = self.send(method, request_path, data=None if body is None else json.dumps(body), headers=headers)
         try:
             return response.json()
         except ValueError as error_inst:
