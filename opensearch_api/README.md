@@ -31,9 +31,29 @@ With `read_only=True`, `check_read_only` refuses every request that could change
 
 The MCP tools and the snapshot provider use read-only clients.
 
+## Read-only inspection methods
+
+`OpensearchReadsMixin` (`opensearch_reads.py`, mixed into `OpensearchAPI`): `get_cluster_info`, `get_cluster_settings`,
+`list_nodes`, `get_nodes_stats`, `list_plugins`, `list_shards`, `explain_allocation`, `list_tasks`, `get_index_settings`,
+`get_index_stats`, `get_index_mappings`, `list_aliases`, `list_data_streams`, `get_index_templates` (composable, component
+and legacy, full bodies), `get_index_management_policy`, `explain_index_management`, `list_index_management_jobs`,
+`list_snapshot_repositories`, `list_snapshots`, `list_security(kind)` (password hashes dropped), `get_authinfo`,
+`list_saved_objects`, `get_masked_notification_channels` (webhook URLs, tokens and header values as host + sha256),
+`search_monitors` and `execute_monitor_dry_run` (`_execute?dryrun=true`: no action is sent).
+
+An endpoint the cluster does not have (400, 404, 405, 501: a plugin that is not installed, an older version) returns
+`{"not_available": true, "status_code", "request", "message"}` instead of raising.
+
 ## MCP tools
 
 `opensearch_api_<tool>`, each with `configuration_name` (see `opensearch_api_list_configurations`): `get_cluster_health`,
-`list_indices`, `list_monitors`, `get_monitor`, `list_alerts`, `list_index_management_policies`, `list_index_templates`,
-`list_notification_channels`, `search`, `count`, `get_index_mapping`, `download_logs` (to a local file). Requests time
-out after 30 s; long strings are cut.
+`list_indices`, `list_monitors` (compact by default, `limit` / `offset` pages with `next_offset`), `get_monitor`,
+`list_alerts`, `list_index_management_policies`, `list_index_templates`, `list_notification_channels`, `search` (also
+`timeout_seconds` and `request_cache`), `count`, `get_index_mapping` (`raw=True`: the full mappings with a hash per index),
+`download_logs` (to a local file), and the raw inspection tools: `get_cluster_info`, `get_cluster_settings`, `list_nodes`,
+`get_nodes_stats`, `list_plugins`, `list_shards`, `explain_allocation`, `get_index_settings`, `get_index_stats`,
+`list_aliases`, `list_data_streams`, `get_index_templates`, `get_index_management_policy`, `explain_index_management`,
+`list_index_management_jobs`, `list_tasks`, `list_snapshot_repositories`, `list_snapshots`, `list_security_roles`,
+`list_security_role_mappings`, `list_security_users`, `list_security_tenants`, `list_security_action_groups`,
+`list_saved_objects`, `get_notification_channels` (masked) and `execute_monitor_dry_run`. Requests time out after 30 s;
+long strings are cut and every answer fits the output limit (lists say `truncated`).

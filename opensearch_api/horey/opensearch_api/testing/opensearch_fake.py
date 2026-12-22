@@ -53,6 +53,21 @@ def seed(*parts: Any) -> int:
     return int(hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:8], 16)
 
 
+def flatten(value: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """
+    Nested settings as OpenSearch's flat_settings: {"index.number_of_shards": "2"}.
+    """
+
+    ret: dict[str, Any] = {}
+    for key, item in value.items():
+        name = f"{prefix}{key}"
+        if isinstance(item, dict) and item:
+            ret.update(flatten(item, f"{name}."))
+        else:
+            ret[name] = item
+    return ret
+
+
 def epoch_ms(value: datetime.datetime) -> int:
     return round(value.timestamp() * 1000)
 
@@ -295,7 +310,8 @@ class FakeOpenSearch:  # pylint: disable= too-many-instance-attributes, too-many
                                      for name, index in sorted(self.indices.items())}
             return 200, health
         if path == "_cluster/settings":
-            return 200, {**copy.deepcopy(self.settings), **({"defaults": {"cluster": {"max_shards_per_node": "1000"}}} if query.get("include_defaults") else {})}
+            settings = {**copy.deepcopy(self.settings), **({"defaults": {"cluster": {"max_shards_per_node": "1000"}}} if query.get("include_defaults") else {})}
+            return 200, {scope: flatten(values) for scope, values in settings.items()} if query.get("flat_settings") == "true" else settings
         if path == "_cluster/stats":
             return 200, {"cluster_name": self.cluster_name, "status": self.cluster_status, "nodes": {"count": {"total": len(self.nodes)},
                                                                                                     "versions": [self.version]},
@@ -518,13 +534,13 @@ class FakeOpenSearch:  # pylint: disable= too-many-instance-attributes, too-many
         if not indices and "*" not in target and query.get("ignore_unavailable") != "true":
             return 404, {"error": {"type": "index_not_found_exception", "reason": f"no such index [{target}]"}, "status": 404}
         if endpoint == "_settings":
-            return 200, {index["name"]: {"settings": {"index": {"number_of_shards": str(index["shards"]), "number_of_replicas": str(index["replicas"]),
-                                                                 "uuid": index["uuid"], "creation_date": index["creation_date"], "provided_name": index["name"],
-                                                                 "version": {"created": index["version_created"]}, **copy.deepcopy(index["settings"])}}}
-                         for index in indices}
+            settings = {index["name"]: {"index": {"number_of_shards": str(index["shards"]), "number_of_replicas": str(index["replicas"]),
+                                                  "uuid": index["uuid"], "creation_date": index["creation_date"], "provided_name": index["name"],
+                                                  "version": {"created": index["version_created"]}, **copy.deepcopy(index["settings"])}} for index in indices}
+            return 200, {name: {"settings": flatten(value) if query.get("flat_settings") == "true" else value} for name, value in settings.items()}
         if endpoint == "_mapping":
             return 200, {index["name"]: {"mappings": copy.deepcopy(index["mapping"])} for index in indices}
-        if endpoint == "_stats":
+        if endpoint.split("/")[0] == "_stats":
             return 200, {"indices": {index["name"]: {"uuid": index["uuid"], "health": index["health"], "status": index["status"],
                                                      "primaries": {"docs": {"count": self.total_count(index), "deleted": 0},
                                                                    "segments": {"count": 4}, "store": {"size_in_bytes": self.total_count(index) * 512}}}

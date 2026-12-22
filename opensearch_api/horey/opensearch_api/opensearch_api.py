@@ -27,6 +27,7 @@ from horey.opensearch_api.opensearch_api_configuration_policy import (
 from horey.opensearch_api.index_pattern import IndexPattern
 from horey.opensearch_api.index_management_policy import IndexManagementPolicy
 from horey.opensearch_api.monitor import Monitor
+from horey.opensearch_api.opensearch_reads import OpensearchReadsMixin
 from horey.common_utils.common_utils import CommonUtils
 
 logger = get_logger()
@@ -74,7 +75,7 @@ class OpensearchDeadlineError(TimeoutError):
     """
 
 
-class OpensearchAPI:  # pylint: disable= too-many-instance-attributes, too-many-public-methods
+class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance-attributes, too-many-public-methods
     """
     API to work with Opensearch 8 API
     """
@@ -721,7 +722,7 @@ class OpensearchAPI:  # pylint: disable= too-many-instance-attributes, too-many-
         return {"bool": {"must": [clause], "filter": [{"range": {time_field: time_range}}]}}
 
     def search(self, index, query=None, time_field="@timestamp", time_from=None, time_to=None, size=20,  # pylint: disable= too-many-arguments, too-many-positional-arguments
-               sort=None, source_fields=None, aggregations=None):
+               sort=None, source_fields=None, aggregations=None, timeout=None, request_cache=None, max_concurrent_shard_requests=None):
         """
         Search documents.
 
@@ -734,6 +735,9 @@ class OpensearchAPI:  # pylint: disable= too-many-instance-attributes, too-many-
         :param sort: e.g. [{"@timestamp": "desc"}]. Default: time_field descending.
         :param source_fields: _source fields to return, None - all.
         :param aggregations: aggs DSL.
+        :param timeout: the search's own timeout, e.g. "30s": partial results after it (timed_out true).
+        :param request_cache: use (True) or skip (False) the shard request cache, None - the index default.
+        :param max_concurrent_shard_requests: shard requests per node at once, e.g. 1 to spare a busy cluster.
         :return: raw _search response.
         """
 
@@ -744,7 +748,14 @@ class OpensearchAPI:  # pylint: disable= too-many-instance-attributes, too-many-
             body["_source"] = source_fields
         if aggregations:
             body["aggs"] = aggregations
-        return self.post(f"{index}/_search?ignore_unavailable=true&allow_no_indices=true", body)
+        if timeout:
+            body["timeout"] = timeout
+        parameters = "ignore_unavailable=true&allow_no_indices=true"
+        if request_cache is not None:
+            parameters += f"&request_cache={str(bool(request_cache)).lower()}"
+        if max_concurrent_shard_requests:
+            parameters += f"&max_concurrent_shard_requests={int(max_concurrent_shard_requests)}"
+        return self.post(f"{index}/_search?{parameters}", body)
 
     def count(self, index, query=None, time_field="@timestamp", time_from=None, time_to=None):
         """
