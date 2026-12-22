@@ -164,7 +164,7 @@ class OpenSearchInspectionAPIMCPTools(BaseMCPTools):
             return {**to_snake(result), **page(to_snake(items), truncated)}
 
         @self.registry.tool(read_only=True)
-        def opensearch_describe_domain_config(domain_name: str, region: str = "",
+        def opensearch_describe_domain_config(domain_name: str, summary: bool = True, region: str = "",
                                               configuration_name: str | None = None) -> dict[str, Any]:
             """
             Configuration of an OpenSearch Service domain with when each setting last changed
@@ -172,12 +172,63 @@ class OpenSearchInspectionAPIMCPTools(BaseMCPTools):
             access_policies, advanced_options, advanced_security_options, vpc_options...) its options and status
             (creation_date, update_date, update_version, state Active / Processing / RequiresIndexDocuments,
             pending_deletion); recently_updated - the options by update_date, newest first ("what changed last?").
-            region: default the environment region - pass the domain's region.
+            summary: true (default) - the access policy (also an access policy change in modifying_properties) as
+            statement_count, principals, ip_allow_list (the sorted aws:SourceIp values of the Allow statements, the
+            first 50: ip_allow_list_truncated), ip_allow_list_count, ip_allow_list_sha256 (of the whole sorted list)
+            and sha256 (equal policies, equal hashes): a long IP allow-list makes the full text tens of KB; false - the
+            policy text as AWS returns it. region: default the environment region - pass the domain's region.
             """
-            result = self.opensearch(configuration_name).get_domain_config(domain_name, region=region)
+            result = self.opensearch(configuration_name).get_domain_config(domain_name, region=region, summary=summary)
             return {"domain_config": domain_config_result(result["DomainConfig"]),
                     "recently_updated": [{**to_snake(option), "option": snake_case(option["Option"])}
                                          for option in result["RecentlyUpdated"]]}
+
+        @self.registry.tool(read_only=True)
+        def opensearch_list_domain_packages(domain_name: str, limit: int = 50, region: str = "",
+                                            configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Packages associated with an OpenSearch Service domain (ListPackagesForDomain): package_id, package_name,
+            package_type (TXT-DICTIONARY, ZIP-PLUGIN, PACKAGE-LICENSE, PACKAGE-CONFIG), package_version,
+            domain_package_status (ASSOCIATING, ASSOCIATION_FAILED, ACTIVE, DISSOCIATING, DISSOCIATION_FAILED),
+            last_updated, reference_path, error_details. An engine upgrade needs every plugin package compatible with
+            the target version. region: default the environment region - pass the domain's region. limit: 1-500;
+            truncated: more exist.
+            """
+            packages, truncated = self.opensearch(configuration_name).list_domain_packages(domain_name, limit=limit,
+                                                                                           region=region)
+            return page(to_snake(packages), truncated)
+
+        @self.registry.tool(read_only=True)
+        def opensearch_get_domain_metrics(domain_name: str, presets: list[str] | None = None,
+                                          metrics: list[str] | None = None, window: str = "1h", end_time: str = "",
+                                          period: int = 300, include_datapoints: bool = False, client_id: str = "",
+                                          region: str = "", configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            CloudWatch metrics of an OpenSearch Service domain (namespace AWS/ES, dimensions DomainName and ClientId -
+            the account id, from the domain ARN when client_id is empty) over a fixed window, one GetMetricData call:
+            per metric preset, metric_name, stat, status_code and summary statistics of its per-period values -
+            datapoints, minimum, maximum, average, last, first_timestamp, last_timestamp. no_data: the metrics
+            without datapoints (not published by the domain, or a wrong dimension). Presets (default ["health"]):
+            health - ClusterStatus.green (Minimum), ClusterStatus.yellow / ClusterStatus.red (Maximum), Nodes
+            (Minimum), Shards.unassigned, ClusterIndexWritesBlocked, AutomatedSnapshotFailure (Maximum); resources -
+            CPUUtilization, JVMMemoryPressure, OldGenJVMMemoryPressure, SysMemoryUtilization (Maximum),
+            FreeStorageSpace (Minimum, MiB); traffic - SearchRate, IndexingRate, SearchLatency, IndexingLatency
+            (Average), ThreadpoolSearchRejected, ThreadpoolWriteRejected, 4xx, 5xx (Sum); alerting - AlertingDegraded,
+            AlertingNodesNotOnSchedule, AlertingIndexStatus.red (Maximum), AlertingScheduledJobEnabled (Minimum).
+            metrics: extra metrics "MetricName" (Average) or "MetricName:Statistic" (Average, Sum, Minimum, Maximum,
+            SampleCount, or a percentile such as p99). window: the length before end_time ("1h", "24h", "7d") in whole
+            periods; end_time: ISO 8601 or a duration before now, empty - now, aligned down to the period (seconds,
+            multiple of 60): equal windows cover equal periods, so two runs (e.g. before and after an upgrade)
+            compare. include_datapoints: also timestamps and values. region: default the environment region - pass
+            the domain's region.
+            """
+            api = self.opensearch(configuration_name)
+            end = parse_time(end_time) if end_time else parse_time("now")
+            result = api.get_domain_metrics(domain_name, parse_time(window, now=end), end,
+                                            presets=presets if presets is not None else ("health",),
+                                            metrics=metrics or (), period=period, client_id=client_id,
+                                            include_datapoints=include_datapoints, region=region)
+            return to_snake(result)
 
         @self.registry.tool(read_only=True)
         def opensearch_describe_domain_health(domain_name: str, region: str = "",

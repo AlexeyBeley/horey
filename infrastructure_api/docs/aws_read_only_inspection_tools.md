@@ -219,8 +219,10 @@ the `start_time` and `end_time` they come from; a change still running is measur
 | `opensearch_describe_domain(domain_name, region)` | the full domain status: latest change, properties changing now, service software, off-peak window, Auto-Tune, cluster, EBS, VPC, access policy text, advanced options (no password) | "how is the domain configured, what is changing now?" |
 | `opensearch_get_change_progress(domain_name, change_id, region)` | one configuration change: status, stages, completed/pending properties, duration, approximate stage timeline, blue/green | "where is this change, which stage took long?" |
 | `opensearch_get_upgrade_history(domain_name, limit, region)` | engine upgrades and eligibility checks (AWS keeps 10): steps, status, issues; duration only while running | "when was the engine upgraded, did it fail?" |
-| `opensearch_describe_domain_config(domain_name, region)` | every option with its status and `recently_updated` (options by update date) | "which setting changed last?" |
+| `opensearch_describe_domain_config(domain_name, summary, region)` | every option with its status and `recently_updated` (options by update date); `summary` (default true): the access policy as statement count, principals, sorted IP allow-list (first 50), its count and hash, and the policy hash (equal policies, equal hashes); `summary=false`: the policy text | "which setting changed last?", "did the access policy change?" |
 | `opensearch_describe_domain_health(domain_name, region)`, `opensearch_describe_domain_nodes(domain_name, limit, region)` | cluster health, node and shard counts per AZ; nodes with type, AZ, instance type, status, storage and counts | "is the domain healthy, did a blue/green change double the nodes?" |
+| `opensearch_list_domain_packages(domain_name, limit, region)` | packages associated with the domain (dictionaries, plugins, licenses, configurations): type, version, association status and errors | "which plugins must be compatible with the target version?" |
+| `opensearch_get_domain_metrics(domain_name, presets, metrics, window, end_time, period, include_datapoints, client_id, region)` | CloudWatch `AWS/ES` metrics over a fixed window (whole periods, end aligned down to the period) in one `GetMetricData` call: per metric the statistic's minimum, maximum, average, last value, datapoint count; `no_data` lists metrics without datapoints. Presets `health`, `resources`, `traffic`, `alerting`, plus extra metrics (`Name` or `Name:Statistic`, percentiles included) | "was the cluster red, short of memory or rejecting searches during the window, and how does it compare with before the upgrade?" |
 | `opensearch_list_scheduled_actions`, `opensearch_list_domain_maintenances`, `opensearch_get_domain_maintenance_status`, `opensearch_get_dry_run_progress`, `opensearch_list_versions`, `opensearch_get_compatible_versions`, `opensearch_describe_domain_auto_tunes` | scheduled service software updates and Auto-Tune actions; node reboots and process restarts with durations; whether a planned change needs blue/green; versions and upgrade paths | "why did the domain update when nobody changed it?", "will this change be blue/green?" |
 
 `opensearch_get_update_durations` joins three sources, de-duplicated by change id: CloudTrail calls on the domain
@@ -233,9 +235,10 @@ the latest change. Known gaps: CloudTrail keeps 90 days (an older `start_time` i
 changes other than the latest one are not visible (no AWS API lists past changes); `GetUpgradeHistory` gives no end
 time; EventBridge "Amazon OpenSearch Service" notifications cannot be read back.
 
-Metrics: `cloudwatch_get_metric_data` with `AWS/ES` (`ClusterStatus.green|yellow|red`, `Nodes`, `CPUUtilization`,
-`JVMMemoryPressure`, `FreeStorageSpace`; dimensions `DomainName` and `ClientId` = the account id) in the domain's
-region.
+Metrics: `opensearch_get_domain_metrics` (presets, summary statistics, fixed windows: two runs before and after an
+upgrade compare), or `cloudwatch_get_metric_data` with `AWS/ES` for one metric's datapoints (`ClusterStatus.green|yellow|red`,
+`Nodes`, `CPUUtilization`, `JVMMemoryPressure`, `FreeStorageSpace`; dimensions `DomainName` and `ClientId` = the
+account id) in the domain's region.
 
 ## CloudFront and Lambda@Edge
 
@@ -321,6 +324,10 @@ the read-only policy; grant them to the MCP service role separately.
   `es:DescribeDomainHealth`, `es:DescribeDomainNodes`, `es:ListScheduledActions`, `es:ListDomainMaintenances`,
   `es:GetDomainMaintenanceStatus`, `es:DescribeDryRunProgress`, `es:ListVersions`, `es:GetCompatibleVersions`,
   `es:DescribeDomainAutoTunes`; the `es:ESHttp*` and `es:ESCrossClusterGet` data-plane actions are forbidden.
+* Snapshot feature (OpenSearch): `opensearch_describe_domain_config` summarizes the access policy by default
+  (`summary=false` for the text); new `opensearch_list_domain_packages` and `opensearch_get_domain_metrics`
+  (`MonitoringInspectionAPI.get_metrics_data`: several metrics per `GetMetricData` request, pages followed). New
+  `horey.aws_api` `OpensearchClient.yield_list_packages_for_domain_raw`. IAM policy: + `es:ListPackagesForDomain`.
 * No `ReadOnlyClient` guard: the inspection APIs call explicit `*_raw` / `yield_*_raw` methods of the environment's
   `horey.aws_api` clients (new `CloudTrailClient`, `ResourceGroupsTaggingAPIClient`, `Route53ResolverClient`); the
   IAM role is the guard. Errors: `horey.aws_api` `AWSAPIError` (was `AWSReadOnlyError`). CloudTrail tools moved from

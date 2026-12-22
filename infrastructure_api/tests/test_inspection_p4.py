@@ -15,6 +15,7 @@ from typing import Any
 import boto3
 import pytest
 from botocore.stub import ANY
+from inspection_stubs import NOW, StubbedAWS, call, call_error, fixture_aws, fixture_mcp_server  # pylint: disable= unused-import
 from mcp.server.mcpserver import MCPServer
 
 from horey.aws_api.aws_api import AWSAPI
@@ -22,7 +23,6 @@ from horey.aws_api.aws_clients.aws_api_error import AWSAPIError
 from horey.aws_api.base_entities.region import Region
 from horey.infrastructure_api.inspection_apis import FORBIDDEN_IAM_ACTIONS, get_read_only_iam_policy
 from horey.infrastructure_api.opensearch_inspection_api import OpenSearchInspectionAPI
-from inspection_stubs import NOW, StubbedAWS, call, call_error, fixture_aws, fixture_mcp_server  # pylint: disable= unused-import
 
 # pylint: disable= missing-function-docstring, too-many-arguments, too-many-positional-arguments
 
@@ -52,12 +52,14 @@ OPENSEARCH_TOOLS = ["opensearch_list_domains", "opensearch_describe_domain", "op
                     "opensearch_describe_domain_nodes", "opensearch_list_scheduled_actions",
                     "opensearch_list_domain_maintenances", "opensearch_get_domain_maintenance_status",
                     "opensearch_get_dry_run_progress", "opensearch_list_versions",
-                    "opensearch_get_compatible_versions", "opensearch_describe_domain_auto_tunes"]
+                    "opensearch_get_compatible_versions", "opensearch_describe_domain_auto_tunes",
+                    "opensearch_list_domain_packages", "opensearch_get_domain_metrics"]
 OPENSEARCH_ACTIONS = ["es:DescribeDomain", "es:DescribeDomainAutoTunes", "es:DescribeDomainChangeProgress",
                       "es:DescribeDomainConfig", "es:DescribeDomainHealth", "es:DescribeDomainNodes",
                       "es:DescribeDomains", "es:DescribeDryRunProgress", "es:GetCompatibleVersions",
                       "es:GetDomainMaintenanceStatus", "es:GetUpgradeHistory", "es:GetUpgradeStatus",
-                      "es:ListDomainMaintenances", "es:ListDomainNames", "es:ListScheduledActions", "es:ListVersions"]
+                      "es:ListDomainMaintenances", "es:ListDomainNames", "es:ListPackagesForDomain",
+                      "es:ListScheduledActions", "es:ListVersions"]
 DATA_PLANE_ACTIONS = ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete", "es:ESHttpHead",
                       "es:ESHttpPatch", "es:ESCrossClusterGet"]
 
@@ -88,6 +90,9 @@ TOOLS = {
                                            "ResourceNotFoundException"),
     "opensearch_describe_domain_auto_tunes": ({"domain_name": DOMAIN}, "describe_domain_auto_tunes",
                                               "ResourceNotFoundException"),
+    "opensearch_list_domain_packages": ({"domain_name": DOMAIN}, "list_packages_for_domain",
+                                        "ResourceNotFoundException"),
+    "opensearch_get_domain_metrics": ({"domain_name": DOMAIN}, "describe_domain", "ResourceNotFoundException"),
 }
 
 
@@ -121,6 +126,12 @@ def version(index: int) -> str:
     return f"OpenSearch_2.{index}"
 
 
+def package(index: int) -> dict[str, Any]:
+    return {"PackageID": f"F{index:011d}", "PackageName": f"package-horey-{index}", "PackageType": "TXT-DICTIONARY",
+            "LastUpdated": NOW - datetime.timedelta(days=index), "DomainName": DOMAIN, "DomainPackageStatus": "ACTIVE",
+            "PackageVersion": "v1", "ReferencePath": f"analyzers/F{index:011d}"}
+
+
 # List tool: (operation, response list key, item factory, takes domain_name).
 LIST_TOOLS = {
     "opensearch_get_upgrade_history": ("get_upgrade_history", "UpgradeHistories", upgrade_history_item, True),
@@ -128,6 +139,7 @@ LIST_TOOLS = {
     "opensearch_list_domain_maintenances": ("list_domain_maintenances", "DomainMaintenances", maintenance, True),
     "opensearch_describe_domain_auto_tunes": ("describe_domain_auto_tunes", "AutoTunes", auto_tune, True),
     "opensearch_list_versions": ("list_versions", "Versions", version, False),
+    "opensearch_list_domain_packages": ("list_packages_for_domain", "DomainPackageDetailsList", package, True),
 }
 
 
@@ -392,7 +404,7 @@ def test_describe_domain_config(aws: StubbedAWS, mcp_server: MCPServer) -> None:
               "ChangeProgressDetails": {"ChangeId": CHANGE_ID, "InitiatedBy": "CUSTOMER",
                                         "ConfigChangeStatus": "ApplyingChanges"}}
     aws.add("opensearch", "describe_domain_config", {"DomainConfig": config}, expected_params={"DomainName": DOMAIN})
-    result = call(mcp_server, "opensearch_describe_domain_config", {"domain_name": DOMAIN})
+    result = call(mcp_server, "opensearch_describe_domain_config", {"domain_name": DOMAIN, "summary": False})
     assert result["domain_config"]["cluster_config"] == {
         "options": {"instance_type": "r6g.large.search", "instance_count": 3},
         "status": {"creation_date": iso(NOW - datetime.timedelta(days=300)),

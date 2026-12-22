@@ -20,6 +20,9 @@ class MonitoringInspectionAPI(InspectionAPI):
     }
 
     MAX_DATAPOINTS = 1440
+    # GetMetricData: at most 500 queries per request; pages followed while NextToken (bounded).
+    MAX_METRIC_QUERIES = 500
+    MAX_METRIC_PAGES = 20
 
     @staticmethod
     def dimensions_list(dimensions: dict[str, str] | None) -> list[dict[str, str]]:
@@ -69,6 +72,66 @@ class MonitoringInspectionAPI(InspectionAPI):
         result["Truncated"] = bool(response.get("NextToken")) or result.get("StatusCode") == "PartialData"
         result["Messages"] = response.get("Messages", []) + result.get("Messages", [])
         return result
+
+    def get_metrics_data(self, queries: list[dict[str, Any]], *, start_time: datetime.datetime,
+                         end_time: datetime.datetime, region: str = "") -> dict[str, Any]:
+        """
+        Several metrics in one GetMetricData request, its pages followed (at most MAX_METRIC_PAGES).
+
+        :param queries: [{"Id": "m0" (^[a-z][a-zA-Z0-9_]*$), "Namespace", "MetricName", "Dimensions": {name: value},
+            "Stat", "Period"}], at most MAX_METRIC_QUERIES
+        :return: {"Results": {id: {"Label", "StatusCode", "Timestamps", "Values"} oldest first}, "Messages",
+            "Truncated": pages were left or a result is PartialData}
+        """
+
+        if not queries or len(queries) > self.MAX_METRIC_QUERIES:
+            raise ValueError(f"Between 1 and {self.MAX_METRIC_QUERIES} metric queries expected, received {len(queries)}")
+        request: dict[str, Any] = {
+            "MetricDataQueries": [{"Id": query["Id"], "ReturnData": True,
+                                   "MetricStat": {"Metric": {"Namespace": query["Namespace"],
+                                                             "MetricName": query["MetricName"],
+                                                             "Dimensions": self.dimensions_list(query.get("Dimensions"))},
+                                                  "Period": query["Period"], "Stat": query["Stat"]}}
+                                  for query in queries],
+            "StartTime": start_time, "EndTime": end_time, "ScanBy": "TimestampAscending"}
+        results: dict[str, dict[str, Any]] = {query["Id"]: {"Label": query["MetricName"], "StatusCode": None,
+                                                            "Timestamps": [], "Values": []} for query in queries}
+        messages: list[Any] = []
+        truncated = False
+        for page_number in range(self.MAX_METRIC_PAGES):
+            response = self.aws_api.cloud_watch_client.get_metric_data_page_raw(self.get_region(region), request)
+            messages += response.get("Messages") or []
+            for result in response.get("MetricDataResults") or []:
+                merged = results.setdefault(result["Id"], {"Label": result.get("Label"), "StatusCode": None,
+                                                           "Timestamps": [], "Values": []})
+                merged["Label"] = result.get("Label") or merged["Label"]
+                merged["StatusCode"] = result.get("StatusCode")
+                merged["Timestamps"] += result.get("Timestamps") or []
+                merged["Values"] += result.get("Values") or []
+                messages += result.get("Messages") or []
+            if not response.get("NextToken"):
+                break
+            request["NextToken"] = response["NextToken"]
+            truncated = page_number == self.MAX_METRIC_PAGES - 1
+        truncated = truncated or any(result["StatusCode"] == "PartialData" for result in results.values())
+        return {"Results": results, "Messages": messages, "Truncated": truncated}
+
+    @staticmethod
+    def datapoints_summary(timestamps: list[datetime.datetime], values: list[float]) -> dict[str, Any]:
+        """
+        Summary statistics of a metric's datapoints (values of its statistic per period, oldest first).
+
+        :return: {"Datapoints", "Minimum", "Maximum", "Average", "Last", "FirstTimestamp", "LastTimestamp"}, the
+            statistics None without datapoints
+        """
+
+        if not values:
+            return {"Datapoints": 0, "Minimum": None, "Maximum": None, "Average": None, "Last": None,
+                    "FirstTimestamp": None, "LastTimestamp": None}
+        pairs = sorted(zip(timestamps, values), key=lambda pair: pair[0])
+        return {"Datapoints": len(values), "Minimum": min(values), "Maximum": max(values),
+                "Average": sum(values) / len(values), "Last": pairs[-1][1], "FirstTimestamp": pairs[0][0],
+                "LastTimestamp": pairs[-1][0]}
 
     def list_parameter_metadata(self, name_prefix: str = "", limit: int | None = None,
                                 region: str = "") -> tuple[list[dict[str, Any]], bool]:

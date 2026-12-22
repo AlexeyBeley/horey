@@ -18,7 +18,9 @@ from horey.aws_api.aws_clients.cloudtrail_client import CloudTrailClient
 from horey.aws_api.base_entities.region import Region
 from horey.infrastructure_api.cloudtrail_api import CloudtrailAPI
 from horey.infrastructure_api.cloudtrail_api_configuration_policy import CloudtrailAPIConfigurationPolicy
+from horey.infrastructure_api import opensearch_inspection_summaries as summaries
 from horey.infrastructure_api.inspection_api import InspectionAPI
+from horey.infrastructure_api.monitoring_inspection_api import MonitoringInspectionAPI
 
 OLDEST = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
 
@@ -48,8 +50,10 @@ class OpenSearchInspectionAPI(InspectionAPI):
                        "describe_dry_run_progress": "es:DescribeDryRunProgress",
                        "list_versions": "es:ListVersions",
                        "get_compatible_versions": "es:GetCompatibleVersions",
-                       "describe_domain_auto_tunes": "es:DescribeDomainAutoTunes"},
+                       "describe_domain_auto_tunes": "es:DescribeDomainAutoTunes",
+                       "list_packages_for_domain": "es:ListPackagesForDomain"},
     }
+    # CloudWatch GetMetricData (get_domain_metrics) is declared by MonitoringInspectionAPI.
 
     ENGINE_TYPES = ("OpenSearch", "Elasticsearch")
     MAINTENANCE_ACTIONS = ("REBOOT_NODE", "RESTART_SEARCH_PROCESS", "RESTART_DASHBOARD")
@@ -95,6 +99,9 @@ class OpenSearchInspectionAPI(InspectionAPI):
                            "ServiceSoftwareOptions", "ChangeProgressDetails")
     TIMING_KEYS = ("StartTime", "EndTime", "DurationSeconds", "DurationHuman", "InProgress", "Reason")
 
+    # IP addresses listed per access policy summary of get_domain_config(summary=True); the count and hash cover all.
+    SUMMARY_MAX_IPS = 50
+
     @staticmethod
     def now() -> datetime.datetime:
         """
@@ -105,18 +112,7 @@ class OpenSearchInspectionAPI(InspectionAPI):
 
     # ---- helpers ----
 
-    @staticmethod
-    def canonical(value: str, choices: tuple[str, ...], name: str) -> str:
-        """
-        The choice equal to value, ignoring case.
-
-        :raises ValueError: none is
-        """
-
-        for choice in choices:
-            if value.strip().lower() == choice.lower():
-                return choice
-        raise ValueError(f"{name} must be one of {', '.join(choices)}: {value!r}")
+    canonical = staticmethod(summaries.canonical)
 
     @staticmethod
     def get_key(obj: Any, name: str) -> Any:
@@ -368,11 +364,14 @@ class OpenSearchInspectionAPI(InspectionAPI):
         return self.redact_domain(self.aws_api.opensearch_client.describe_domain_raw(
             self.get_region(region), {"DomainName": domain_name})["DomainStatus"])
 
-    def get_domain_config(self, domain_name: str, region: str | Region | None = None) -> dict[str, Any]:
+    def get_domain_config(self, domain_name: str, region: str | Region | None = None,
+                          summary: bool = False) -> dict[str, Any]:
         """
         DescribeDomainConfig: every option with its Status (CreationDate, UpdateDate, UpdateVersion, State,
         PendingDeletion).
 
+        :param summary: the access policy texts summarized (opensearch_inspection_summaries.summarize_domain_config,
+            SUMMARY_MAX_IPS addresses listed): a long IP allow-list makes the full configuration tens of KB
         :return: {"DomainConfig": secrets redacted, "RecentlyUpdated": [{"Option": name, **Status}] by UpdateDate,
             newest first}
         :raises AWSAPIError: ResourceNotFoundException
@@ -380,6 +379,8 @@ class OpenSearchInspectionAPI(InspectionAPI):
 
         config = self.redact_domain(self.aws_api.opensearch_client.describe_domain_config_raw(
             self.get_region(region), {"DomainName": domain_name})["DomainConfig"])
+        if summary:
+            config = summaries.summarize_domain_config(config, max_ips=self.SUMMARY_MAX_IPS)
         recently_updated = sorted(({"Option": name, **value["Status"]} for name, value in config.items()
                                    if isinstance(value, dict) and isinstance(value.get("Status"), dict)),
                                   key=lambda option: option.get("UpdateDate") or OLDEST, reverse=True)
@@ -895,6 +896,55 @@ class OpenSearchInspectionAPI(InspectionAPI):
         request = {"DomainName": domain_name} if domain_name else {}
         return self.aws_api.opensearch_client.get_compatible_versions_raw(
             self.get_region(region), request).get("CompatibleVersions", [])
+
+    def list_domain_packages(self, domain_name: str, limit: int | None = None,
+                             region: str | Region | None = None) -> tuple[list[dict[str, Any]], bool]:
+        """
+        ListPackagesForDomain: the packages associated with a domain (dictionaries, plugins, licenses,
+        configurations) with their association status and errors, in AWS order.
+
+        :return: packages, truncated
+        :raises AWSAPIError: ResourceNotFoundException
+        """
+
+        return self.take((self.redact(package) for package in self.aws_api.opensearch_client
+                          .yield_list_packages_for_domain_raw(self.get_region(region), {"DomainName": domain_name})),
+                         self.clamp_limit(limit))
+
+    # ---- metrics ----
+
+    def get_domain_metrics(self, domain_name: str, start_time: datetime.datetime, end_time: datetime.datetime, *,
+                           presets: Iterable[str] = ("health",), metrics: Iterable[str] = (), period: int = 300,
+                           client_id: str = "", include_datapoints: bool = False,
+                           region: str | Region | None = None) -> dict[str, Any]:
+        """
+        CloudWatch AWS/ES metrics of a domain over a fixed window (opensearch_inspection_summaries.align_window), one
+        GetMetricData request: summary statistics per metric (MonitoringInspectionAPI.datapoints_summary).
+
+        :param presets: opensearch_inspection_summaries.METRIC_PRESETS names
+        :param metrics: extra metrics, "MetricName" or "MetricName:Statistic"
+        :param client_id: the domain's account id (the ClientId dimension), empty - from the DescribeDomain ARN
+        :param include_datapoints: also the Timestamps and Values of every metric
+        :return: {"DomainName", "ClientId", "Namespace", "Window": {"StartTime", "EndTime", "PeriodSeconds"},
+            "Metrics": [{"Preset", "MetricName", "Stat", "StatusCode", **summary}], "NoData": metric names without
+            datapoints, "Messages", "Truncated"}
+        :raises AWSAPIError: ResourceNotFoundException (DescribeDomain)
+        """
+
+        region = self.get_region(region)
+        specs = summaries.metric_specs(presets, metrics)
+        start, end = summaries.align_window(start_time, end_time, period)
+        if not client_id:
+            client_id = self.aws_api.opensearch_client.describe_domain_raw(
+                region, {"DomainName": domain_name})["DomainStatus"]["ARN"].split(":")[4]
+        data = MonitoringInspectionAPI(self.environment_api).get_metrics_data(
+            summaries.metric_queries(specs, {"DomainName": domain_name, "ClientId": client_id}, period),
+            start_time=start, end_time=end, region=region)
+        rows = summaries.metric_rows(specs, data["Results"], include_datapoints=include_datapoints)
+        return {"DomainName": domain_name, "ClientId": client_id, "Namespace": summaries.METRIC_NAMESPACE,
+                "Window": {"StartTime": start, "EndTime": end, "PeriodSeconds": period}, "Metrics": rows,
+                "NoData": [row["MetricName"] for row in rows if not row["Datapoints"]], "Messages": data["Messages"],
+                "Truncated": data["Truncated"]}
 
     def list_domain_auto_tunes(self, domain_name: str, limit: int | None = None,
                                region: str | Region | None = None) -> tuple[list[dict[str, Any]], bool]:

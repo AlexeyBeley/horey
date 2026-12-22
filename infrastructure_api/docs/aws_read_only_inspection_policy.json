@@ -166,6 +166,7 @@
         "es:GetUpgradeStatus",
         "es:ListDomainMaintenances",
         "es:ListDomainNames",
+        "es:ListPackagesForDomain",
         "es:ListScheduledActions",
         "es:ListVersions"
       ],

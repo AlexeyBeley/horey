@@ -238,3 +238,17 @@ class OpensearchClient(Boto3Client):
 
         yield from self.yield_items_raw(self.get_session_client(region=region).describe_domain_auto_tunes, "AutoTunes",
                                         filters_req=filters_req)
+
+    def yield_list_packages_for_domain_raw(self, region: Region,
+                                           filters_req: dict[str, Any] | None = None) -> Iterator[dict[str, Any]]:
+        """
+        ListPackagesForDomain "DomainPackageDetailsList" items (the packages associated with a domain: dictionaries,
+        plugins), page by page while iterated. Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListPackagesForDomain request: DomainName, MaxResults
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_packages_for_domain,
+                                        "DomainPackageDetailsList", filters_req=filters_req)
