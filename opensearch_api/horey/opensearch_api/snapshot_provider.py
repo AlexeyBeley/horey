@@ -17,6 +17,7 @@ import requests
 
 from horey.opensearch_api import __version__
 from horey.opensearch_api.opensearch_api import OpensearchAPI, OpensearchAPIError, OpensearchDeadlineError, OpensearchReadOnlyError
+from horey.opensearch_api.snapshot_compare import OpenSearchComparison
 from horey.opensearch_api.snapshot_data import OpenSearchDataCapture
 from horey.opensearch_api.snapshot_findings import CATEGORIES, FINDING_SETTINGS, REPORT_PROFILE
 from horey.opensearch_api.snapshot_health import OpenSearchHealth
@@ -156,14 +157,13 @@ class OpenSearchSnapshotDescriptor:
     @staticmethod
     def compare_areas(ctx: Any) -> list[Area]:
         """
-        The areas of one comparison.
+        The REST areas of one comparison.
 
         :param ctx:
         :return:
         """
 
-        del ctx
-        return []
+        return OpenSearchComparison(ctx).areas()
 
     @staticmethod
     def compare_summary(view: Any) -> dict[str, Any]:
