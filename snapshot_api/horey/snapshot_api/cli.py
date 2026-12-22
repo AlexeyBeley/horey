@@ -79,6 +79,8 @@ def add_create_commands(commands: Any, products: ProductRegistry) -> None:
             continue
         if hasattr(product, "cli_arguments"):
             product.cli_arguments(create)
+        if hasattr(product, "cli_preflight_arguments"):
+            product.cli_preflight_arguments(preflight)
     resume = commands.add_parser("resume", help="continue an incomplete snapshot")
     resume.add_argument("snapshot_id")
     resume.add_argument("--target")
@@ -196,8 +198,11 @@ def run(arguments: argparse.Namespace, api: SnapshotApi) -> int:  # pylint: disa
 
     if arguments.command == "preflight":
         product = api.products.get(arguments.product)
-        provider, name = api.provider(api.target(arguments.target, product.name))
-        report = Snapshotter(provider, api.storage(product), configuration_name=name).check_preflight(provider.make_options())
+        if hasattr(product, "preflight"):
+            report, _ = product.preflight(api, product.cli_options(arguments) if hasattr(product, "cli_options") else {}, "", arguments.target)
+        else:
+            provider, name = api.provider(api.target(arguments.target, product.name))
+            report = Snapshotter(provider, api.storage(product), configuration_name=name).check_preflight(provider.make_options())
         print_json(report.to_dict())
         return 0 if report.status == "passed" else 1
     if arguments.command in ("create", "resume"):

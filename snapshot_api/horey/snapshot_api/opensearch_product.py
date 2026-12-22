@@ -24,12 +24,15 @@ from typing import Any
 from horey.infrastructure_api.snapshot_engine.runtime import Snapshotter
 
 from horey.snapshot_api.config import TargetConfigurationError
+from horey.snapshot_api.output import preflight_output, snapshot_output
 from horey.snapshot_api.products import Product
 
 REST_KEYS = ("configuration_name",)
 AWS_KEYS = ("configuration_name", "domain_name", "region")
 LOAD_LIMITS = {"concurrency": (1, 2), "request_timeout_seconds": (1, 120), "data_window_days": (1, 31)}
 REGION_REGEX = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
+MCP_MAX_RUNTIME_RANGE = (10, 600)
+KINDS = ("engine_upgrade", "service_software_update", "configuration_change")
 
 
 class OpenSearchProduct(Product):
@@ -215,3 +218,144 @@ class OpenSearchProduct(Product):
         options = provider.make_options(**{**self.target_values(target), **{key: value for key, value in values.items() if value is not None}})
         baseline = storage.load_manifest(baseline_snapshot_id) if baseline_snapshot_id else None
         return snapshotter.check_preflight(options, baseline), target.file_name
+
+    def register_tools(self, registry: Any, api: Any) -> None:
+        """
+        snapshot_api_opensearch_preflight (read-only) and snapshot_api_opensearch_create.
+
+        :param registry:
+        :param api:
+        :return:
+        """
+
+        product = self
+
+        @registry.tool(name="opensearch_preflight", read_only=True)
+        def opensearch_preflight(baseline_snapshot_id: str = "", target_version: str = "", kind: str = "engine_upgrade", data_window_days: int = 0,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                                 index_include: list[str] | None = None, index_exclude: list[str] | None = None,
+                                 configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Check, without writing anything, that an OpenSearch snapshot of a target can be taken: every access the capture
+            needs is tried with a minimal request, in parallel, and ALL failures are listed. Gate first (alone when it
+            fails): the REST endpoint (connection, credentials, version), AWS credentials and the domain (Active, no
+            change in progress), and that both name one cluster (endpoint, engine version). Then the REST lane (cluster,
+            indices, data indices and the profile's fields, ISM, alerting with a monitor dry run, notifications, security
+            API, Dashboards, snapshots; at most 2 requests at once), the AWS lane (domain configuration, health, nodes,
+            upgrades, scheduled actions, compatible versions, packages, dry runs, one CloudWatch read) and the local lane
+            (storage, an incomplete snapshot, retention, the baseline, options, clock skew). Run it days before the
+            upgrade and again right before the before snapshot. Returns status (passed / preflight_failed), failures
+            (each with its request, HTTP status, message, the permission it needs and a fix), not_available routes (not
+            blocking: a plugin not installed), warnings (e.g. a metric without datapoints) and counts.
+            baseline_snapshot_id: before an after snapshot - checks the baseline and flags checks that passed in it and
+            fail now. target_version / kind / data_window_days / index_include / index_exclude: as in
+            snapshot_api_opensearch_create. configuration_name: an OpenSearch target from snapshot_api_list_configurations
+            (default: the only one).
+            """
+            values = {"target_version": target_version or None, "kind": kind, "data_window_days": data_window_days or None,
+                      "index_include": index_include or None, "index_exclude": index_exclude or None}
+            report, target_name = product.preflight(api, values, baseline_snapshot_id, configuration_name)
+            return preflight_output(report, product.name, target_name)
+
+        @registry.tool(name="opensearch_create", read_only=False, destructive=True, idempotent=False)
+        def opensearch_create(label: str, baseline_snapshot_id: str = "", snapshot_id: str = "", target_version: str = "",  # pylint: disable= too-many-arguments, too-many-positional-arguments, too-many-locals
+                              kind: str = "engine_upgrade", anchor: str = "", index_include: list[str] | None = None,
+                              index_exclude: list[str] | None = None, data_window_days: int = 0, concurrency: int = 0, include_data: bool = True,
+                              max_runtime_seconds: int = 50, configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Snapshot an OpenSearch cluster (Amazon OpenSearch Service domain) before and after an upgrade, to find what
+            changed. Never changes OpenSearch or AWS; writes files on the MCP host only. SAFETY on a production cluster:
+            at most 2 requests in flight per endpoint (whatever the number of calls), one shard request per node per
+            search, a pause after each search, the data fingerprints limited to data_window_days (default 7) before the
+            anchor, backing off on HTTP 429 or slow searches, and the data sections stop when the cluster is not green
+            or has pending tasks. Run snapshot_api_opensearch_preflight first. Workflow:
+            1. Before: snapshot_api_opensearch_create(label="before-upgrade", target_version="3.9"). While status is
+               "incomplete", call it again with next_call's arguments (the snapshot_id) until "complete"; each call
+               returns within max_runtime_seconds (10 to 600, default 50). Then snapshot_api_health shows the problems
+               that exist already and the upgrade risks (e.g. indices too old for the target version).
+            2. Upgrade the domain.
+            3. After: snapshot_api_opensearch_create(label="after-upgrade", baseline_snapshot_id=<the before id>), again
+               until complete: it replays the before snapshot - the same anchor, windows, data indices and monitor
+               windows - and adds a live check of the last minutes.
+            4. snapshot_api_compare(before_snapshot_id, after_snapshot_id): verdict PASS / WARN / FAIL with findings
+               (classified: regression, unknown, environment_change, expected_upgrade_change...).
+            Captured: the domain (configuration, access policy summary, health, nodes, upgrades, packages) and CloudWatch
+            metrics; cluster (health, settings, nodes, plugins, shards, tasks); indices (settings, mappings, aliases,
+            stats, templates, data streams); ISM; alerting (monitors, dry runs at the anchor, alerts, notification
+            channels with secrets hashed); security (roles, mappings, users without hashes); Dashboards saved objects;
+            snapshots; data fingerprints per index and day (counts, the profile's field values, job ids).
+            target_version (e.g. "3.9") and kind (engine_upgrade, service_software_update, configuration_change): what
+            the comparison expects to change. anchor: ISO 8601 or epoch ms, default an hour ago rounded to 5 minutes.
+            index_include / index_exclude: data index patterns (default: the target profile's). concurrency: 1 or 2
+            (default the target's). include_data: false - metadata only. Only 3 snapshots per cluster are kept; an
+            incomplete one must be continued (snapshot_id) or deleted (snapshot_api_delete) first. configuration_name:
+            an OpenSearch target from snapshot_api_list_configurations (default: the snapshot's own, or the only one).
+            Returns snapshot_id, status, progress, counts, next_call (when incomplete), deleted_by_retention, the first
+            errors, a health summary when complete.
+            """
+            if not isinstance(max_runtime_seconds, int) or not MCP_MAX_RUNTIME_RANGE[0] <= max_runtime_seconds <= MCP_MAX_RUNTIME_RANGE[1]:
+                raise ValueError(f"max_runtime_seconds must be between {MCP_MAX_RUNTIME_RANGE[0]} and {MCP_MAX_RUNTIME_RANGE[1]}, got {max_runtime_seconds!r}")
+            if concurrency not in (0, 1, 2):
+                raise ValueError(f"concurrency must be 1 or 2 (0: the target's), got {concurrency!r}")
+            values = {"target_version": target_version or None, "kind": kind, "anchor": anchor or None, "index_include": index_include or None,
+                      "index_exclude": index_exclude or None, "data_window_days": data_window_days or None, "concurrency": concurrency or None,
+                      "include_data": include_data, "max_runtime_seconds": max_runtime_seconds}
+            snapshot, storage, target_name = product.create(api, label, values, baseline_snapshot_id, snapshot_id, configuration_name)
+            return snapshot_output(snapshot, storage, product.name, target_name)
+
+    @staticmethod
+    def add_option_arguments(parser: Any) -> None:
+        """
+        The OpenSearch options shared by the CLI's preflight and create (an option another product added already is
+        reused).
+
+        :param parser:
+        :return:
+        """
+
+        def add(flag: str, **kwargs: Any) -> None:
+            if flag not in parser._option_string_actions:
+                parser.add_argument(flag, **kwargs)
+
+        add("--target-version", dest="target_version")
+        add("--kind", dest="kind", choices=KINDS)
+        add("--data-window-days", dest="data_window_days", type=int)
+        add("--index-include", dest="index_include", action="append")
+        add("--index-exclude", dest="index_exclude", action="append")
+
+    def cli_arguments(self, parser: Any) -> None:
+        """
+        The CLI create options of OpenSearch.
+
+        :param parser:
+        :return:
+        """
+
+        self.add_option_arguments(parser)
+        if "--concurrency" not in parser._option_string_actions:
+            parser.add_argument("--concurrency", type=int, choices=(1, 2))
+        if "--no-data" not in parser._option_string_actions:
+            parser.add_argument("--no-data", action="store_false", dest="include_data")
+
+    def cli_preflight_arguments(self, parser: Any) -> None:
+        """
+        The CLI preflight options of OpenSearch.
+
+        :param parser:
+        :return:
+        """
+
+        self.add_option_arguments(parser)
+
+    @staticmethod
+    def cli_options(arguments: Any) -> dict[str, Any]:
+        """
+        The OpenSearch options of parsed CLI arguments (None: the target's or the default).
+
+        :param arguments:
+        :return:
+        """
+
+        values = {key: getattr(arguments, key, None) for key in ("target_version", "kind", "data_window_days", "index_include", "index_exclude", "concurrency")}
+        if getattr(arguments, "include_data", None) is False:
+            values["include_data"] = False
+        return {key: value for key, value in values.items() if value is not None}

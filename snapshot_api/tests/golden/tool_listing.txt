@@ -474,6 +474,196 @@
  },
  {
   "annotations": {
+   "destructive_hint": true,
+   "idempotent_hint": false,
+   "open_world_hint": null,
+   "read_only_hint": false,
+   "title": null
+  },
+  "description": "Snapshot an OpenSearch cluster (Amazon OpenSearch Service domain) before and after an upgrade, to find what\nchanged. Never changes OpenSearch or AWS; writes files on the MCP host only. SAFETY on a production cluster:\nat most 2 requests in flight per endpoint (whatever the number of calls), one shard request per node per\nsearch, a pause after each search, the data fingerprints limited to data_window_days (default 7) before the\nanchor, backing off on HTTP 429 or slow searches, and the data sections stop when the cluster is not green\nor has pending tasks. Run snapshot_api_opensearch_preflight first. Workflow:\n1. Before: snapshot_api_opensearch_create(label=\"before-upgrade\", target_version=\"3.9\"). While status is\n   \"incomplete\", call it again with next_call's arguments (the snapshot_id) until \"complete\"; each call\n   returns within max_runtime_seconds (10 to 600, default 50). Then snapshot_api_health shows the problems\n   that exist already and the upgrade risks (e.g. indices too old for the target version).\n2. Upgrade the domain.\n3. After: snapshot_api_opensearch_create(label=\"after-upgrade\", baseline_snapshot_id=<the before id>), again\n   until complete: it replays the before snapshot - the same anchor, windows, data indices and monitor\n   windows - and adds a live check of the last minutes.\n4. snapshot_api_compare(before_snapshot_id, after_snapshot_id): verdict PASS / WARN / FAIL with findings\n   (classified: regression, unknown, environment_change, expected_upgrade_change...).\nCaptured: the domain (configuration, access policy summary, health, nodes, upgrades, packages) and CloudWatch\nmetrics; cluster (health, settings, nodes, plugins, shards, tasks); indices (settings, mappings, aliases,\nstats, templates, data streams); ISM; alerting (monitors, dry runs at the anchor, alerts, notification\nchannels with secrets hashed); security (roles, mappings, users without hashes); Dashboards saved objects;\nsnapshots; data fingerprints per index and day (counts, the profile's field values, job ids).\ntarget_version (e.g. \"3.9\") and kind (engine_upgrade, service_software_update, configuration_change): what\nthe comparison expects to change. anchor: ISO 8601 or epoch ms, default an hour ago rounded to 5 minutes.\nindex_include / index_exclude: data index patterns (default: the target profile's). concurrency: 1 or 2\n(default the target's). include_data: false - metadata only. Only 3 snapshots per cluster are kept; an\nincomplete one must be continued (snapshot_id) or deleted (snapshot_api_delete) first. configuration_name:\nan OpenSearch target from snapshot_api_list_configurations (default: the snapshot's own, or the only one).\nReturns snapshot_id, status, progress, counts, next_call (when incomplete), deleted_by_retention, the first\nerrors, a health summary when complete.\nconfiguration_name: a configuration file name from snapshot_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "anchor": {
+     "default": "",
+     "title": "Anchor",
+     "type": "string"
+    },
+    "baseline_snapshot_id": {
+     "default": "",
+     "title": "Baseline Snapshot Id",
+     "type": "string"
+    },
+    "concurrency": {
+     "default": 0,
+     "title": "Concurrency",
+     "type": "integer"
+    },
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "data_window_days": {
+     "default": 0,
+     "title": "Data Window Days",
+     "type": "integer"
+    },
+    "include_data": {
+     "default": true,
+     "title": "Include Data",
+     "type": "boolean"
+    },
+    "index_exclude": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Index Exclude"
+    },
+    "index_include": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Index Include"
+    },
+    "kind": {
+     "default": "engine_upgrade",
+     "title": "Kind",
+     "type": "string"
+    },
+    "label": {
+     "title": "Label",
+     "type": "string"
+    },
+    "max_runtime_seconds": {
+     "default": 50,
+     "title": "Max Runtime Seconds",
+     "type": "integer"
+    },
+    "snapshot_id": {
+     "default": "",
+     "title": "Snapshot Id",
+     "type": "string"
+    },
+    "target_version": {
+     "default": "",
+     "title": "Target Version",
+     "type": "string"
+    }
+   },
+   "required": [
+    "label"
+   ],
+   "title": "opensearch_createArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_opensearch_create"
+ },
+ {
+  "annotations": {
+   "destructive_hint": false,
+   "idempotent_hint": true,
+   "open_world_hint": null,
+   "read_only_hint": true,
+   "title": null
+  },
+  "description": "Check, without writing anything, that an OpenSearch snapshot of a target can be taken: every access the capture\nneeds is tried with a minimal request, in parallel, and ALL failures are listed. Gate first (alone when it\nfails): the REST endpoint (connection, credentials, version), AWS credentials and the domain (Active, no\nchange in progress), and that both name one cluster (endpoint, engine version). Then the REST lane (cluster,\nindices, data indices and the profile's fields, ISM, alerting with a monitor dry run, notifications, security\nAPI, Dashboards, snapshots; at most 2 requests at once), the AWS lane (domain configuration, health, nodes,\nupgrades, scheduled actions, compatible versions, packages, dry runs, one CloudWatch read) and the local lane\n(storage, an incomplete snapshot, retention, the baseline, options, clock skew). Run it days before the\nupgrade and again right before the before snapshot. Returns status (passed / preflight_failed), failures\n(each with its request, HTTP status, message, the permission it needs and a fix), not_available routes (not\nblocking: a plugin not installed), warnings (e.g. a metric without datapoints) and counts.\nbaseline_snapshot_id: before an after snapshot - checks the baseline and flags checks that passed in it and\nfail now. target_version / kind / data_window_days / index_include / index_exclude: as in\nsnapshot_api_opensearch_create. configuration_name: an OpenSearch target from snapshot_api_list_configurations\n(default: the only one).\nconfiguration_name: a configuration file name from snapshot_api_list_configurations. Optional when only one exists.",
+  "input_schema": {
+   "properties": {
+    "baseline_snapshot_id": {
+     "default": "",
+     "title": "Baseline Snapshot Id",
+     "type": "string"
+    },
+    "configuration_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Configuration Name"
+    },
+    "data_window_days": {
+     "default": 0,
+     "title": "Data Window Days",
+     "type": "integer"
+    },
+    "index_exclude": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Index Exclude"
+    },
+    "index_include": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Index Include"
+    },
+    "kind": {
+     "default": "engine_upgrade",
+     "title": "Kind",
+     "type": "string"
+    },
+    "target_version": {
+     "default": "",
+     "title": "Target Version",
+     "type": "string"
+    }
+   },
+   "title": "opensearch_preflightArguments",
+   "type": "object"
+  },
+  "name": "snapshot_api_opensearch_preflight"
+ },
+ {
+  "annotations": {
    "destructive_hint": false,
    "idempotent_hint": true,
    "open_world_hint": null,

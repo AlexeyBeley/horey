@@ -49,6 +49,30 @@ def snapshot_output(snapshot: Any, storage: Any, product: str, configuration_nam
     return redact_output(fit_dict(summary, ["first_errors", "deleted_by_retention", "warnings"]))
 
 
+def preflight_output(report: Any, product: str, configuration_name: str | None) -> dict[str, Any]:
+    """
+    The output of a preflight tool: the status, the failed checks first (message, permission, fix), the routes not
+    available, the warnings, the counts; nothing was written.
+
+    :param report: the engine's PreflightReport
+    :param product:
+    :param configuration_name: the target
+    :return:
+    """
+
+    document = report.to_dict()
+    checks = document.get("checks") or []
+    by_outcome = {outcome: [check for check in checks if check.get("outcome") == outcome] for outcome in ("failed", "not_available", "warning")}
+    ret: dict[str, Any] = {"status": document.get("status"), "target": configuration_name, "checked": document.get("checked"),
+                           "duration_ms": document.get("duration_ms"), "identity": document.get("identity"), "gate_failed": document.get("gate_failed"),
+                           "counts": document.get("counts"), "failures": by_outcome["failed"],
+                           "not_available": [{key: check.get(key) for key in ("id", "request", "message")} for check in by_outcome["not_available"]],
+                           "warnings": [{key: check.get(key) for key in ("id", "message")} for check in by_outcome["warning"]]}
+    ret["next_steps"] = ([f"fix the failures, then {create_tool_name(product).replace('_create', '_preflight')}() again"] if ret["failures"] else
+                         [f"{create_tool_name(product)}(label='before-upgrade')"])
+    return redact_output(fit_dict(ret, ["failures", "not_available", "warnings"]))
+
+
 def findings_page(findings: list[Any], offset: int, limit: int, base: dict[str, Any]) -> dict[str, Any]:
     """
     A page of compact findings under MAX_OUTPUT_CHARACTERS, with next_offset.
