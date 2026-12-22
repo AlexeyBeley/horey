@@ -1,5 +1,8 @@
 """
 MCP tools of horey.opensearch_api. Loaded by horey.mcp, see mcp/README.md.
+
+Every tool uses a read-only client (OpensearchAPI.check_read_only): a request that could change OpenSearch is refused
+before it is sent. Requests time out after MCP_REQUEST_TIMEOUT_SECONDS; 429 and 5xx answers are retried with backoff.
 """
 
 import re
@@ -9,29 +12,14 @@ from typing import TYPE_CHECKING, Any
 
 from horey.opensearch_api.opensearch_api import OpensearchAPI
 from horey.opensearch_api.opensearch_api_configuration_policy import OpensearchAPIConfigurationPolicy
+from horey.snapshot_contract.output import truncate_strings
 
 if TYPE_CHECKING:
     from horey.mcp.mcp_tools_registry import MCPToolsRegistry
 
 DOWNLOADS_DIR_PATH = Path(tempfile.gettempdir()) / "horey_mcp" / "opensearch_api"
-
-
-def truncate_strings(value: Any, max_length: int) -> Any:
-    """
-    Truncate the long string values (e.g. log messages, stack traces) of a document, recursively.
-
-    :param value:
-    :param max_length:
-    :return:
-    """
-
-    if isinstance(value, str) and len(value) > max_length:
-        return value[:max_length] + f"... [{len(value) - max_length} more characters]"
-    if isinstance(value, dict):
-        return {key: truncate_strings(sub_value, max_length) for key, sub_value in value.items()}
-    if isinstance(value, list):
-        return [truncate_strings(sub_value, max_length) for sub_value in value]
-    return value
+# The tools' timeout per request (the library default is 60 s).
+MCP_REQUEST_TIMEOUT_SECONDS = 30
 
 
 def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
@@ -43,7 +31,8 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
 
     @registry.cached_per_configuration
     def opensearch_api(configuration_name: str | None) -> OpensearchAPI:
-        return OpensearchAPI(registry.get_configuration(OpensearchAPIConfigurationPolicy, configuration_name))
+        return OpensearchAPI(registry.get_configuration(OpensearchAPIConfigurationPolicy, configuration_name), read_only=True,
+                             request_timeout=MCP_REQUEST_TIMEOUT_SECONDS)
 
     @registry.tool(read_only=True)
     def get_cluster_health(configuration_name: str | None = None) -> dict[str, Any]:
@@ -92,7 +81,7 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
                  "enabled": channel.get("is_enabled")} for channel in opensearch_api(configuration_name).init_notification_channels()]
 
     @registry.tool(read_only=True)
-    def search(index: str, query: str | dict[str, Any] | None = None, time_from: str | None = "now-1h",
+    def search(index: str, query: str | dict[str, Any] | None = None, time_from: str | None = "now-1h",  # pylint: disable= too-many-arguments, too-many-positional-arguments
                time_to: str | None = "now", time_field: str = "@timestamp", size: int = 20,
                sort: list[Any] | None = None, fields: list[str] | None = None,
                aggregations: dict[str, Any] | None = None, max_string_length: int = 2000,
@@ -123,7 +112,7 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         return ret
 
     @registry.tool(read_only=True)
-    def count(index: str, query: str | dict[str, Any] | None = None, time_from: str | None = "now-1h",
+    def count(index: str, query: str | dict[str, Any] | None = None, time_from: str | None = "now-1h",  # pylint: disable= too-many-arguments, too-many-positional-arguments
               time_to: str | None = "now", time_field: str = "@timestamp",
               configuration_name: str | None = None) -> int:
         """
@@ -144,7 +133,7 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         return {path: field_type for path, field_type in fields.items() if field_contains in path}
 
     @registry.tool(destructive=True, idempotent=True)
-    def download_logs(index: str, query: str | dict[str, Any], file_name: str, time_from: str | None = None,
+    def download_logs(index: str, query: str | dict[str, Any], file_name: str, time_from: str | None = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
                       time_to: str | None = None, time_field: str = "@timestamp", fields: list[str] | None = None,
                       max_documents: int = 100000, overwrite: bool = False,
                       configuration_name: str | None = None) -> dict[str, Any]:
