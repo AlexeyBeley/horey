@@ -2,19 +2,15 @@
 Data frame fingerprints and raw rows of the Grafana snapshots: compact, comparable descriptions of the frames panels
 return (schema, statistics, values hashes) and the newest rows.
 
-The canonical JSON and hashes (horey.snapshot_contract.hashing) and the sanitizing and masking of volatile values
-(horey.snapshot_contract.sanitize) moved to the snapshot contract; their names stay importable from here.
+The canonical JSON and hashes are horey.snapshot_contract.hashing's; the sanitizing and masking of volatile values
+horey.snapshot_contract.sanitize's.
 """
 
 import hashlib
 import math
 from typing import Any
 
-from horey.snapshot_contract.hashing import canonical_json, json_sha256, sha256_text, short_hash  # pylint: disable= unused-import
-from horey.snapshot_contract.sanitize import (CREDENTIAL_PARAMETER_REGEX, DEFAULT_MASK_PATTERNS, EMAIL_REGEX, REDACTED,  # pylint: disable= unused-import
-                                              SECRET_KEY_REGEX, SECRET_TEXT_ASSIGNMENT_REGEX, SECRET_TEXT_COLON_REGEX, URL_PARAMETER_REGEX,
-                                              URL_REGEX, URL_USERINFO_REGEX, drop_secret_keys, mask_email, mask_identity, mask_volatile,
-                                              sanitize, sanitize_message, sanitize_text, sanitize_url)
+from horey.snapshot_contract.hashing import canonical_json, json_sha256, sha256_text
 
 # Floats are compared and hashed on 12 significant digits.
 SIGNIFICANT_DIGITS = 12

@@ -3,7 +3,7 @@ Grafana's date math: resolve_grafana_time resolves Grafana's own date math ("now
 a fixed anchor instead of now, as Grafana's dateMath does in the browser, so a time range can be replayed later.
 
 The time arguments of the GrafanaAPI methods and the MCP tools ("now", "now-<n>[s|m|h|d|w]", epoch milliseconds or ISO
-8601) moved to the snapshot contract (horey.snapshot_contract.timeutil); their names stay importable from here.
+8601) are horey.snapshot_contract.timeutil's.
 """
 
 import dataclasses
@@ -12,10 +12,7 @@ import re
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from horey.snapshot_contract.timeutil import (EPOCH_MILLISECONDS_REGEX, RELATIVE_TIME_REGEX, TIME_FORMATS, UNIT_SECONDS,  # pylint: disable= unused-import
-                                              check_time_range, parse_iso, parse_time, to_iso, to_query_time, to_unix_milliseconds,
-                                              to_unix_seconds, utc_now)
-from horey.snapshot_contract.timeutil import DATE_MATH_TIME_REGEX as GRAFANA_RELATIVE_TIME_REGEX  # pylint: disable= unused-import
+from horey.snapshot_contract.timeutil import EPOCH_MILLISECONDS_REGEX, parse_iso
 
 # Grafana's date math (packages/grafana-data/src/datetime/datemath.ts): units, rounding with "/", fiscal "f" prefix.
 DATE_MATH_UNITS = ("y", "M", "w", "d", "h", "m", "s", "Q")

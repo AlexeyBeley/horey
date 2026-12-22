@@ -10,8 +10,6 @@ import json
 from typing import Any
 
 import pytest
-from mcp.server.mcpserver import MCPServer
-
 from test_mcp_debugging_tools import (  # pylint: disable= unused-import
     ALERT_RULES_PATH,
     CLOUDWATCH_DATASOURCE,
@@ -31,8 +29,10 @@ from test_mcp_debugging_tools import (  # pylint: disable= unused-import
     fixture_mcp_server,
     frame,
 )
+from mcp.server.mcpserver import MCPServer
 
-from horey.grafana_api.mcp_formatting import MAX_OUTPUT_CHARACTERS, summarize_evaluation, summarize_panel_data
+from horey.grafana_api.mcp_formatting import summarize_evaluation, summarize_panel_data
+from horey.snapshot_contract.output import MAX_OUTPUT_CHARACTERS
 
 # pylint: disable= missing-function-docstring
 

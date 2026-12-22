@@ -16,7 +16,7 @@ from horey.grafana_api.snapshot_capture import special_datasource
 from horey.grafana_api.snapshot_findings import Finding, new_finding
 from horey.snapshot_contract.paths import safe_name
 from horey.snapshot_contract.sanitize import mask_volatile
-from horey.snapshot_contract.versions import VERSION_REGEX, version_satisfies  # pylint: disable= unused-import
+from horey.snapshot_contract.versions import version_satisfies
 
 # Panel types Grafana replaces when the dashboard loads.
 AUTO_MIGRATED_PANEL_TYPES = {"graph": "timeseries", "table-old": "table", "singlestat": "stat", "grafana-singlestat-panel": "stat",

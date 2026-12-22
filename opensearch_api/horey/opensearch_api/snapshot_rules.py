@@ -22,7 +22,7 @@ ELASTICSEARCH_EQUIVALENT_MAJOR = {7: 1, 6: 0}
 #   "removed_plugins": plugin component names; "removed_apis": request paths (prefixes).
 VERSION_PAIR_RULES: dict[tuple[str, str], dict[str, tuple[str, ...]]] = {}
 
-VERSION_REGEX = re.compile(r"^\s*(\d+)\.(\d+)(?:\.(\d+))?")
+OPENSEARCH_VERSION_REGEX = re.compile(r"^\s*(\d+)\.(\d+)(?:\.(\d+))?")
 
 
 def parse_opensearch_version(text: Any) -> tuple[int, int, int] | None:
@@ -30,7 +30,7 @@ def parse_opensearch_version(text: Any) -> tuple[int, int, int] | None:
     "3.9.0", "3.9", "OpenSearch_3.9" -> (3, 9, 0).
     """
 
-    match = VERSION_REGEX.match(str(text or "").rsplit("_", maxsplit=1)[-1])
+    match = OPENSEARCH_VERSION_REGEX.match(str(text or "").rsplit("_", maxsplit=1)[-1])
     return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)) if match else None
 
 

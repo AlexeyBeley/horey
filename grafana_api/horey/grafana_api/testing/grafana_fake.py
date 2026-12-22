@@ -28,28 +28,6 @@ SECRETS = ("password-horey", "token-horey", "secret-horey", "user-horey@horey.co
 K8S_NOT_FOUND = (404, {"kind": "Status", "message": "the server could not find the requested resource", "code": 404})
 
 
-class FakeClock:
-    """
-    A fixed now, a monotonic clock that advances only when told (or per request through the fake): the engine's clock
-    interface (monotonic, sleep, now).
-    """
-
-    def __init__(self) -> None:
-        self.current = 1000.0
-        self.slept: list[float] = []
-        self.wall = NOW
-
-    def monotonic(self) -> float:
-        return self.current
-
-    def sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.current += seconds
-
-    def now(self) -> datetime.datetime:
-        return self.wall
-
-
 def frame(name: str, fields: list[tuple[str, str, list[Any]]], labels: dict[str, str] | None = None, meta: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     A data frame.
@@ -247,7 +225,7 @@ class FakeGrafana:  # pylint: disable= too-many-instance-attributes, too-many-pu
     The fake server. Attributes are the state; change them between snapshots.
     """
 
-    def __init__(self, version: str = "12.2.1", clock: FakeClock | None = None) -> None:
+    def __init__(self, version: str = "12.2.1", clock: Any = None) -> None:
         self.version = version
         self.commit = "commit-horey-1"
         self.edition = "Open Source"
@@ -530,7 +508,7 @@ class FakeGrafana:  # pylint: disable= too-many-instance-attributes, too-many-pu
     @staticmethod
     def milliseconds(value: Any) -> int:
         """Epoch milliseconds of a /api/ds/query time: digits, or Grafana's relative syntax as Grafana accepts it."""
-        from horey.grafana_api.time_utils import to_unix_milliseconds  # pylint: disable= import-outside-toplevel
+        from horey.snapshot_contract.timeutil import to_unix_milliseconds  # pylint: disable= import-outside-toplevel
         return int(value) if str(value).isdigit() else to_unix_milliseconds(str(value).split("/", maxsplit=1)[0])
 
     def ds_query(self, body: dict[str, Any]) -> tuple[int, Any]:

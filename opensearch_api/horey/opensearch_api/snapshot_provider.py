@@ -30,9 +30,9 @@ from horey.snapshot_contract.sanitize import mask_volatile, sanitize_message
 
 FORMAT_VERSION = "1.0.0"
 ROOT_ENVIRONMENT_VARIABLE = "HOREY_OPENSEARCH_SNAPSHOTS_DIR"
-RETENTION_LIMIT = 3
+# At most the contract's DEFAULT_RETENTION_LIMIT snapshots per cluster (endpoint), incomplete ones included.
 STORAGE_SETTINGS = StorageSettings(product="opensearch", environment_variable=ROOT_ENVIRONMENT_VARIABLE, version_block="opensearch",
-                                   version_field="version", retention_limit=RETENTION_LIMIT, server_label="OpenSearch cluster")
+                                   version_field="version", server_label="OpenSearch cluster")
 RETRYABLE_STATUS_CODES = (429, 500, 502, 503, 504)
 
 

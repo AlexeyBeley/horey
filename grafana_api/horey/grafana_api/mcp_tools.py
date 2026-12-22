@@ -13,18 +13,11 @@ from horey.grafana_api.grafana_api import GrafanaAPI, GrafanaAPIError
 from horey.grafana_api.grafana_api_configuration_policy import GrafanaAPIConfigurationPolicy
 from horey.grafana_api.mcp_formatting import (
     ALERT_STATES,
-    EMAIL_REDACTED,
-    EMAIL_REGEX,
     MAX_ROUTES,
     SCAN_DASHBOARDS,
     SILENCE_STATES,
-    TEXT_LENGTH,
-    check_limit,
     count_routes,
-    fit_to_size,
-    redact_message,
     redact_route,
-    redact_text,
     safe_labels,
     summarize_alert_rule,
     summarize_alertmanager_alert,
@@ -39,10 +32,10 @@ from horey.grafana_api.mcp_formatting import (
     summarize_state_history,
     summarize_time_interval,
     title_and_uid,
-    truncate,
 )
 from horey.grafana_api.notification_policy import NotificationPolicyTree
 from horey.grafana_api.receiver import Receiver
+from horey.snapshot_contract.output import EMAIL_REDACTED, EMAIL_REGEX, TEXT_LENGTH, check_limit, fit_to_size, redact_message, redact_text, truncate
 
 if TYPE_CHECKING:
     from horey.mcp.mcp_tools_registry import MCPToolsRegistry

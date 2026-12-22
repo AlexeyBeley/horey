@@ -10,7 +10,7 @@ import pytest
 from grafana_support import (FakeClock, FakeGrafana, SnapshotOptions, SnapshotStorage, filter_findings, fixture_clock, fixture_fake,  # pylint: disable= unused-import
                              fixture_storage, health_check, snapshotter)
 
-from horey.grafana_api.snapshot_findings import Finding
+from horey.snapshot_contract.findings import Finding
 from horey.snapshot_contract.versions import version_satisfies
 
 # pylint: disable= missing-function-docstring, unused-argument

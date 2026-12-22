@@ -16,7 +16,8 @@ from grafana_support import (  # pylint: disable= unused-import
     read, snapshotter, sql_dashboard, status_dashboard, verdict)
 
 from horey.grafana_api.snapshot_compare import CompareOptions
-from horey.grafana_api.snapshot_findings import CATEGORIES, Finding, new_finding
+from horey.grafana_api.snapshot_findings import CATEGORIES, new_finding
+from horey.snapshot_contract.findings import Finding
 
 # pylint: disable= missing-function-docstring, too-many-lines, unused-argument
 
@@ -527,7 +528,7 @@ def test_verdict_rules(severity: str, classification: str, partial: bool, expect
 
 @pytest.mark.unit
 def test_category_table_is_complete() -> None:
-    from horey.grafana_api.snapshot_findings import CLASSIFICATIONS, SEVERITIES  # pylint: disable= import-outside-toplevel
+    from horey.snapshot_contract.model import CLASSIFICATIONS, SEVERITIES  # pylint: disable= import-outside-toplevel
     for name, category in CATEGORIES.items():
         assert category.severity in SEVERITIES and category.classification in CLASSIFICATIONS, name
         for _, severity, classification in category.conditions:

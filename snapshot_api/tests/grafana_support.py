@@ -12,7 +12,7 @@ import pytest
 from horey.grafana_api.snapshot_findings import CATALOG
 from horey.grafana_api.snapshot_provider import (FORMAT_VERSION, GRAFANA_DESCRIPTOR, GRAFANA_STORAGE_SETTINGS, TESTED_GRAFANA_VERSIONS,  # pylint: disable= unused-import
                                                  GrafanaSnapshotProvider, SnapshotOptions)
-from horey.grafana_api.testing.grafana_fake import (ANCHOR_MS, NOW, SECRETS, URL, FakeClock, FakeGrafana, make_api, read, sql_dashboard,  # pylint: disable= unused-import
+from horey.grafana_api.testing.grafana_fake import (ANCHOR_MS, NOW, SECRETS, URL, FakeGrafana, make_api, read, sql_dashboard,  # pylint: disable= unused-import
                                                      status_dashboard, without_timing)
 from horey.infrastructure_api.snapshot_engine import compare as engine_compare
 from horey.infrastructure_api.snapshot_engine import findings as engine_findings
@@ -25,6 +25,7 @@ from horey.infrastructure_api.snapshot_engine.runtime import SnapshotClock, Snap
 from horey.infrastructure_api.snapshot_engine.storage import SNAPSHOT_ID_REGEX, SnapshotLockedError, SnapshotNotFoundError  # pylint: disable= unused-import
 from horey.snapshot_api.products import storage_tool_names
 from horey.snapshot_contract.model import SnapshotError  # pylint: disable= unused-import
+from horey.snapshot_contract.testing import FakeClock  # pylint: disable= unused-import
 
 # pylint: disable= missing-function-docstring
 

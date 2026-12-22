@@ -22,12 +22,13 @@ FAKE_NOW = datetime.datetime(2026, 12, 20, 3, 7, 0, tzinfo=datetime.timezone.utc
 
 class FakeClock:
     """
-    A fixed now, a monotonic clock that moves only when told.
+    A fixed now, a monotonic clock that moves only when told; slept records every sleep.
     """
 
     def __init__(self, now: datetime.datetime = FAKE_NOW) -> None:
         self.current = 1000.0
         self.wall = now
+        self.slept: list[float] = []
 
     def monotonic(self) -> float:
         """
@@ -46,6 +47,7 @@ class FakeClock:
         :return:
         """
 
+        self.slept.append(seconds)
         self.current += seconds
 
     def now(self) -> datetime.datetime:

@@ -14,11 +14,12 @@ from typing import Any, ClassVar
 
 from horey.h_logger import get_logger
 
-from horey.grafana_api.snapshot_findings import CATEGORIES, DATA_CATEGORIES, PROBLEM_CLASSIFICATIONS, Finding, downgrade, new_finding
-from horey.grafana_api.snapshot_fingerprint import canonical_json, series_key
+from horey.grafana_api.snapshot_findings import CATEGORIES, DATA_CATEGORIES, Finding, new_finding
+from horey.grafana_api.snapshot_fingerprint import series_key
 from horey.grafana_api.snapshot_health import AUTO_MIGRATED_PANEL_TYPES, GrafanaView
-from horey.snapshot_contract.diff import MAX_DIFF_CHANGES, changes_message, json_diff, values_equal  # pylint: disable= unused-import
-from horey.snapshot_contract.model import Area, CompareOptionsBase
+from horey.snapshot_contract.diff import changes_message, json_diff, values_equal
+from horey.snapshot_contract.hashing import canonical_json
+from horey.snapshot_contract.model import PROBLEM_CLASSIFICATIONS, Area, CompareOptionsBase, downgrade
 from horey.snapshot_contract.paths import safe_name
 from horey.snapshot_contract.timeutil import iso_to_milliseconds as to_milliseconds
 

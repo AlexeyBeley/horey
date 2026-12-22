@@ -11,8 +11,8 @@ findings (horey.infrastructure_api.snapshot_engine.findings).
 import dataclasses
 from typing import Any
 
-from horey.snapshot_contract.findings import COMPACT_TEXT_LENGTH, Finding, FindingCatalog, short_text  # pylint: disable= unused-import
-from horey.snapshot_contract.model import CLASSIFICATIONS, SEVERITIES, FindingCategory, FindingSettings, downgrade  # pylint: disable= unused-import
+from horey.snapshot_contract.findings import Finding, FindingCatalog
+from horey.snapshot_contract.model import FindingCategory, FindingSettings
 
 # Location keys that identify a finding (titles are left out: they can change).
 LOCATION_ID_KEYS = ("dashboard_uid", "panel_id", "ref_id", "variable", "datasource_uid", "alert_rule_uid", "plugin_id",
@@ -214,7 +214,6 @@ DATA_CATEGORIES = frozenset({"query_error_new", "query_error_changed", "query_er
                              "capture_error_changed", "capture_error_persists", "capture_error_resolved", "no_data_new", "no_data_persists",
                              "data_returned_again", "series_set_changed", "frame_schema_changed", "row_count_changed", "values_changed",
                              "tiny_numeric_differences", "live_data_stopped", "query_duration_regressed"})
-PROBLEM_CLASSIFICATIONS = frozenset({"regression", "unknown"})
 CATEGORIES = {name: dataclasses.replace(category, data=True) if name in DATA_CATEGORIES else category for name, category in CATEGORIES.items()}
 
 

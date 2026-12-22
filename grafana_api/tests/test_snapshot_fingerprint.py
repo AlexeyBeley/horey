@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 
 from horey.grafana_api.snapshot_capture import normalize_alert_rule, normalize_panel, sanitize_datasource, summarize_plugin
-from horey.grafana_api.snapshot_fingerprint import canonical_json, cap_rows_bytes, fingerprint_frame, frame_rows, is_logs_frame, series_key
+from horey.grafana_api.snapshot_fingerprint import cap_rows_bytes, fingerprint_frame, frame_rows, is_logs_frame, series_key
+from horey.snapshot_contract.hashing import canonical_json
 
 # pylint: disable= missing-function-docstring
 

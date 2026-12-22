@@ -8,7 +8,7 @@ import re
 from typing import Any, Callable
 
 from horey.grafana_api.time_utils import CalendarSettings, apply_date_math, grafana_time_zone, resolve_grafana_time_range
-from horey.snapshot_contract.timeutil import compute_anchor, from_milliseconds, to_milliseconds  # pylint: disable= unused-import
+from horey.snapshot_contract.timeutil import from_milliseconds, to_milliseconds
 
 DEFAULT_TIME_FROM = "now-6h"
 DEFAULT_TIME_TO = "now"

@@ -8,8 +8,9 @@ from typing import Any
 
 from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.grafana_api import GrafanaAPI
-from horey.grafana_api.snapshot_fingerprint import (cap_rows_bytes, drop_secret_keys, fingerprint_frame, frame_rows, is_logs_frame,
-                                                    json_sha256, mask_identity, mask_volatile, sanitize_url, sha256_text)
+from horey.grafana_api.snapshot_fingerprint import cap_rows_bytes, fingerprint_frame, frame_rows, is_logs_frame
+from horey.snapshot_contract.hashing import json_sha256, sha256_text
+from horey.snapshot_contract.sanitize import drop_secret_keys, mask_identity, mask_volatile, sanitize_url
 
 # Grafana's pseudo data sources.
 DASHBOARD_DATASOURCE_UID = "-- Dashboard --"

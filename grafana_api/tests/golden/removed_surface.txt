@@ -97,3 +97,48 @@ horey.grafana_api.snapshot_storage: dumps -> horey.infrastructure_api.snapshot_e
 horey.grafana_api.snapshot_storage: logger -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
 horey.grafana_api.snapshot_storage: safe_name -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
 horey.grafana_api.snapshot_storage: utc_now_iso -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+# Step H1: names re-exported from the snapshot contract until the cleanup; import them from the contract module named.
+horey.grafana_api.snapshot_compare: MAX_DIFF_CHANGES -> horey.snapshot_contract.diff
+horey.grafana_api.snapshot_findings: CLASSIFICATIONS -> horey.snapshot_contract.model
+horey.grafana_api.snapshot_findings: COMPACT_TEXT_LENGTH -> horey.snapshot_contract.findings
+horey.grafana_api.snapshot_findings: SEVERITIES -> horey.snapshot_contract.model
+horey.grafana_api.snapshot_findings: downgrade -> horey.snapshot_contract.model
+horey.grafana_api.snapshot_findings: short_text -> horey.snapshot_contract.findings
+horey.grafana_api.snapshot_fingerprint: CREDENTIAL_PARAMETER_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: DEFAULT_MASK_PATTERNS -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: EMAIL_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: REDACTED -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: SECRET_KEY_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: SECRET_TEXT_ASSIGNMENT_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: SECRET_TEXT_COLON_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: URL_PARAMETER_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: URL_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: URL_USERINFO_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: drop_secret_keys -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: mask_email -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: mask_identity -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: mask_volatile -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: sanitize -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: sanitize_message -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: sanitize_text -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: sanitize_url -> horey.snapshot_contract.sanitize
+horey.grafana_api.snapshot_fingerprint: short_hash -> horey.snapshot_contract.hashing
+horey.grafana_api.snapshot_health: VERSION_REGEX -> horey.snapshot_contract.versions
+horey.grafana_api.snapshot_windows: compute_anchor -> horey.snapshot_contract.timeutil
+horey.grafana_api.mcp_formatting: EMAIL_REDACTED -> horey.snapshot_contract.output
+horey.grafana_api.mcp_formatting: SECRET_PARAMETER_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.mcp_formatting: URL_CREDENTIALS_REGEX -> horey.snapshot_contract.sanitize
+horey.grafana_api.mcp_formatting: URL_REDACTED -> horey.snapshot_contract.output
+horey.grafana_api.mcp_formatting: check_limit -> horey.snapshot_contract.output
+horey.grafana_api.time_utils: GRAFANA_RELATIVE_TIME_REGEX -> horey.snapshot_contract.timeutil (DATE_MATH_TIME_REGEX)
+horey.grafana_api.time_utils: RELATIVE_TIME_REGEX -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: TIME_FORMATS -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: UNIT_SECONDS -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: check_time_range -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: parse_time -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: to_iso -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: to_query_time -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: to_unix_milliseconds -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: to_unix_seconds -> horey.snapshot_contract.timeutil
+horey.grafana_api.time_utils: utc_now -> horey.snapshot_contract.timeutil
+horey.grafana_api.snapshot_findings: PROBLEM_CLASSIFICATIONS -> horey.snapshot_contract.model

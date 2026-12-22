@@ -2,7 +2,7 @@
 Formatting of the horey.grafana_api MCP tool results: compact summaries that stay under MAX_OUTPUT_CHARACTERS, and
 redaction. Secrets and personal data are never returned: contact point settings are allowlisted per integration type,
 email addresses and URLs in free text are replaced. The generic output helpers (truncate, redact_text, redact_message,
-fit_to_size, check_limit) moved to horey.snapshot_contract.output; their names stay importable from here.
+fit_to_size, check_limit) are horey.snapshot_contract.output's.
 """
 # pylint: disable= too-many-lines
 
@@ -14,10 +14,9 @@ from horey.grafana_api.alert_rule import AlertRule
 from horey.grafana_api.grafana_api import GrafanaAPI
 from horey.grafana_api.receiver import Receiver
 from horey.grafana_api.template_variables import VARIABLE_REGEX
-from horey.grafana_api.time_utils import to_iso
-from horey.snapshot_contract.output import (EMAIL_REDACTED, EMAIL_REGEX, MAX_OUTPUT_CHARACTERS, REDACTED,  # pylint: disable= unused-import
-                                           SECRET_PARAMETER_REGEX, TEXT_LENGTH, URL_CREDENTIALS_REGEX, URL_REDACTED, URL_REGEX, check_limit,
-                                           fit_to_size, redact_message, redact_text, truncate)
+from horey.snapshot_contract.output import (EMAIL_REGEX, MAX_OUTPUT_CHARACTERS, REDACTED, TEXT_LENGTH, URL_REGEX, fit_to_size, redact_message,
+                                           redact_text, truncate)
+from horey.snapshot_contract.timeutil import to_iso
 
 SCAN_DASHBOARDS = 100
 # Notification policy routes rendered at most.

@@ -24,7 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from horey.grafana_api.snapshot_provider import GRAFANA_DESCRIPTOR, GrafanaSnapshotProvider, SnapshotOptions
 from horey.grafana_api.snapshot_report import GRAFANA_REPORT_PROFILE
-from horey.grafana_api.testing.grafana_fake import NOW, URL, FakeClock, FakeGrafana, make_api
+from horey.grafana_api.testing.grafana_fake import NOW, URL, FakeGrafana, make_api
 from horey.infrastructure_api.snapshot_engine.compare import SnapshotComparator
 from horey.infrastructure_api.snapshot_engine.health import health_check
 from horey.infrastructure_api.snapshot_engine.report import health_report
@@ -34,6 +34,7 @@ from horey.snapshot_api.cli import main
 from horey.snapshot_api.grafana_product import GrafanaProduct
 from horey.snapshot_api.mcp_tools import register_mcp_tools
 from horey.snapshot_contract import timeutil
+from horey.snapshot_contract.testing import FakeClock
 
 # pylint: disable= missing-function-docstring, redefined-outer-name
 

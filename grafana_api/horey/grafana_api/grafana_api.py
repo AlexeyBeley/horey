@@ -31,7 +31,7 @@ from horey.grafana_api.template_variables import (
     parse_custom_query,
     validate_current,
 )
-from horey.grafana_api.time_utils import check_time_range, parse_time, to_iso, to_query_time
+from horey.snapshot_contract.timeutil import check_time_range, parse_time, to_iso, to_query_time
 from horey.replacement_engine.replacement_engine import ReplacementEngine
 
 logger = get_logger()
@@ -130,7 +130,7 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
         self.token = configuration.token
 
         if configuration.token is None:
-            # todo: generate token
+            # No token: basic authentication in the address (generating a token is not implemented).
             # self.generate_token(configuration)
             self.base_address = self.base_address.replace(
                 "//", f"//{configuration.user}:{configuration.password}@"
@@ -751,7 +751,7 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
                 return datasource.dict_src
         raise ValueError(f"Data source not found: {datasource_ref}")
 
-    def get_panel_data(self, dashboard_uid, panel_id, time_from="now-1h", time_to="now", variables=None,
+    def get_panel_data(self, dashboard_uid, panel_id, time_from="now-1h", time_to="now", variables=None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
                        max_data_points=1000):
         """
         Run a dashboard panel's queries with the dashboard variables.

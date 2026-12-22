@@ -63,10 +63,9 @@ REQUIRED_PERMISSIONS = (("dashboards:read", "read the dashboards", "always"), ("
 PREFLIGHT_CHECK_ID = "grafana.access"
 # Where the Grafana snapshots live: <system temp>/horey_mcp/grafana_api/snapshots, or this environment variable.
 ROOT_ENVIRONMENT_VARIABLE = "HOREY_GRAFANA_SNAPSHOTS_DIR"
-# At most this many snapshots per Grafana server (server key), incomplete ones included.
-RETENTION_LIMIT = 3
+# At most the contract's DEFAULT_RETENTION_LIMIT snapshots per Grafana server (server key), incomplete ones included.
 GRAFANA_STORAGE_SETTINGS = StorageSettings(product="grafana_api", environment_variable=ROOT_ENVIRONMENT_VARIABLE, version_block="grafana",
-                                           version_field="version", retention_limit=RETENTION_LIMIT, server_label="Grafana server")
+                                           version_field="version", server_label="Grafana server")
 MAX_ERROR_LIST = 50
 
 
