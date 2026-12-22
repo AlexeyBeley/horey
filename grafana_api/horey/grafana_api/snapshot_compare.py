@@ -18,8 +18,8 @@ from typing import Any
 from horey.h_logger import get_logger
 
 from horey.grafana_api.snapshot import FORMAT_VERSION, STATUS_COMPLETE
-from horey.grafana_api.snapshot_findings import (CATEGORIES, DATA_CATEGORIES, PROBLEM_CLASSIFICATIONS, SEVERITIES, Finding, count_findings, downgrade,
-                                                 finalize_findings, new_finding, verdict)
+from horey.grafana_api.snapshot_findings import (CATEGORIES, DATA_CATEGORIES, GRAFANA_FINDING_SETTINGS, PROBLEM_CLASSIFICATIONS, SEVERITIES, Finding,
+                                                 count_findings, downgrade, finalize_findings, new_finding, verdict)
 from horey.grafana_api.snapshot_fingerprint import canonical_json, mask_volatile, series_key
 from horey.grafana_api.snapshot_health import AUTO_MIGRATED_PANEL_TYPES, SnapshotView
 from horey.grafana_api.snapshot_report import comparison_report, headlines
@@ -244,7 +244,7 @@ class SnapshotComparator:
         """
 
         summary = json.loads(self.storage.read_comparison_file(comparison_id, "summary.json"))
-        findings = [Finding.from_dict(item) for item in json.loads(self.storage.read_comparison_file(comparison_id, "findings.json")).get("findings") or []]
+        findings = [Finding.from_dict(item, GRAFANA_FINDING_SETTINGS) for item in json.loads(self.storage.read_comparison_file(comparison_id, "findings.json")).get("findings") or []]
         path = self.storage.comparison_path(comparison_id)
         return Comparison(comparison_id, summary["verdict"], findings, summary, {name: str(path / name) for name in ("findings.json", "summary.json", "report.md")},
                           summary.get("warnings") or [], bool(summary.get("partial")))
@@ -904,7 +904,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         path = f"{self.after.base(pair.uid)}/data/{safe_name(pair.key)}.json"
         pointer = f"/results/{ref_id}" if ref_id else ""
         urls = {side: url for side, url in (("before", self.before.panel_link(pair.uid, pair.before)), ("after", self.after.panel_link(pair.uid, pair.after))) if url}
-        finding = new_finding(category, location, conditions or set(), grafana_urls=urls, step_fields=self.after.step_fields(pair.uid, pair.after, pair.key),
+        finding = new_finding(category, location, conditions or set(), urls=urls, step_fields=self.after.step_fields(pair.uid, pair.after, pair.key),
                               evidence=self.evidence(f"{self.before.base(pair.uid)}/data/{safe_name(pair.key)}.json", path, pointer),
                               path=f"dashboards/{pair.uid}/data/{pair.key}" + (f"/{ref_id}" if ref_id else ""), **fields)
         pair.findings.append(finding)
@@ -1240,7 +1240,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             if rollup and finding.category in RETENTION_CATEGORIES:
                 finding = new_finding("retention_rollup", finding.location, message=rollup, before=finding.before, after=finding.after,
                                       details={**finding.details, "difference": finding.category}, evidence=finding.evidence,
-                                      grafana_urls=finding.grafana_urls, path=finding.path)
+                                      urls=finding.urls, path=finding.path)
             if finding.category in DATA_CATEGORIES and finding.classification in PROBLEM_CLASSIFICATIONS:
                 if pair.edited and not same_definition:
                     finding.classification = "environment_change"

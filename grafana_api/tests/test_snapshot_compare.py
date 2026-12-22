@@ -11,13 +11,13 @@ import time
 from typing import Any
 
 import pytest
+from grafana_fake import (NOW, FakeClock, FakeGrafana, fixture_clock, fixture_fake, fixture_storage,  # pylint: disable= unused-import
+                          read, snapshotter, sql_dashboard, status_dashboard)
 
 from horey.grafana_api.snapshot import SnapshotOptions
 from horey.grafana_api.snapshot_compare import CompareOptions, Comparison, SnapshotComparator, SnapshotFormatError
 from horey.grafana_api.snapshot_findings import CATEGORIES, Finding, new_finding, verdict
 from horey.grafana_api.snapshot_storage import SnapshotStorage
-from grafana_fake import (NOW, FakeClock, FakeGrafana, fixture_clock, fixture_fake, fixture_storage,  # pylint: disable= unused-import
-                          read, snapshotter, sql_dashboard, status_dashboard)
 
 # pylint: disable= missing-function-docstring, too-many-lines, unused-argument
 
@@ -304,7 +304,7 @@ def test_broken_datasource_query_errors_are_grouped(storage: SnapshotStorage, cl
         ("dashboard-horey-status", 4), ("dashboard-horey-status", 5), ("dashboard-horey-sql", 1), ("dashboard-horey-sql", 2), ("dashboard-horey-sql", 3)}
     assert grouped.location["datasource_uid"] == "ds-horey-pg" and grouped.title.endswith("(and 4 more)")
     assert grouped.next_steps[0].startswith("grafana_api_get_panel_data(dashboard_uid=")
-    assert grouped.grafana_url.startswith("https://grafana.horey.com/d/") and "viewPanel=" in grouped.grafana_url
+    assert grouped.url.startswith("https://grafana.horey.com/d/") and "viewPanel=" in grouped.url
     persists = one(comparison, "query_error_persists")
     assert persists.occurrences["count"] == 3 and persists.classification == "pre_existing", "the SQL panels' refId A fail as before"
     assert comparison.verdict == "FAIL"

@@ -29,6 +29,7 @@ calls the provider's hooks with context objects it implements.
 | `timeutil` | `utc_now`, `parse_time`, `parse_iso`, `to_iso`, `to_unix_seconds`, `to_unix_milliseconds`, `to_query_time`, `check_time_range`, `to_milliseconds`, `from_milliseconds`, `compute_anchor` |
 | `output` | tool output shaping: `truncate`, `truncate_strings`, `redact_text`, `redact_message`, `redact_output`, `fit_to_size`, `fit_dict`, `output_size`, `check_limit`, `page`, `MAX_OUTPUT_CHARACTERS` |
 | `model` | value types and constants (below) |
+| `findings` | the finding model (`Finding`: ids, serialization under the product's names) and `FindingCatalog` (a finding of a product's category: conditions, title, next steps), `short_text`, `plural`, `occurrence_locations` |
 | `protocols` | the provider and context protocols (below) |
 | `testing` | `FakeSnapshotView`, `FakeCaptureContext`, `FakeCompareContext`, `FakeHealthContext`, `ProviderConformanceTests` |
 
@@ -164,7 +165,10 @@ runs against one endpoint never exceed 2 requests in flight together.
    its message as is, several are listed.
 5. Cross-provider reclassification is a composite area that runs after the providers' areas and changes their findings
    in `ctx.findings` before they are grouped.
-6. `ProviderConformanceTests` (in `testing`), for every provider: the descriptor members exist and have the right
+6. The finding model and the catalog are pure value logic and live in the contract (not the engine): the providers
+   create and adjust findings in their areas, and the contract's fakes make exactly the findings the engine makes,
+   without a second implementation. The engine groups, orders, counts, judges and filters them.
+7. `ProviderConformanceTests` (in `testing`), for every provider: the descriptor members exist and have the right
    types; every category has a severity of `SEVERITIES` and a classification of `CLASSIFICATIONS`; every next step and
    title template formats with the display fields; `make_options()` validates and round-trips through `to_dict` /
    `from_dict`; the phases have unique names; `capture_progress` and `finish_capture` run on an empty

@@ -442,7 +442,7 @@ def _data_findings(view: SnapshotView, uid: str, key: str, data: dict[str, Any])
 
     path = f"{view.base(uid)}/data/{safe_name(key)}.json"
     location = view.location(uid, data)
-    common = {"grafana_urls": {"after": view.panel_link(uid, data)} if view.panel_link(uid, data) else {},
+    common = {"urls": {"after": view.panel_link(uid, data)} if view.panel_link(uid, data) else {},
               "step_fields": view.step_fields(uid, data, key), "path": path}
     if data.get("status") == "capture_error":
         error = data.get("error") or {}
