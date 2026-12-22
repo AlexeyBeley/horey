@@ -5,7 +5,8 @@ the exceptions both sides use. No logic beyond validation and formatting: the en
 """
 
 import dataclasses
-from typing import Any, Callable
+from typing import Any, Callable, ClassVar
+from urllib.parse import urlsplit
 
 SEVERITIES = ("critical", "major", "minor", "info")
 CLASSIFICATIONS = ("regression", "unknown", "environment_change", "expected_upgrade_change", "pre_existing", "improvement", "current_state")
@@ -201,3 +202,253 @@ class ReportProfile:
     health_header: Callable[[dict[str, Any]], list[str]] = _default_health_header
     link_text: str = "open"
     occurrence_keys: tuple[str, ...] = ()
+
+
+class SnapshotError(RuntimeError):
+    """
+    A snapshot can not be created or continued; the message says why and what to do. Raised by a phase, it fails the
+    snapshot.
+    """
+
+
+class BudgetStop(Exception):
+    """
+    The call's time budget does not allow the item: it stays pending for the next call.
+    """
+
+
+@dataclasses.dataclass(frozen=True)
+class Identity:
+    """
+    The server a provider captures. server_key groups retention, locks and "one incomplete snapshot per server";
+    server_host names it in messages; server_url is the link base (never with credentials).
+    """
+
+    server_key: str
+    server_host: str
+    server_url: str
+
+    def to_dict(self) -> dict[str, str]:
+        """
+        The manifest keys.
+
+        :return:
+        """
+
+        return {"server_key": self.server_key, "server_host": self.server_host, "server_url": self.server_url}
+
+    @classmethod
+    def from_address(cls, address: str, namespace: str | None = None) -> "Identity":
+        """
+        The identity of a server address: the key is the normalized scheme, host, port and path, plus the namespace when
+        given; the url has no credentials and no default port.
+
+        :param address: e.g. "https://user-horey:password-horey@grafana.horey.com/"
+        :param namespace: e.g. a Grafana org namespace; None - not part of the key
+        :return:
+        """
+
+        parts = urlsplit(address)
+        scheme = (parts.scheme or "http").lower()
+        host = (parts.hostname or "").lower()
+        port = parts.port or (443 if scheme == "https" else 80)
+        path = parts.path.rstrip("/")
+        default_port = port == (443 if scheme == "https" else 80)
+        key = f"{scheme}://{host}:{port}{path}" + (f"|{namespace}" if namespace is not None else "")
+        return cls(server_key=key, server_host=host, server_url=f"{scheme}://{host}{'' if default_port else f':{port}'}{path}")
+
+
+@dataclasses.dataclass(frozen=True)
+class Phase:
+    """
+    A capture phase: run(ctx) returns True when the phase is finished, False when the budget stopped it (it continues
+    in the next call). A phase skips what is done, so it can run again.
+    """
+
+    name: str
+    run: Callable[[Any], bool]
+
+
+@dataclasses.dataclass(frozen=True)
+class Area:
+    """
+    A comparison area: run(ctx) adds its findings through the context.
+    """
+
+    name: str
+    run: Callable[[Any], None]
+
+
+PREFLIGHT_PASSED, PREFLIGHT_FAILED, PREFLIGHT_NOT_AVAILABLE, PREFLIGHT_WARNING = "passed", "failed", "not_available", "warning"
+PREFLIGHT_OUTCOMES = (PREFLIGHT_PASSED, PREFLIGHT_FAILED, PREFLIGHT_NOT_AVAILABLE, PREFLIGHT_WARNING)
+
+
+@dataclasses.dataclass
+class PreflightResult:
+    """
+    The outcome of one preflight check. failed blocks the snapshot (a required check); not_available (an unknown route,
+    a plugin not installed) and warning (e.g. a metric without datapoints) do not. data: what later checks or the
+    manifest need (e.g. the server version).
+    """
+
+    outcome: str
+    message: str = ""
+    status_code: int | None = None
+    request: str = ""
+    data: dict[str, Any] = dataclasses.field(default_factory=dict)
+    duration_ms: int = 0
+
+    @classmethod
+    def passed(cls, data: dict[str, Any] | None = None, message: str = "") -> "PreflightResult":
+        """
+        A passed check.
+
+        :param data:
+        :param message:
+        :return:
+        """
+
+        return cls(PREFLIGHT_PASSED, message, data=dict(data or {}))
+
+    @classmethod
+    def failed(cls, message: str, status_code: int | None = None, request: str = "") -> "PreflightResult":
+        """
+        A failed check.
+
+        :param message: what failed and why, sanitized
+        :param status_code:
+        :param request: e.g. "GET _cluster/health"
+        :return:
+        """
+
+        return cls(PREFLIGHT_FAILED, message, status_code, request)
+
+    @classmethod
+    def not_available(cls, message: str, status_code: int | None = None, request: str = "") -> "PreflightResult":
+        """
+        The endpoint does not exist on this server (not blocking).
+
+        :param message:
+        :param status_code:
+        :param request:
+        :return:
+        """
+
+        return cls(PREFLIGHT_NOT_AVAILABLE, message, status_code, request)
+
+    @classmethod
+    def warning(cls, message: str, data: dict[str, Any] | None = None) -> "PreflightResult":
+        """
+        A warning (not blocking).
+
+        :param message:
+        :param data:
+        :return:
+        """
+
+        return cls(PREFLIGHT_WARNING, message, data=dict(data or {}))
+
+
+@dataclasses.dataclass(frozen=True)
+class PreflightCheck:  # pylint: disable= too-many-instance-attributes
+    """
+    One access check, run before a snapshot writes anything. stage "gate": run first, one at a time, a failure is reported
+    alone; stage "lanes": run in parallel per lane after the gate. permission: the permission or role it needs; fix: one
+    sentence telling how to fix a failure.
+    """
+
+    id: str
+    area: str
+    lane: str
+    title: str
+    run: Callable[[Any], PreflightResult]
+    required: bool = True
+    stage: str = "lanes"
+    permission: str = ""
+    fix: str = ""
+
+
+@dataclasses.dataclass
+class SnapshotOptionsBase:  # pylint: disable= too-many-instance-attributes
+    """
+    The generic options of a snapshot; a product's options extend them. Recorded in the manifest, a resumed snapshot reads
+    them from there. A subclass lists its fields in POSITIVE_INTEGERS / POSITIVE_NUMBERS and checks the rest in
+    validate_more.
+    """
+
+    POSITIVE_INTEGERS: ClassVar[tuple[str, ...]] = ("concurrency", "retry_attempts")
+    POSITIVE_NUMBERS: ClassVar[tuple[str, ...]] = ("anchor_lag_minutes", "anchor_granularity_minutes", "request_timeout_seconds", "retry_max_seconds")
+
+    anchor: str | int | None = None
+    anchor_lag_minutes: float = 60
+    anchor_granularity_minutes: float = 5
+    concurrency: int = 4
+    request_timeout_seconds: float = 60
+    request_delay_seconds: float = 0
+    max_runtime_seconds: float | None = None
+    max_total_seconds: float | None = None
+    retry_attempts: int = 2
+    retry_max_seconds: float = 60
+    context: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def validate(self) -> None:
+        """
+        Raise ValueError on an invalid option.
+
+        :return:
+        """
+
+        for name in self.POSITIVE_INTEGERS:
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        for name in self.POSITIVE_NUMBERS:
+            value = getattr(self, name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive number, got {value!r}")
+        for name in ("max_runtime_seconds", "max_total_seconds"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0):
+                raise ValueError(f"{name} must be a positive number of seconds or None (no limit), got {value!r}")
+        self.validate_more()
+        if not isinstance(self.context, dict):
+            raise ValueError("context must be a dict of strings")
+
+    def validate_more(self) -> None:
+        """
+        A product's own checks, run after the generic numbers and before the context.
+
+        :return:
+        """
+
+    @staticmethod
+    def is_strings(value: Any) -> bool:
+        """
+        None or a list of non-empty strings.
+
+        :param value:
+        :return:
+        """
+
+        return value is None or (isinstance(value, list) and all(isinstance(item, str) and item for item in value))
+
+    def to_dict(self) -> dict[str, Any]:
+        """
+        The options as a JSON dict.
+
+        :return:
+        """
+
+        return dataclasses.asdict(self)
+
+    @classmethod
+    def from_dict(cls, values: dict[str, Any] | None) -> "SnapshotOptionsBase":
+        """
+        Options from to_dict; unknown keys ignored.
+
+        :param values:
+        :return:
+        """
+
+        names = {field.name for field in dataclasses.fields(cls)}
+        return cls(**{key: value for key, value in (values or {}).items() if key in names})

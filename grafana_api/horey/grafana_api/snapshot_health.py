@@ -290,7 +290,18 @@ def health_check_files(storage: SnapshotStorage, snapshot_id: str, manifest: dic
     :return:
     """
 
-    view = SnapshotView(storage, snapshot_id, manifest)
+    return finalize_findings(collect_health_findings(SnapshotView(storage, snapshot_id, manifest), target_version))
+
+
+def collect_health_findings(view: SnapshotView, target_version: str | None = None) -> list[Finding]:
+    """
+    Every health finding of a snapshot, not grouped yet.
+
+    :param view:
+    :param target_version:
+    :return:
+    """
+
     findings: list[Finding] = []
     findings += _server_findings(view)
     findings += _datasource_findings(view)
@@ -299,7 +310,7 @@ def health_check_files(storage: SnapshotStorage, snapshot_id: str, manifest: dic
     findings += _library_panel_findings(view)
     findings += _alerting_findings(view)
     findings += _plugin_findings(view, target_version)
-    return finalize_findings(findings)
+    return findings
 
 
 def _server_findings(view: SnapshotView) -> list[Finding]:

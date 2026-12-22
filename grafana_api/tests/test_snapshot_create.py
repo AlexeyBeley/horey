@@ -19,7 +19,7 @@ import requests
 from grafana_fake import (ANCHOR_MS, NOW, SECRETS, FakeClock, FakeGrafana, fixture_clock, fixture_fake, fixture_storage,  # pylint: disable= unused-import
                           make_api, read, snapshotter, status_dashboard, without_timing)
 
-from horey.grafana_api import snapshot as snapshot_module
+from horey.grafana_api import snapshot_provider as provider_module
 from horey.grafana_api.snapshot import (FORMAT_VERSION, TESTED_GRAFANA_VERSIONS, PreflightError, SnapshotClock, SnapshotError, SnapshotOptions,
                                         snapshot_from_storage)
 from horey.grafana_api.snapshot_compare import SnapshotComparator
@@ -358,14 +358,14 @@ def test_unexpected_failures_are_recorded_not_retried_forever(storage: SnapshotS
     status = fake.dashboards["dashboard-horey-status"]["dashboard"]
     status["panels"].append({"id": 21, "type": "timeseries", "title": "Odd shift", "datasource": {"uid": "ds-horey-influx", "type": "influxdb"},
                              "timeShift": "1x", "timeFrom": "2x", "targets": [{"refId": "A", "rawQuery": True, "query": "SELECT odd"}]})
-    original = snapshot_module.summarize_results
+    original = provider_module.summarize_results
 
     def summarize_results(response: dict[str, Any], ref_ids: list[str], settings: dict[str, Any]) -> Any:
         if "FROM incidents" in json.dumps(response):
             raise RuntimeError("unexpected frame shape")
         return original(response, ref_ids, settings)
 
-    monkeypatch.setattr(snapshot_module, "summarize_results", summarize_results)
+    monkeypatch.setattr(provider_module, "summarize_results", summarize_results)
     snapshot = create(storage, clock)
     assert snapshot.status == "complete"
     odd = read(storage, snapshot.id, f"{STATUS}/data/21.json")

@@ -8,7 +8,6 @@ with sorted keys, one space indentation and a trailing newline. Directories are 
 """
 
 import contextlib
-import datetime
 import gzip
 import hashlib
 import json
@@ -24,6 +23,8 @@ from typing import Any, Iterator
 
 from horey.h_logger import get_logger
 from horey.snapshot_contract.model import DEFAULT_RETENTION_LIMIT, StorageSettings
+from horey.snapshot_contract.paths import SAFE_NAME_REGEX, check_relative_path, safe_name  # pylint: disable= unused-import
+from horey.snapshot_contract.timeutil import utc_now_iso
 
 try:
     import fcntl
@@ -41,7 +42,6 @@ MANIFEST_FILE_NAME = "manifest.json"
 RETENTION_LIMIT = DEFAULT_RETENTION_LIMIT
 SNAPSHOT_ID_REGEX = re.compile(r"^\d{8}T\d{6}Z-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{6}$")
 COMPARISON_ID_REGEX = re.compile(r"^(?P<before>[^_/]+)__(?P<after>[^_/]+)$")
-SAFE_NAME_REGEX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 DIRECTORY_MODE = 0o700
 FILE_MODE = 0o600
 STORAGE_LOCK_WAIT_SECONDS = 30
@@ -65,16 +65,6 @@ class SnapshotIntegrityError(RuntimeError):
     """
 
 
-def utc_now_iso() -> str:
-    """
-    The current UTC time, ISO 8601, seconds.
-
-    :return:
-    """
-
-    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
 def dumps(value: Any) -> str:
     """
     The snapshot JSON format: sorted keys, one space indentation, UTF-8, trailing newline.
@@ -95,36 +85,6 @@ def default_root(settings: StorageSettings) -> Path:
     """
 
     return Path(settings.default_directory) if settings.default_directory else Path(tempfile.gettempdir()) / "horey_mcp" / settings.product / "snapshots"
-
-
-def safe_name(value: Any) -> str:
-    """
-    A file name derived from product data (a uid, a variable name): used as is when it is a plain short name,
-    else a slug plus a hash, so it can never traverse paths and long names stay short.
-
-    :param value:
-    :return:
-    """
-
-    text = str(value)
-    if SAFE_NAME_REGEX.fullmatch(text) and text not in (".", ".."):
-        return text
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")[:60] or "item"
-    return f"{slug}-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
-
-
-def check_relative_path(relative_path: str) -> PurePosixPath:
-    """
-    A path inside a snapshot: relative, no "..", no empty parts.
-
-    :param relative_path:
-    :return:
-    """
-
-    path = PurePosixPath(str(relative_path).replace("\\", "/"))
-    if path.is_absolute() or not path.parts or any(part in ("", ".", "..") for part in path.parts) or str(relative_path).startswith("/"):
-        raise ValueError(f"Invalid snapshot file path {relative_path!r}: expected a relative path like <section>/<item>.json")
-    return path
 
 
 class SnapshotStorage:

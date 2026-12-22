@@ -198,3 +198,13 @@ def compute_anchor(anchor: str | int | None, lag_minutes: float, granularity_min
         return to_milliseconds(parse_time(anchor))
     granularity = max(int(granularity_minutes * 60000), 1)
     return (to_milliseconds(now) - int(lag_minutes * 60000)) // granularity * granularity
+
+
+def utc_now_iso() -> str:
+    """
+    The current UTC time, ISO 8601, seconds (the real clock: manifest and lock times).
+
+    :return:
+    """
+
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
