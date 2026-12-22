@@ -29,6 +29,9 @@ calls the provider's hooks with context objects it implements.
 | `timeutil` | `utc_now`, `parse_time`, `parse_iso`, `to_iso`, `to_unix_seconds`, `to_unix_milliseconds`, `to_query_time`, `check_time_range`, `to_milliseconds`, `from_milliseconds`, `compute_anchor` |
 | `output` | tool output shaping: `truncate`, `truncate_strings`, `redact_text`, `redact_message`, `redact_output`, `fit_to_size`, `fit_dict`, `output_size`, `check_limit`, `page`, `MAX_OUTPUT_CHARACTERS` |
 | `model` | value types and constants (below) |
+| `diff` | `values_equal`, `json_diff`, `changes_message`: JSON comparison for the compare areas |
+| `versions` | `parse_version`, `version_satisfies` (requirements like ">=10.4.0 <12.0.0") |
+| `paths` | `safe_name`, `check_relative_path` |
 | `findings` | the finding model (`Finding`: ids, serialization under the product's names) and `FindingCatalog` (a finding of a product's category: conditions, title, next steps), `short_text`, `plural`, `occurrence_locations` |
 | `protocols` | the provider and context protocols (below) |
 | `testing` | `FakeSnapshotView`, `FakeCaptureContext`, `FakeCompareContext`, `FakeHealthContext`, `ProviderConformanceTests` |
@@ -65,6 +68,7 @@ calls the provider's hooks with context objects it implements.
 | `tool_label`, `tool_version_key` | the package that writes the snapshots and the manifest key of its version (messages, "different versions" warning) |
 | `storage_settings`, `finding_settings`, `categories`, `report_profile` | the value types above |
 | `local_preflight` | use the engine's full preflight: the local lane (storage, incomplete snapshot, retention preview, baseline, options, clock skew) and preflight.json in the snapshot |
+| `make_compare_options(**raw) -> CompareOptionsBase` | typed compare options from tool or CLI arguments |
 | `compare_areas(ctx) -> Sequence[Area]` | the areas of one comparison, in order |
 | `compare_summary(view) -> dict` | the product keys of a side in a comparison's inputs |
 | `health_checks(ctx) -> None` | the problems one snapshot shows and the upgrade risks, through `ctx.add` |

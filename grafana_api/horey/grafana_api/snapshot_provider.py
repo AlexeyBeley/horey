@@ -30,7 +30,8 @@ from horey.grafana_api.snapshot_capture import (DATASOURCE_FIELDS, GRAFANA_NON_D
                                                 normalize_time_intervals, sanitize_datasource, server_documents, special_datasource,
                                                 summarize_plugin, summarize_results, template_documents, variable_definition)
 from horey.grafana_api.snapshot_findings import CATEGORIES, GRAFANA_FINDING_SETTINGS
-from horey.grafana_api.snapshot_health import SnapshotView, collect_health_findings
+from horey.grafana_api.snapshot_compare import CompareOptions, GrafanaComparison
+from horey.grafana_api.snapshot_health import GrafanaView, collect_health_findings
 from horey.grafana_api.snapshot_report import GRAFANA_REPORT_PROFILE
 from horey.grafana_api.snapshot_storage import GRAFANA_STORAGE_SETTINGS
 from horey.grafana_api.snapshot_windows import calculate_interval, dashboard_window, panel_window, query_parameters
@@ -38,7 +39,7 @@ from horey.grafana_api.template_variables import ResolvedVariable, TemplateVaria
 from horey.grafana_api.time_utils import CalendarSettings
 from horey.snapshot_contract import CONTRACT_VERSION
 from horey.snapshot_contract.hashing import json_sha256
-from horey.snapshot_contract.model import BudgetStop, Identity, Phase, PreflightCheck, PreflightResult, SnapshotError, SnapshotOptionsBase
+from horey.snapshot_contract.model import Area, BudgetStop, Identity, Phase, PreflightCheck, PreflightResult, SnapshotError, SnapshotOptionsBase
 from horey.snapshot_contract.paths import safe_name
 from horey.snapshot_contract.sanitize import mask_identity, mask_volatile, sanitize, sanitize_message
 from horey.snapshot_contract.timeutil import utc_now_iso
@@ -1405,9 +1406,10 @@ class GrafanaCapture:  # pylint: disable= too-many-public-methods
 
 
 
-class GrafanaSnapshotProvider:  # pylint: disable= too-many-public-methods
+class GrafanaSnapshotDescriptor:
     """
-    The Grafana snapshot provider of one GrafanaAPI (one configuration, one namespace).
+    The Grafana product, statically (horey.snapshot_contract's SnapshotProviderDescriptor): everything offline - compare,
+    health, list, get, delete - needs no Grafana client.
     """
 
     name = "grafana_api"
@@ -1421,6 +1423,73 @@ class GrafanaSnapshotProvider:  # pylint: disable= too-many-public-methods
     report_profile = GRAFANA_REPORT_PROFILE
     # Grafana keeps its pre-refactor create order: the baseline check first, the incomplete snapshot check under the lock.
     local_preflight = False
+
+    @staticmethod
+    def make_compare_options(**raw: Any) -> CompareOptions:
+        """
+        CompareOptions from arguments (unknown keys ignored).
+
+        :param raw:
+        :return:
+        """
+
+        names = {field.name for field in dataclasses.fields(CompareOptions)}
+        return CompareOptions(**{key: value for key, value in raw.items() if key in names})
+
+    @staticmethod
+    def compare_areas(ctx: Any) -> list[Area]:
+        """
+        The Grafana areas of one comparison.
+
+        :param ctx:
+        :return:
+        """
+
+        return GrafanaComparison(ctx).areas()
+
+    @staticmethod
+    def compare_summary(view: Any) -> dict[str, Any]:
+        """
+        The Grafana version and edition of a side of a comparison.
+
+        :param view:
+        :return:
+        """
+
+        grafana = view.manifest.get("grafana") or {}
+        return {"grafana_version": grafana.get("version"), "edition": grafana.get("edition")}
+
+    @staticmethod
+    def health_checks(ctx: Any) -> None:
+        """
+        The Grafana health check of one snapshot.
+
+        :param ctx:
+        :return:
+        """
+
+        for finding in collect_health_findings(GrafanaView(ctx.view), ctx.target_version):
+            ctx.add(finding)
+
+    @staticmethod
+    def version_of(manifest: dict[str, Any]) -> tuple[int, int, int] | None:
+        """
+        The Grafana version a snapshot was taken of.
+
+        :param manifest:
+        :return:
+        """
+
+        return parse_version((manifest.get("grafana") or {}).get("version"))
+
+
+GRAFANA_DESCRIPTOR = GrafanaSnapshotDescriptor()
+
+
+class GrafanaSnapshotProvider(GrafanaSnapshotDescriptor):  # pylint: disable= too-many-public-methods
+    """
+    The Grafana snapshot provider of one GrafanaAPI (one configuration, one namespace): the live hooks.
+    """
 
     def __init__(self, grafana_api: GrafanaAPI, configuration_name: str | None = None) -> None:
         """
@@ -1648,26 +1717,3 @@ class GrafanaSnapshotProvider:  # pylint: disable= too-many-public-methods
             raise GrafanaPreflightProblem(f"The identity of {configuration} is not allowed to {', '.join(missing)} (403). Grant Viewer on the folders "
                                  f"(or org-wide), data source query permission and alerting read.{hint}")
         return permissions, warnings
-
-    @staticmethod
-    def health_checks(ctx: Any) -> None:
-        """
-        The Grafana health check of one snapshot.
-
-        :param ctx:
-        :return:
-        """
-
-        for finding in collect_health_findings(SnapshotView(ctx.view.storage, ctx.view.id, ctx.view.manifest), ctx.target_version):
-            ctx.add(finding)
-
-    @staticmethod
-    def version_of(manifest: dict[str, Any]) -> tuple[int, int, int] | None:
-        """
-        The Grafana version a snapshot was taken of.
-
-        :param manifest:
-        :return:
-        """
-
-        return parse_version((manifest.get("grafana") or {}).get("version"))

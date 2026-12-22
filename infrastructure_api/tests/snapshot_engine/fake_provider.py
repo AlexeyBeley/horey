@@ -10,7 +10,7 @@ import threading
 from typing import Any
 
 from horey.snapshot_contract import CONTRACT_VERSION
-from horey.snapshot_contract.model import (BudgetStop, FindingCategory, FindingSettings, Identity, Phase, PreflightCheck, PreflightResult, ReportProfile,
+from horey.snapshot_contract.model import (Area, BudgetStop, CompareOptionsBase, FindingCategory, FindingSettings, Identity, Phase, PreflightCheck, PreflightResult, ReportProfile,
                                            SnapshotOptionsBase, StorageSettings)
 from horey.snapshot_contract.paths import safe_name
 
@@ -238,9 +238,24 @@ class FakeProvider:  # pylint: disable= too-many-public-methods
                 ctx.add(ctx.new_finding("item_bad", {"item": document["name"]}, after=document["value"]))
 
     @staticmethod
-    def compare_areas(ctx: Any) -> list[Any]:
+    def make_compare_options(**raw: Any) -> CompareOptionsBase:
+        names = {field.name for field in dataclasses.fields(CompareOptionsBase)}
+        return CompareOptionsBase(**{key: value for key, value in raw.items() if key in names})
+
+    @staticmethod
+    def compare_areas(ctx: Any) -> list[Area]:
         del ctx
-        return []
+
+        def compare_items(run: Any) -> None:
+            for name in sorted(set(run.before.files("items")) | set(run.after.files("items"))):
+                path = f"items/{name}"
+                before, after = run.before.read(path, {}), run.after.read(path, {})
+                if before.get("value") != after.get("value") and run.both_have(path):
+                    run.add(run.new_finding("item_changed", {"item": before.get("name") or after.get("name")}, before=before.get("value"),
+                                            after=after.get("value"), message=run.mask("value changed at 2026-12-20T02:00:00Z"),
+                                            evidence=run.evidence(path, path, "/value"), path=f"items/{name}"))
+
+        return [Area("items", compare_items)]
 
     @staticmethod
     def compare_summary(view: Any) -> dict[str, Any]:

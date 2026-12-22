@@ -1,19 +1,23 @@
 """
-The single-snapshot health check: the problems that exist now (unhealthy data sources, panels with errors or no data,
-invalid variables, missing data sources and plugins, failing alert rules, missing contact points) and the upgrade risks
-(Angular or deprecated plugins, panel types Grafana migrates, unsigned plugins, old dashboard schemas, plugins that do
-not support the target version). Findings use the comparison's finding model, classification current_state.
+The Grafana health check of one snapshot: the problems that exist now (unhealthy data sources, panels with errors or no
+data, invalid variables, missing data sources and plugins, failing alert rules, missing contact points) and the upgrade
+risks (Angular or deprecated plugins, panel types Grafana migrates, unsigned plugins, old dashboard schemas, plugins
+that do not support the target version). Findings use the contract's finding model, classification current_state.
+
+GrafanaView holds the Grafana lookups over a snapshot view (horey.snapshot_contract's SnapshotView) the health check
+and the comparison share. The engine groups and orders the findings (health_check and health_check_files are TEMP
+wrappers until the refactor's step C2).
 """
 
 import functools
-import re
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from horey.grafana_api.snapshot_capture import special_datasource
 from horey.grafana_api.snapshot_findings import Finding, finalize_findings, new_finding
-from horey.grafana_api.snapshot_fingerprint import mask_volatile
-from horey.grafana_api.snapshot_storage import SnapshotStorage, safe_name
+from horey.snapshot_contract.paths import safe_name
+from horey.snapshot_contract.sanitize import mask_volatile
+from horey.snapshot_contract.versions import VERSION_REGEX, version_satisfies  # pylint: disable= unused-import
 
 # Panel types Grafana replaces when the dashboard loads.
 AUTO_MIGRATED_PANEL_TYPES = {"graph": "timeseries", "table-old": "table", "singlestat": "stat", "grafana-singlestat-panel": "stat",
@@ -21,18 +25,18 @@ AUTO_MIGRATED_PANEL_TYPES = {"graph": "timeseries", "table-old": "table", "singl
 # Dashboards below this schemaVersion (Grafana 9) are reported as old.
 OLD_SCHEMA_VERSION = 36
 UNSIGNED_SIGNATURES = ("unsigned", "invalid", "modified")
-VERSION_REGEX = re.compile(r"^(\d+|x|\*)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?")
 
 
-class SnapshotView:
+class GrafanaView:
     """
-    Read access to one snapshot's files, with the lookups the health check and the comparison share.
+    The Grafana lookups over a snapshot view (anything with id, manifest, read and files): data sources, plugins,
+    folders, dashboards, panels, variables, finding locations, panel links and next step fields.
     """
 
-    def __init__(self, storage: SnapshotStorage, snapshot_id: str, manifest: dict[str, Any] | None = None) -> None:
-        self.storage = storage
-        self.id = snapshot_id
-        self.manifest = manifest if manifest is not None else storage.load_manifest(snapshot_id)
+    def __init__(self, view: Any) -> None:
+        self.view = view
+        self.id = view.id
+        self.manifest = view.manifest
         self.server_url = str(self.manifest.get("server_url") or "")
 
     def read(self, relative_path: str, default: Any = None) -> Any:
@@ -44,11 +48,17 @@ class SnapshotView:
         :return:
         """
 
-        try:
-            value = self.storage.read_json(self.id, relative_path, default)
-        except ValueError:
-            return default
-        return default if value is None else value
+        return self.view.read(relative_path, default)
+
+    def files(self, relative_dir: str) -> list[str]:
+        """
+        The file names of a directory.
+
+        :param relative_dir:
+        :return:
+        """
+
+        return self.view.files(relative_dir)
 
     @functools.cached_property
     def datasources(self) -> dict[str, dict[str, Any]]:
@@ -99,16 +109,6 @@ class SnapshotView:
         """
 
         return f"dashboards/{safe_name(dashboard_uid)}"
-
-    def files(self, relative_dir: str) -> list[str]:
-        """
-        The file names of a directory.
-
-        :param relative_dir:
-        :return:
-        """
-
-        return self.storage.list_files(self.id, relative_dir)
 
     def panels(self, dashboard_uid: str) -> dict[str, dict[str, Any]]:
         """
@@ -205,70 +205,56 @@ class SnapshotView:
                 "anchor": self.manifest.get("anchor")}
 
 
-def _version_tuple(text: str) -> tuple[int, int, int] | None:
+class _StorageView:
     """
-    A version with x / * wildcards as -1.
-
-    :param text:
-    :return:
+    A snapshot view over a storage object (read_json, list_files, load_manifest).
     """
 
-    match = VERSION_REGEX.match(text.strip().lstrip("v"))
-    if match is None:
-        return None
-    return tuple(-1 if part in (None, "x", "*") else int(part) for part in match.groups())  # type: ignore[return-value]
+    def __init__(self, storage: Any, snapshot_id: str, manifest: dict[str, Any] | None = None) -> None:
+        self.storage = storage
+        self.id = snapshot_id
+        self.manifest = manifest if manifest is not None else storage.load_manifest(snapshot_id)
+
+    def read(self, relative_path: str, default: Any = None) -> Any:
+        """
+        A file of the snapshot, default when missing or unreadable.
+
+        :param relative_path:
+        :param default:
+        :return:
+        """
+
+        try:
+            value = self.storage.read_json(self.id, relative_path, default)
+        except ValueError:
+            return default
+        return default if value is None else value
+
+    def files(self, relative_dir: str) -> list[str]:
+        """
+        The file names of a directory.
+
+        :param relative_dir:
+        :return:
+        """
+
+        return self.storage.list_files(self.id, relative_dir)
 
 
-def _comparator_ok(comparator: str, version: tuple[int, int, int]) -> bool | None:
+class SnapshotView(GrafanaView):
     """
-    One semver comparator: >=, <=, >, <, =, ^, ~ or a bare (wildcard) version.
-
-    :param comparator:
-    :param version:
-    :return: None when it does not parse
-    """
-
-    match = re.match(r"^(>=|<=|>|<|=|\^|~)?\s*(.+)$", comparator.strip())
-    bound = _version_tuple(match.group(2)) if match else None
-    if match is None or bound is None:
-        return None
-    operator = match.group(1) or "="
-    floor = tuple(max(part, 0) for part in bound)
-    if operator == "^":
-        upper = (floor[0] + 1, 0, 0) if floor[0] > 0 else (0, floor[1] + 1, 0)
-        return floor <= version < upper
-    if operator == "~":
-        return floor <= version < (floor[0], floor[1] + 1, 0)
-    if operator == "=" and -1 in bound:
-        return all(part in (-1, actual) for part, actual in zip(bound, version))
-    return {">=": version >= floor, "<=": version <= floor, ">": version > floor, "<": version < floor, "=": version == floor}[operator]
-
-
-def version_satisfies(version: str, requirement: str) -> bool | None:
-    """
-    Whether a Grafana version meets a plugin's grafanaDependency, e.g. ">=10.4.0", ">=10.0.0 <12.0.0", "^11.0.0".
-
-    :param version:
-    :param requirement:
-    :return: None when either does not parse
+    The Grafana lookups of a snapshot of a storage (the signature before the refactor).
     """
 
-    actual = _version_tuple(version)
-    if actual is None or -1 in actual:
-        return None
-    any_result = None
-    for alternative in requirement.split("||"):
-        results = [_comparator_ok(comparator, actual) for comparator in re.findall(r"(?:>=|<=|>|<|=|\^|~)?\s*[\dx*.]+", alternative)]
-        if not results or None in results:
-            continue
-        any_result = bool(any_result) or all(results)
-    return any_result
+    def __init__(self, storage: Any, snapshot_id: str, manifest: dict[str, Any] | None = None) -> None:
+        super().__init__(_StorageView(storage, snapshot_id, manifest))
+        self.storage = storage
 
 
-def health_check(storage: SnapshotStorage, snapshot_id: str, target_version: str | None = None) -> list[Finding]:
+def health_check(storage: Any, snapshot_id: str, target_version: str | None = None) -> list[Finding]:
     """
-    The problems a snapshot shows by itself, and the upgrade risks; target_version adds the plugins that do not
-    support it. Identical problems are grouped.
+    The problems a snapshot shows by itself, and the upgrade risks; target_version adds the plugins that do not support
+    it. Identical problems are grouped.
 
     :param storage:
     :param snapshot_id:
@@ -279,9 +265,9 @@ def health_check(storage: SnapshotStorage, snapshot_id: str, target_version: str
     return health_check_files(storage, snapshot_id, None, target_version)
 
 
-def health_check_files(storage: SnapshotStorage, snapshot_id: str, manifest: dict[str, Any] | None, target_version: str | None = None) -> list[Finding]:
+def health_check_files(storage: Any, snapshot_id: str, manifest: dict[str, Any] | None, target_version: str | None = None) -> list[Finding]:
     """
-    health_check with the manifest already in memory (while the snapshot is finalized).
+    health_check with the manifest already in memory.
 
     :param storage:
     :param snapshot_id:
@@ -293,7 +279,7 @@ def health_check_files(storage: SnapshotStorage, snapshot_id: str, manifest: dic
     return finalize_findings(collect_health_findings(SnapshotView(storage, snapshot_id, manifest), target_version))
 
 
-def collect_health_findings(view: SnapshotView, target_version: str | None = None) -> list[Finding]:
+def collect_health_findings(view: GrafanaView, target_version: str | None = None) -> list[Finding]:
     """
     Every health finding of a snapshot, not grouped yet.
 
@@ -313,7 +299,7 @@ def collect_health_findings(view: SnapshotView, target_version: str | None = Non
     return findings
 
 
-def _server_findings(view: SnapshotView) -> list[Finding]:
+def _server_findings(view: GrafanaView) -> list[Finding]:
     """
     An incomplete snapshot, an unhealthy database.
 
@@ -337,7 +323,7 @@ def _server_findings(view: SnapshotView) -> list[Finding]:
     return findings
 
 
-def _datasource_findings(view: SnapshotView) -> list[Finding]:
+def _datasource_findings(view: GrafanaView) -> list[Finding]:
     """
     Unhealthy data sources and health checks that could not run.
 
@@ -360,7 +346,7 @@ def _datasource_findings(view: SnapshotView) -> list[Finding]:
     return findings
 
 
-def _dashboard_findings(view: SnapshotView, uid: str, entry: dict[str, Any]) -> list[Finding]:
+def _dashboard_findings(view: GrafanaView, uid: str, entry: dict[str, Any]) -> list[Finding]:
     """
     One dashboard: capture errors, panels (missing data sources and plugins, migrations, Angular plugins), data
     (capture and query errors, no data), variables, an old schema.
@@ -401,7 +387,7 @@ def _dashboard_findings(view: SnapshotView, uid: str, entry: dict[str, Any]) -> 
     return findings
 
 
-def _panel_findings(view: SnapshotView, uid: str, key: str, panel: dict[str, Any]) -> list[Finding]:
+def _panel_findings(view: GrafanaView, uid: str, key: str, panel: dict[str, Any]) -> list[Finding]:
     """
     A panel's definition: missing data sources and plugins, panel types Grafana migrates, Angular or deprecated plugins.
 
@@ -440,7 +426,7 @@ def _panel_findings(view: SnapshotView, uid: str, key: str, panel: dict[str, Any
     return findings
 
 
-def _data_findings(view: SnapshotView, uid: str, key: str, data: dict[str, Any]) -> list[Finding]:
+def _data_findings(view: GrafanaView, uid: str, key: str, data: dict[str, Any]) -> list[Finding]:
     """
     A panel's data: capture errors, query errors, no data on every refId.
 
@@ -495,7 +481,7 @@ def _ref_datasource(data: dict[str, Any], ref_id: str) -> dict[str, Any]:
     return {}
 
 
-def _library_panel_findings(view: SnapshotView) -> list[Finding]:
+def _library_panel_findings(view: GrafanaView) -> list[Finding]:
     """
     Library panels that failed to load.
 
@@ -512,7 +498,7 @@ def _library_panel_findings(view: SnapshotView) -> list[Finding]:
     return findings
 
 
-def _alerting_findings(view: SnapshotView) -> list[Finding]:
+def _alerting_findings(view: GrafanaView) -> list[Finding]:
     """
     Rules in Error or NoData, failing evaluations, contact points referenced but missing, alerting capture errors.
 
@@ -549,7 +535,7 @@ def _alerting_findings(view: SnapshotView) -> list[Finding]:
     return findings
 
 
-def _contact_point_reference_findings(view: SnapshotView, rules: dict[str, dict[str, Any]]) -> list[Finding]:
+def _contact_point_reference_findings(view: GrafanaView, rules: dict[str, dict[str, Any]]) -> list[Finding]:
     """
     Contact points that rules or notification policies reference but that do not exist.
 
@@ -581,7 +567,7 @@ def _contact_point_reference_findings(view: SnapshotView, rules: dict[str, dict[
             for receiver, referrer in references if receiver not in titles]
 
 
-def _plugin_findings(view: SnapshotView, target_version: str | None) -> list[Finding]:
+def _plugin_findings(view: GrafanaView, target_version: str | None) -> list[Finding]:
     """
     Unused Angular / deprecated plugins, data sources of such plugins, unsigned plugins, plugins that do not support
     target_version.

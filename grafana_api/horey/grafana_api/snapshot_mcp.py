@@ -14,6 +14,7 @@ from horey.grafana_api.snapshot_compare import CompareOptions, Comparison, Snaps
 from horey.grafana_api.snapshot_findings import CLASSIFICATIONS, Finding, filter_findings
 from horey.grafana_api.snapshot_health import health_check
 from horey.grafana_api.snapshot_storage import COMPARISON_ID_REGEX, SnapshotNotFoundError, SnapshotStorage, check_relative_path
+from horey.infrastructure_api.snapshot_engine.operations import EVIDENCE_CHARACTERS, finding_evidence  # pylint: disable= unused-import
 from horey.snapshot_contract.output import OUTPUT_MARGIN, fit_dict, output_size, redact_output
 from horey.snapshot_contract.output import page as output_page
 
@@ -24,7 +25,6 @@ ApiFactory = Callable[[str | None], GrafanaAPI]
 # The MCP calls' timeout per Grafana request (the library and CLI default is 60 s).
 MCP_REQUEST_TIMEOUT_SECONDS = 30
 DEFAULT_CLASSIFICATIONS = [classification for classification in CLASSIFICATIONS if classification not in ("pre_existing", "improvement")]
-EVIDENCE_CHARACTERS = 4000
 MAX_OCCURRENCES_IN_FINDING = 50
 
 
@@ -77,30 +77,6 @@ def snapshot_output(snapshot: Snapshot, storage: SnapshotStorage, configuration_
                                  [f"grafana_api_snapshot_health(snapshot_id={snapshot.id!r})",
                                   f"after the upgrade: grafana_api_snapshot_create(label='after-upgrade', baseline_snapshot_id={snapshot.id!r})"])
     return redact_output(fit_dict(summary, ["first_errors", "deleted_by_retention", "warnings"]))
-
-
-def finding_evidence(storage: SnapshotStorage, finding: dict[str, Any]) -> list[dict[str, Any]]:
-    """
-    The evidence fragments of a finding: each file's JSON pointer target, cut to EVIDENCE_CHARACTERS.
-
-    :param storage:
-    :param finding: to_full
-    :return:
-    """
-
-    fragments = []
-    for item in finding.get("evidence") or []:
-        fragment: Any = None
-        try:
-            value: Any = storage.read_json(item["snapshot_id"], item["path"], None)
-            for part in [part for part in str(item.get("pointer") or "").split("/") if part]:
-                value = value[int(part)] if isinstance(value, list) else (value or {}).get(part.replace("~1", "/").replace("~0", "~"))
-            fragment = value
-        except (SnapshotNotFoundError, ValueError, KeyError, IndexError, TypeError, OSError) as error_inst:
-            fragment = f"not readable: {type(error_inst).__name__}"
-        text = json.dumps(fragment, default=str, sort_keys=True, ensure_ascii=False)
-        fragments.append({**item, "fragment": json.loads(text) if len(text) <= EVIDENCE_CHARACTERS else truncate(text, EVIDENCE_CHARACTERS)})
-    return fragments
 
 
 def register_snapshot_tools(registry: "MCPToolsRegistry", grafana_api: ApiFactory) -> None:  # pylint: disable= too-many-statements, too-many-locals

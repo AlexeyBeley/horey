@@ -452,3 +452,48 @@ class SnapshotOptionsBase:  # pylint: disable= too-many-instance-attributes
 
         names = {field.name for field in dataclasses.fields(cls)}
         return cls(**{key: value for key, value in (values or {}).items() if key in names})
+
+
+@dataclasses.dataclass
+class CompareOptionsBase:  # pylint: disable= too-many-instance-attributes
+    """
+    How two snapshots are compared; a product's compare options extend them. ignore_paths are glob patterns over the
+    finding paths; suppressions are finding ids; severity_overrides set a category's severity. A subclass lists its
+    numbers in NON_NEGATIVE_NUMBERS.
+    """
+
+    NON_NEGATIVE_NUMBERS: ClassVar[tuple[str, ...]] = ("tolerance_relative", "tolerance_absolute")
+
+    tolerance_relative: float = 1e-9
+    tolerance_absolute: float = 1e-9
+    mask: bool = True
+    mask_patterns: list[str] = dataclasses.field(default_factory=list)
+    ignore_paths: list[str] = dataclasses.field(default_factory=list)
+    suppressions: list[str] = dataclasses.field(default_factory=list)
+    severity_overrides: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def validate(self, category_ids: Any = None) -> None:
+        """
+        Raise ValueError on an invalid option.
+
+        :param category_ids: the provider's categories, for severity_overrides; None - not checked
+        :return:
+        """
+
+        for name in self.NON_NEGATIVE_NUMBERS:
+            value = getattr(self, name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{name} must be a number >= 0, got {value!r}")
+        unknown = {category: severity for category, severity in self.severity_overrides.items()
+                   if (category_ids is not None and category not in category_ids) or severity not in SEVERITIES}
+        if unknown:
+            raise ValueError(f"Invalid severity_overrides {unknown}: categories of the table, severities {SEVERITIES}")
+
+    def to_dict(self) -> dict[str, Any]:
+        """
+        The options as a JSON dict.
+
+        :return:
+        """
+
+        return dataclasses.asdict(self)

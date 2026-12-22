@@ -357,6 +357,14 @@ class SnapshotProviderDescriptor(Protocol):
     report_profile: ReportProfile
     local_preflight: bool
 
+    def make_compare_options(self, **raw: Any) -> Any:
+        """
+        Typed compare options (a CompareOptionsBase) from tool or CLI arguments (unknown keys ignored).
+
+        :param raw:
+        :return:
+        """
+
     def compare_areas(self, ctx: CompareContext) -> Sequence[Area]:
         """
         The areas of one comparison, in order.

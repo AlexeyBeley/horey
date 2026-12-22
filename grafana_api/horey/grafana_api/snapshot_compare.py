@@ -1,29 +1,29 @@
 """
-Comparison of two snapshots, normally the baseline taken before an upgrade and a replay taken after it: prioritized
-findings classified as regression, improvement, expected upgrade change, pre-existing problem, environment change or
-unknown, and a verdict (PASS, WARN, FAIL). Items are matched by stable keys (uids, panel ids, refIds, variable names),
-one dashboard at a time.
+The Grafana comparison areas: two snapshots (normally the baseline taken before an upgrade and a replay taken after it)
+compared item by item - server, plugins, data sources, folders, library panels, dashboards (panels, variables, data,
+live check) and alerting - with the Grafana classification rules (edited dashboards, tool changes, retention rollups,
+late data, other windows). Items are matched by stable keys (uids, panel ids, refIds, variable names), one dashboard at
+a time. The engine (horey.infrastructure_api.snapshot_engine.compare) checks the inputs, groups, judges and writes.
 
-Files: <root>/comparisons/<before id>__<after id>/findings.json (every finding, full), summary.json (verdict, counts,
-headlines, the top findings, the inputs, warnings) and report.md.
+SnapshotComparator, check_format and the re-exported names are TEMP until the refactor's step C2.
 """
 # pylint: disable= too-many-lines
 
 import dataclasses
-import fnmatch
 import json
 import math
-from typing import Any
+from typing import Any, ClassVar
 
 from horey.h_logger import get_logger
 
-from horey.grafana_api.snapshot import FORMAT_VERSION, STATUS_COMPLETE
-from horey.grafana_api.snapshot_findings import (CATEGORIES, DATA_CATEGORIES, GRAFANA_FINDING_SETTINGS, PROBLEM_CLASSIFICATIONS, SEVERITIES, Finding,
-                                                 count_findings, downgrade, finalize_findings, new_finding, verdict)
-from horey.grafana_api.snapshot_fingerprint import canonical_json, mask_volatile, series_key
-from horey.grafana_api.snapshot_health import AUTO_MIGRATED_PANEL_TYPES, SnapshotView
-from horey.grafana_api.snapshot_report import comparison_report, headlines
-from horey.grafana_api.snapshot_storage import SnapshotStorage, dumps, safe_name
+from horey.grafana_api.snapshot_findings import CATEGORIES, DATA_CATEGORIES, PROBLEM_CLASSIFICATIONS, Finding, downgrade, new_finding
+from horey.grafana_api.snapshot_fingerprint import canonical_json, series_key
+from horey.grafana_api.snapshot_health import AUTO_MIGRATED_PANEL_TYPES, GrafanaView
+from horey.grafana_api.snapshot_storage import SnapshotStorage, safe_name
+from horey.infrastructure_api.snapshot_engine import compare as engine_compare
+from horey.infrastructure_api.snapshot_engine.compare import MAX_TOP_FINDINGS, Comparison, SnapshotFormatError  # pylint: disable= unused-import
+from horey.snapshot_contract.diff import MAX_DIFF_CHANGES, changes_message, json_diff, values_equal  # pylint: disable= unused-import
+from horey.snapshot_contract.model import Area, CompareOptionsBase
 from horey.snapshot_contract.timeutil import iso_to_milliseconds as to_milliseconds
 
 logger = get_logger()
@@ -37,156 +37,31 @@ RETENTION_ROLLUPS: dict[str, tuple[tuple[float, float, int], ...]] = {
 DASHBOARD_MODEL_IGNORED = ("panels", "templating", "id", "version", "iteration", "schemaVersion")
 RETENTION_CATEGORIES = ("values_changed", "row_count_changed", "tiny_numeric_differences")
 STATS_KEYS = ("count", "null_count", "non_finite_count", "min", "max", "sum", "avg", "first", "last")
-MAX_DIFF_CHANGES = 200
-MAX_TOP_FINDINGS = 20
-
-
-class SnapshotFormatError(ValueError):
-    """
-    A snapshot of an incompatible format version.
-    """
 
 
 @dataclasses.dataclass
-class CompareOptions:  # pylint: disable= too-many-instance-attributes
+class CompareOptions(CompareOptionsBase):  # pylint: disable= too-many-instance-attributes
     """
-    How two snapshots are compared. ignore_paths are glob patterns over the finding paths, e.g.
-    "dashboards/*/panels/*/options.legend.*" or "datasources/*/jsonData.timeInterval"; suppressions are finding ids.
+    How two Grafana snapshots are compared (the generic options are CompareOptionsBase's). ignore_paths are glob patterns
+    over the finding paths, e.g. "dashboards/*/panels/*/options.legend.*" or "datasources/*/jsonData.timeInterval";
+    suppressions are finding ids.
     """
 
-    tolerance_relative: float = 1e-9
-    tolerance_absolute: float = 1e-9
-    mask: bool = True
-    mask_patterns: list[str] = dataclasses.field(default_factory=list)
-    ignore_paths: list[str] = dataclasses.field(default_factory=list)
-    suppressions: list[str] = dataclasses.field(default_factory=list)
-    severity_overrides: dict[str, str] = dataclasses.field(default_factory=dict)
+    NON_NEGATIVE_NUMBERS: ClassVar[tuple[str, ...]] = ("tolerance_relative", "tolerance_absolute", "late_data_minutes", "duration_factor", "duration_min_ms")
     intended_edition_change: bool = False
     late_data_minutes: float = 30
     duration_factor: float = 3
     duration_min_ms: int = 2000
 
-    def validate(self) -> None:
+    def validate(self, category_ids: Any = None) -> None:
         """
         Raise ValueError on an invalid option.
 
+        :param category_ids: default: the Grafana categories
         :return:
         """
 
-        for name in ("tolerance_relative", "tolerance_absolute", "late_data_minutes", "duration_factor", "duration_min_ms"):
-            value = getattr(self, name)
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
-                raise ValueError(f"{name} must be a number >= 0, got {value!r}")
-        unknown = {category: severity for category, severity in self.severity_overrides.items() if category not in CATEGORIES or severity not in SEVERITIES}
-        if unknown:
-            raise ValueError(f"Invalid severity_overrides {unknown}: categories of the table, severities {SEVERITIES}")
-
-    def to_dict(self) -> dict[str, Any]:
-        """
-        The options as a JSON dict.
-
-        :return:
-        """
-
-        return dataclasses.asdict(self)
-
-
-@dataclasses.dataclass
-class Comparison:  # pylint: disable= too-many-instance-attributes
-    """
-    The result of a comparison.
-    """
-
-    id: str
-    verdict: str
-    findings: list[Finding]
-    summary: dict[str, Any]
-    paths: dict[str, str]
-    warnings: list[str]
-    partial: bool
-
-
-def check_format(manifest: dict[str, Any]) -> None:
-    """
-    Refuse a snapshot of another major format version; earlier minor versions are supported.
-
-    :param manifest:
-    :return:
-    """
-
-    version = str(manifest.get("format_version") or "0.0.0")
-    major = FORMAT_VERSION.split(".", maxsplit=1)[0]
-    if version.split(".", maxsplit=1)[0] != major:
-        raise SnapshotFormatError(f"Snapshot {manifest.get('snapshot_id')} has format version {version}, this horey.grafana_api reads "
-                                  f"{major}.x: take the snapshots again with the same horey.grafana_api version")
-
-
-def values_equal(before: Any, after: Any) -> bool:
-    """
-    JSON leaves: numbers numerically (1 == 1.0), booleans strictly, the rest by value.
-
-    :param before:
-    :param after:
-    :return:
-    """
-
-    if isinstance(before, bool) or isinstance(after, bool):
-        return isinstance(before, bool) and isinstance(after, bool) and before == after
-    if isinstance(before, (int, float)) and isinstance(after, (int, float)):
-        return before == after
-    return type(before) is type(after) and before == after
-
-
-def json_diff(before: Any, after: Any, path: str = "", changes: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """
-    The changed leaves of two JSON values: dict keys by name, lists by position.
-
-    :param before:
-    :param after:
-    :param path: dotted path of the values, lists as [index]
-    :param changes: appended to
-    :return: [{"path", "before", "after", "change": "added", "removed" or "changed"}], at most MAX_DIFF_CHANGES
-    """
-
-    changes = [] if changes is None else changes
-    if len(changes) >= MAX_DIFF_CHANGES:
-        return changes
-    if isinstance(before, dict) and isinstance(after, dict):
-        for key in sorted(set(before) | set(after), key=str):
-            child = f"{path}.{key}" if path else str(key)
-            if key not in before:
-                changes.append({"path": child, "before": None, "after": after[key], "change": "added"})
-            elif key not in after:
-                changes.append({"path": child, "before": before[key], "after": None, "change": "removed"})
-            else:
-                json_diff(before[key], after[key], child, changes)
-        return changes
-    if isinstance(before, list) and isinstance(after, list):
-        for index in range(max(len(before), len(after))):
-            child = f"{path}[{index}]"
-            if index >= len(before):
-                changes.append({"path": child, "before": None, "after": after[index], "change": "added"})
-            elif index >= len(after):
-                changes.append({"path": child, "before": before[index], "after": None, "change": "removed"})
-            else:
-                json_diff(before[index], after[index], child, changes)
-        return changes
-    if not values_equal(before, after):
-        changes.append({"path": path or "$", "before": before, "after": after, "change": "changed"})
-    return changes[:MAX_DIFF_CHANGES]
-
-
-def changes_message(changes: list[dict[str, Any]], limit: int = 5) -> str:
-    """
-    The changed paths, shortened to three levels: equal changes give equal messages (grouping).
-
-    :param changes:
-    :param limit:
-    :return:
-    """
-
-    paths = sorted({".".join(str(change["path"]).split(".")[:3]) for change in changes})
-    return ", ".join(paths[:limit]) + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
+        super().validate(tuple(CATEGORIES) if category_ids is None else category_ids)
 
 
 @dataclasses.dataclass
@@ -205,65 +80,17 @@ class _PanelPair:  # pylint: disable= too-many-instance-attributes
     findings: list[Finding] = dataclasses.field(default_factory=list)
 
 
-class SnapshotComparator:
+class GrafanaComparison:  # pylint: disable= too-many-instance-attributes, too-many-public-methods
     """
-    Compares two snapshots of a storage.
-    """
-
-    def __init__(self, storage: SnapshotStorage | None = None) -> None:
-        self.storage = storage or SnapshotStorage()
-
-    def compare(self, before_id: str, after_id: str, options: CompareOptions | None = None) -> Comparison:
-        """
-        Compare two snapshots and write the comparison files (overwriting an earlier comparison of the pair). The same
-        pair compared again gives the same findings with the same ids.
-
-        :param before_id: normally the baseline
-        :param after_id: normally a replay of it (baseline_id=before_id)
-        :param options:
-        :return:
-        """
-
-        options = options or CompareOptions()
-        options.validate()
-        before = self.storage.load_manifest(before_id, "before snapshot")
-        after = self.storage.load_manifest(after_id, "after snapshot")
-        for manifest in (before, after):
-            check_format(manifest)
-        run = _ComparisonRun(self.storage, before, after, options)
-        comparison = run.execute()
-        logger.info(f"Compared {before_id} with {after_id}: {comparison.verdict}, {len(comparison.findings)} findings")
-        return comparison
-
-    def load(self, comparison_id: str) -> Comparison:
-        """
-        A stored comparison.
-
-        :param comparison_id: <before id>__<after id>
-        :return:
-        """
-
-        summary = json.loads(self.storage.read_comparison_file(comparison_id, "summary.json"))
-        findings = [Finding.from_dict(item, GRAFANA_FINDING_SETTINGS) for item in json.loads(self.storage.read_comparison_file(comparison_id, "findings.json")).get("findings") or []]
-        path = self.storage.comparison_path(comparison_id)
-        return Comparison(comparison_id, summary["verdict"], findings, summary, {name: str(path / name) for name in ("findings.json", "summary.json", "report.md")},
-                          summary.get("warnings") or [], bool(summary.get("partial")))
-
-
-class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many-public-methods
-    """
-    One comparison.
+    The Grafana areas of one comparison over the engine's compare context (horey.snapshot_contract's CompareContext).
     """
 
-    def __init__(self, storage: SnapshotStorage, before: dict[str, Any], after: dict[str, Any], options: CompareOptions) -> None:
-        self.storage = storage
-        self.options = options
-        self.before = SnapshotView(storage, before["snapshot_id"], before)
-        self.after = SnapshotView(storage, after["snapshot_id"], after)
-        self.findings: list[Finding] = []
-        self.warnings: list[str] = []
-        self.partial = False
-        self.baseline_matches = after.get("baseline_snapshot_id") == before.get("snapshot_id")
+    def __init__(self, ctx: Any) -> None:
+        self.ctx = ctx
+        self.options: CompareOptions = ctx.options
+        self.before = GrafanaView(ctx.before)
+        self.after = GrafanaView(ctx.after)
+        before, after = ctx.before.manifest, ctx.after.manifest
         self.horey_versions = (str(before.get("horey_grafana_api_version")), str(after.get("horey_grafana_api_version")))
         self.changed_datasources: set[str] = set()
         self.changed_plugins: set[str] = set()
@@ -271,168 +98,31 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         self.before_captured = to_milliseconds(before.get("created"))
         self.after_captured = to_milliseconds(after.get("created"))
 
-    def both_have(self, relative_path: str) -> bool:
+    def areas(self) -> list[Area]:
         """
-        Whether both snapshots captured a file without a capture error: what an incomplete snapshot did not capture
-        is not compared.
-
-        :param relative_path:
-        :return:
-        """
-
-        documents = [view.read(relative_path) for view in (self.before, self.after)]
-        return all(isinstance(document, dict) and not document.get("capture_error") for document in documents)
-
-    def mask(self, text: Any) -> str:
-        """
-        A text as compared: volatile values masked (unless masking is off).
-
-        :param text:
-        :return:
-        """
-
-        return mask_volatile(text, self.options.mask_patterns) if self.options.mask else str(text or "")
-
-    def add(self, finding: Finding) -> Finding:
-        """
-        Keep a finding.
-
-        :param finding:
-        :return:
-        """
-
-        self.findings.append(finding)
-        return finding
-
-    # The run.
-
-    def execute(self) -> Comparison:
-        """
-        Check the inputs, compare every area, apply ignore rules, suppressions and severity overrides, group, write.
+        The areas, in order; plugin versions last (they depend on the other findings).
 
         :return:
         """
 
-        self.check_inputs()
-        self.compare_server()
-        self.compare_plugins()
-        self.compare_datasources()
-        self.compare_folders()
-        self.compare_library_panels()
+        return [Area(name, lambda ctx, method=method: method()) for name, method in (
+            ("server", self.compare_server), ("plugins", self.compare_plugins), ("datasources", self.compare_datasources),
+            ("folders", self.compare_folders), ("library_panels", self.compare_library_panels), ("dashboards", self.compare_dashboards),
+            ("alerting", self.compare_alerting), ("plugin_versions", self.compare_plugin_versions))]
+
+    def compare_dashboards(self) -> None:
+        """
+        Every dashboard of both plans, when both snapshots listed them.
+
+        :return:
+        """
+
         listed = [(self.before.manifest.get("plan") or {}).get("dashboards"), (self.after.manifest.get("plan") or {}).get("dashboards")]
         if all(dashboards is not None for dashboards in listed):
             for uid in sorted(set(self.before.dashboards) | set(self.after.dashboards)):
                 self.compare_dashboard(uid)
         else:
-            self.warnings.append("The dashboards were not listed in one of the snapshots (it is incomplete): dashboards not compared")
-        self.compare_alerting()
-        self.compare_plugin_versions()
-        raw = [finding for finding in self.findings if not self.ignored(finding)]
-        for finding in raw:
-            if finding.category in self.options.severity_overrides:
-                finding.severity = self.options.severity_overrides[finding.category]
-        findings = finalize_findings(raw)
-        suppressed = [finding.id for finding in findings if finding.id in set(self.options.suppressions)]
-        findings = [finding for finding in findings if finding.id not in set(self.options.suppressions)]
-        return self.write(findings, suppressed)
-
-    def check_inputs(self) -> None:
-        """
-        Both complete, the same server, the after snapshot a replay of the before one, the same horey version, the
-        files unchanged.
-
-        :return:
-        """
-
-        for side, view in (("before", self.before), ("after", self.after)):
-            if view.manifest.get("status") != STATUS_COMPLETE:
-                self.partial = True
-                self.warnings.append(f"The {side} snapshot {view.id} is {view.manifest.get('status')}: the comparison is partial")
-            elif view.manifest.get("files"):
-                problems = self.storage.verify(view.id, view.manifest)
-                if problems:
-                    self.partial = True
-                    self.warnings.append(f"The {side} snapshot {view.id} has corrupted or modified files: {problems[:10]}")
-        if self.before.manifest.get("server_key") != self.after.manifest.get("server_key"):
-            self.warnings.append(f"The snapshots are of different servers: {self.before.manifest.get('server_key')} and "
-                                 f"{self.after.manifest.get('server_key')}")
-        if not self.baseline_matches:
-            self.warnings.append(f"The after snapshot is not a replay of the before one (its baseline is {self.after.manifest.get('baseline_snapshot_id')}): "
-                                 f"windows and variable values may differ, data findings are classified unknown")
-        if self.horey_versions[0] != self.horey_versions[1]:
-            self.warnings.append(f"The snapshots were taken with different horey.grafana_api versions: {self.horey_versions[0]} and {self.horey_versions[1]}")
-
-    def ignored(self, finding: Finding) -> bool:
-        """
-        Whether the user's ignore paths drop a finding; a definition finding loses only its ignored changes.
-
-        :param finding:
-        :return:
-        """
-
-        patterns = self.options.ignore_paths
-        if not patterns:
-            return False
-        if any(fnmatch.fnmatchcase(finding.path, pattern) for pattern in patterns):
-            return True
-        changes = finding.details.get("changes")
-        if isinstance(changes, list) and changes:
-            kept = [change for change in changes if not any(fnmatch.fnmatchcase(f"{finding.path}/{change['path']}", pattern) for pattern in patterns)]
-            if not kept:
-                return True
-            if len(kept) != len(changes):
-                finding.details["changes"] = kept
-                finding.details["ignored_changes"] = len(changes) - len(kept)
-        return False
-
-    def write(self, findings: list[Finding], suppressed: list[str]) -> Comparison:
-        """
-        findings.json, summary.json, report.md.
-
-        :param findings:
-        :param suppressed:
-        :return:
-        """
-
-        comparison_id = self.storage.comparison_id(self.before.id, self.after.id)
-        result = verdict(findings, self.partial)
-        counts = count_findings(findings)
-        summary = {"comparison_id": comparison_id, "verdict": result, "partial": self.partial, "counts": counts, "headlines": headlines(findings),
-                   "top_findings": [finding.to_compact() for finding in findings if finding.classification not in ("pre_existing", "improvement")][:MAX_TOP_FINDINGS],
-                   "inputs": {side: self.side_summary(view) for side, view in (("before", self.before), ("after", self.after))} | {"windows": self.windows_summary()},
-                   "warnings": self.warnings, "suppressed": suppressed, "parameters": self.options.to_dict()}
-        self.storage.write_comparison_file(comparison_id, "findings.json", dumps({"comparison_id": comparison_id, "findings": [finding.to_full() for finding in findings]}))
-        self.storage.write_comparison_file(comparison_id, "summary.json", dumps(summary))
-        self.storage.write_comparison_file(comparison_id, "report.md", comparison_report(summary, findings))
-        path = self.storage.comparison_path(comparison_id)
-        return Comparison(comparison_id, result, findings, summary, {name: str(path / name) for name in ("findings.json", "summary.json", "report.md")},
-                          self.warnings, self.partial)
-
-    @staticmethod
-    def side_summary(view: SnapshotView) -> dict[str, Any]:
-        """
-        A snapshot in the comparison's inputs.
-
-        :param view:
-        :return:
-        """
-
-        manifest = view.manifest
-        return {"snapshot_id": view.id, "label": manifest.get("label"), "created": manifest.get("created"), "status": manifest.get("status"),
-                "grafana_version": (manifest.get("grafana") or {}).get("version"), "edition": (manifest.get("grafana") or {}).get("edition"),
-                "horey_grafana_api_version": manifest.get("horey_grafana_api_version"), "anchor": manifest.get("anchor"),
-                "baseline_snapshot_id": manifest.get("baseline_snapshot_id"), "server_key": manifest.get("server_key"), "counts": manifest.get("counts"),
-                "context": manifest.get("context") or {}}
-
-    def windows_summary(self) -> dict[str, Any]:
-        """
-        The anchors and whether the windows were replayed.
-
-        :return:
-        """
-
-        return {"before_anchor": self.before.manifest.get("anchor"), "after_anchor": self.after.manifest.get("anchor"),
-                "replayed": self.baseline_matches and self.before.manifest.get("anchor_ms") == self.after.manifest.get("anchor_ms")}
+            self.ctx.warnings.append("The dashboards were not listed in one of the snapshots (it is incomplete): dashboards not compared")
 
     # Server, plugins, data sources, folders, library panels.
 
@@ -445,27 +135,27 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
 
         before, after = self.before.manifest.get("grafana") or {}, self.after.manifest.get("grafana") or {}
         if (before.get("version"), before.get("commit")) != (after.get("version"), after.get("commit")):
-            self.add(new_finding("server_version_changed", {"item": "server"}, before=before.get("version"), after=after.get("version"),
+            self.ctx.add(new_finding("server_version_changed", {"item": "server"}, before=before.get("version"), after=after.get("version"),
                                  details={"commit": {"before": before.get("commit"), "after": after.get("commit")}}, path="server/version"))
         if before.get("edition") != after.get("edition") and before.get("edition") and after.get("edition"):
-            self.add(new_finding("server_edition_changed", {"item": "server"}, {"intended"} if self.options.intended_edition_change else set(),
+            self.ctx.add(new_finding("server_edition_changed", {"item": "server"}, {"intended"} if self.options.intended_edition_change else set(),
                                  before=before.get("edition"), after=after.get("edition"), path="server/edition"))
         if after.get("database") not in (None, "ok"):
-            self.add(new_finding("server_database_unhealthy", {"item": "server"}, {"already_unhealthy"} if before.get("database") not in (None, "ok") else set(),
+            self.ctx.add(new_finding("server_database_unhealthy", {"item": "server"}, {"already_unhealthy"} if before.get("database") not in (None, "ok") else set(),
                                  before=before.get("database"), after=after.get("database"), message=f"database {after.get('database')}", path="server/database"))
         before_settings, after_settings = self.before.read("server/settings.json", {}) or {}, self.after.read("server/settings.json", {}) or {}
-        for key in sorted((set(before_settings) | set(after_settings)) - {"capture_error"}) if self.both_have("server/settings.json") else []:
+        for key in sorted((set(before_settings) | set(after_settings)) - {"capture_error"}) if self.ctx.both_have("server/settings.json") else []:
             if not values_equal(before_settings.get(key), after_settings.get(key)):
-                self.add(new_finding("server_setting_changed", {"item": key}, before=before_settings.get(key), after=after_settings.get(key),
+                self.ctx.add(new_finding("server_setting_changed", {"item": key}, before=before_settings.get(key), after=after_settings.get(key),
                                      message=key, path=f"server/settings/{key}"))
         before_toggles = set((self.before.read("server/feature_toggles.json", {}) or {}).get("enabled") or [])
         after_toggles = set((self.after.read("server/feature_toggles.json", {}) or {}).get("enabled") or [])
-        if before_toggles != after_toggles and self.both_have("server/feature_toggles.json"):
+        if before_toggles != after_toggles and self.ctx.both_have("server/feature_toggles.json"):
             enabled, disabled = sorted(after_toggles - before_toggles), sorted(before_toggles - after_toggles)
-            self.add(new_finding("feature_toggle_changed", {"item": "feature_toggles"}, message=f"{len(enabled)} enabled, {len(disabled)} disabled",
+            self.ctx.add(new_finding("feature_toggle_changed", {"item": "feature_toggles"}, message=f"{len(enabled)} enabled, {len(disabled)} disabled",
                                  details={"enabled": enabled, "disabled": disabled}, before=len(before_toggles), after=len(after_toggles), path="server/feature_toggles"))
 
-    def used_plugins(self, view: SnapshotView) -> set[str]:
+    def used_plugins(self, view: GrafanaView) -> set[str]:
         """
         The plugin ids panels and data sources use.
 
@@ -494,14 +184,14 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             old, new = before.get(plugin_id), after.get(plugin_id)
             location, path = {"plugin_id": plugin_id}, f"plugins/{plugin_id}"
             if new is None:
-                self.add(new_finding("plugin_removed", location, {"used"} if plugin_id in used else set(), before=(old or {}).get("version"), path=path))
+                self.ctx.add(new_finding("plugin_removed", location, {"used"} if plugin_id in used else set(), before=(old or {}).get("version"), path=path))
             elif old is None:
-                self.add(new_finding("plugin_added", location, after=new.get("version"), path=path))
+                self.ctx.add(new_finding("plugin_added", location, after=new.get("version"), path=path))
             else:
                 if old.get("enabled") and not new.get("enabled"):
-                    self.add(new_finding("plugin_disabled", location, {"used"} if plugin_id in used else set(), path=path))
+                    self.ctx.add(new_finding("plugin_disabled", location, {"used"} if plugin_id in used else set(), path=path))
                 if old.get("signature") != new.get("signature") and not new.get("core"):
-                    self.add(new_finding("plugin_signature_changed", location, before=old.get("signature"), after=new.get("signature"), path=path))
+                    self.ctx.add(new_finding("plugin_signature_changed", location, before=old.get("signature"), after=new.get("signature"), path=path))
                 if old.get("version") != new.get("version"):
                     self.changed_plugins.add(plugin_id)
 
@@ -515,7 +205,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         for plugin_id in sorted(self.changed_plugins):
             old, new = self.before.plugins[plugin_id], self.after.plugins[plugin_id]
             conditions = {"used_by_panels_with_findings"} if plugin_id in self.plugins_with_problems else set()
-            self.add(new_finding("plugin_version_changed", {"plugin_id": plugin_id}, conditions, before=old.get("version"), after=new.get("version"),
+            self.ctx.add(new_finding("plugin_version_changed", {"plugin_id": plugin_id}, conditions, before=old.get("version"), after=new.get("version"),
                                  details={"core": new.get("core")}, path=f"plugins/{plugin_id}"))
 
     def compare_datasources(self) -> None:
@@ -526,25 +216,25 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         """
 
         before, after = self.before.datasources, self.after.datasources
-        if not self.both_have("datasources/list.json"):
+        if not self.ctx.both_have("datasources/list.json"):
             return
         for uid in sorted(set(before) | set(after)):
             old, new = before.get(uid), after.get(uid)
             location = {"datasource_uid": uid, "datasource_name": (new or old or {}).get("name"), "datasource_type": (new or old or {}).get("type")}
             path = f"datasources/{uid}"
             if new is None:
-                self.add(new_finding("datasource_missing", location, before=(old or {}).get("name"), path=path))
+                self.ctx.add(new_finding("datasource_missing", location, before=(old or {}).get("name"), path=path))
                 continue
             if old is None:
-                self.add(new_finding("datasource_added", location, after=new.get("name"), path=path))
+                self.ctx.add(new_finding("datasource_added", location, after=new.get("name"), path=path))
                 continue
             if old.get("name") != new.get("name"):
-                self.add(new_finding("datasource_renamed", location, before=old.get("name"), after=new.get("name"), path=path))
+                self.ctx.add(new_finding("datasource_renamed", location, before=old.get("name"), after=new.get("name"), path=path))
             changes = json_diff({key: value for key, value in old.items() if key not in ("name", "version")},
                                 {key: value for key, value in new.items() if key not in ("name", "version")})
             if changes:
                 self.changed_datasources.add(uid)
-                self.add(new_finding("datasource_settings_changed", location, set() if old.get("version") != new.get("version") else {"version_unchanged"},
+                self.ctx.add(new_finding("datasource_settings_changed", location, set() if old.get("version") != new.get("version") else {"version_unchanged"},
                                      message=changes_message(changes), details={"changes": changes, "version": {"before": old.get("version"), "after": new.get("version")}},
                                      path=path))
             self.compare_datasource_health(uid, location)
@@ -565,10 +255,10 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         old_ok, new_ok = old.get("status") in (None, "OK"), new.get("status") in (None, "OK")
         evidence = [{"side": "before", "snapshot_id": self.before.id, "path": path, "pointer": ""}, {"side": "after", "snapshot_id": self.after.id, "path": path, "pointer": ""}]
         if not new_ok:
-            self.add(new_finding("datasource_health_degraded", location, set() if old_ok else {"already_failing"}, before=old.get("status") if old_ok else old.get("message"),
-                                 after=new.get("message"), message=self.mask(new.get("message")), evidence=evidence, path=f"datasources/{uid}/health"))
+            self.ctx.add(new_finding("datasource_health_degraded", location, set() if old_ok else {"already_failing"}, before=old.get("status") if old_ok else old.get("message"),
+                                 after=new.get("message"), message=self.ctx.mask(new.get("message")), evidence=evidence, path=f"datasources/{uid}/health"))
         elif not old_ok:
-            self.add(new_finding("datasource_health_restored", location, before=old.get("message"), after=new.get("status"), evidence=evidence,
+            self.ctx.add(new_finding("datasource_health_restored", location, before=old.get("message"), after=new.get("status"), evidence=evidence,
                                  path=f"datasources/{uid}/health"))
 
     def compare_folders(self) -> None:
@@ -579,17 +269,17 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         """
 
         before, after = self.before.folders, self.after.folders
-        if not self.both_have("folders.json"):
+        if not self.ctx.both_have("folders.json"):
             return
         for uid in sorted(set(before) | set(after)):
             old, new = before.get(uid), after.get(uid)
             location = {"folder_uid": uid, "folder_title": (new or old or {}).get("title"), "item": (new or old or {}).get("title") or uid}
             if new is None:
-                self.add(new_finding("folder_missing", location, path=f"folders/{uid}"))
+                self.ctx.add(new_finding("folder_missing", location, path=f"folders/{uid}"))
             elif old is None:
-                self.add(new_finding("folder_added", location, path=f"folders/{uid}"))
+                self.ctx.add(new_finding("folder_added", location, path=f"folders/{uid}"))
             elif old.get("title") != new.get("title"):
-                self.add(new_finding("folder_renamed", location, before=old.get("title"), after=new.get("title"), path=f"folders/{uid}"))
+                self.ctx.add(new_finding("folder_renamed", location, before=old.get("title"), after=new.get("title"), path=f"folders/{uid}"))
 
     def compare_library_panels(self) -> None:
         """
@@ -599,7 +289,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         """
 
         names = sorted(set(self.before.files("library_panels")) | set(self.after.files("library_panels")))
-        if self.partial:
+        if self.ctx.partial:
             # An incomplete snapshot may not have fetched every library panel yet: compare only those on both sides.
             names = sorted(set(self.before.files("library_panels")) & set(self.after.files("library_panels")))
         for name in names:
@@ -608,13 +298,13 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             location = {"library_panel_uid": uid, "item": (new or old or {}).get("name") or uid}
             path = f"library_panels/{uid}"
             if old is None:
-                self.add(new_finding("library_panel_added", location, path=path))
+                self.ctx.add(new_finding("library_panel_added", location, path=path))
             elif new is None or (new.get("capture_error") and not old.get("capture_error")):
-                self.add(new_finding("library_panel_missing", location, message=((new or {}).get("capture_error") or {}).get("message_masked") or "", path=path))
+                self.ctx.add(new_finding("library_panel_missing", location, message=((new or {}).get("capture_error") or {}).get("message_masked") or "", path=path))
             elif not old.get("capture_error") and not new.get("capture_error"):
                 changes = json_diff(old.get("model") or {}, new.get("model") or {})
                 if changes:
-                    self.add(new_finding("library_panel_changed", location, {"edited"} if old.get("version") != new.get("version") else set(),
+                    self.ctx.add(new_finding("library_panel_changed", location, {"edited"} if old.get("version") != new.get("version") else set(),
                                          message=changes_message(changes), details={"changes": changes}, before=old.get("version"), after=new.get("version"), path=path))
 
     # Dashboards.
@@ -632,13 +322,13 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         path = f"dashboards/{uid}"
         if old is None or (old.get("state") == "missing"):
             if new is not None and new.get("state") not in ("missing",):
-                self.add(new_finding("dashboard_added", location, path=path))
+                self.ctx.add(new_finding("dashboard_added", location, path=path))
             return
         if new is None or new.get("state") == "missing":
-            self.add(new_finding("dashboard_missing", location, before=old.get("title"), path=path))
+            self.ctx.add(new_finding("dashboard_missing", location, before=old.get("title"), path=path))
             return
         if "pending" in (old.get("state"), new.get("state")):
-            self.warnings.append(f"Dashboard {uid} was not captured in the {'before' if old.get('state') == 'pending' else 'after'} snapshot "
+            self.ctx.warnings.append(f"Dashboard {uid} was not captured in the {'before' if old.get('state') == 'pending' else 'after'} snapshot "
                                  f"(it is incomplete): not compared")
             return
         if new.get("state") == "error" or old.get("state") == "error":
@@ -649,20 +339,20 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         edited = str(before_meta.get("version")) != str(after_meta.get("version"))
         conditions = {"edited"} if edited else set()
         if edited:
-            self.add(new_finding("dashboard_edited_between_snapshots", location, before=before_meta.get("version"), after=after_meta.get("version"),
+            self.ctx.add(new_finding("dashboard_edited_between_snapshots", location, before=before_meta.get("version"), after=after_meta.get("version"),
                                  details={"updated": {"before": (before_meta.get("meta") or {}).get("updated"), "after": (after_meta.get("meta") or {}).get("updated")},
                                           "updated_by": {"before": (before_meta.get("meta") or {}).get("updatedBy"), "after": (after_meta.get("meta") or {}).get("updatedBy")}},
                                  path=f"{path}/version"))
         for side, meta in (("before", before_meta), ("after", after_meta)):
             versions = (meta.get("capture") or {}).get("versions_seen") or []
             if (meta.get("capture") or {}).get("changed_during_snapshot"):
-                self.add(new_finding("dashboard_changed_during_snapshot", location, before=versions[0] if versions else None, after=versions[-1] if versions else None,
+                self.ctx.add(new_finding("dashboard_changed_during_snapshot", location, before=versions[0] if versions else None, after=versions[-1] if versions else None,
                                      message=side, path=f"{path}/{side}"))
         if before_meta.get("title") != after_meta.get("title"):
-            self.add(new_finding("dashboard_renamed", location, conditions, before=before_meta.get("title"), after=after_meta.get("title"), path=f"{path}/title"))
+            self.ctx.add(new_finding("dashboard_renamed", location, conditions, before=before_meta.get("title"), after=after_meta.get("title"), path=f"{path}/title"))
         migrated = before_meta.get("schema_version") != after_meta.get("schema_version")
         if migrated:
-            self.add(new_finding("dashboard_schema_migrated", location, conditions, before=before_meta.get("schema_version"), after=after_meta.get("schema_version"),
+            self.ctx.add(new_finding("dashboard_schema_migrated", location, conditions, before=before_meta.get("schema_version"), after=after_meta.get("schema_version"),
                                  path=f"{path}/schemaVersion"))
         self.compare_dashboard_model(uid, location, edited, migrated)
         self.compare_panels(uid, edited, migrated)
@@ -679,15 +369,15 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         :return:
         """
 
-        def message(view: SnapshotView) -> str:
-            return self.mask(((view.read(f"{view.base(uid)}/meta.json", {}) or {}).get("capture_error") or {}).get("message"))
+        def message(view: GrafanaView) -> str:
+            return self.ctx.mask(((view.read(f"{view.base(uid)}/meta.json", {}) or {}).get("capture_error") or {}).get("message"))
 
         if new.get("state") == "error" and old.get("state") == "error":
             if message(self.before) == message(self.after):
-                self.add(new_finding("dashboard_capture_error_persists", location, message=message(self.after), path=f"dashboards/{uid}"))
+                self.ctx.add(new_finding("dashboard_capture_error_persists", location, message=message(self.after), path=f"dashboards/{uid}"))
                 return
         if new.get("state") == "error":
-            self.add(new_finding("dashboard_capture_error_new", location, message=message(self.after), path=f"dashboards/{uid}"))
+            self.ctx.add(new_finding("dashboard_capture_error_new", location, message=message(self.after), path=f"dashboards/{uid}"))
 
     def compare_dashboard_model(self, uid: str, location: dict[str, Any], edited: bool, migrated: bool) -> None:
         """
@@ -706,22 +396,9 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
                             {key: value for key, value in new.items() if key not in DASHBOARD_MODEL_IGNORED})
         if changes:
             conditions = {"edited"} if edited else {"migration"} if migrated else set()
-            self.add(new_finding("dashboard_definition_changed", location, conditions, message=changes_message(changes), details={"changes": changes},
-                                 evidence=self.evidence(f"{self.before.base(uid)}/model.json", f"{self.after.base(uid)}/model.json", ""),
+            self.ctx.add(new_finding("dashboard_definition_changed", location, conditions, message=changes_message(changes), details={"changes": changes},
+                                 evidence=self.ctx.evidence(f"{self.before.base(uid)}/model.json", f"{self.after.base(uid)}/model.json", ""),
                                  path=f"dashboards/{uid}/model"))
-
-    def evidence(self, before_path: str, after_path: str, pointer: str) -> list[dict[str, Any]]:
-        """
-        Evidence on both sides.
-
-        :param before_path:
-        :param after_path:
-        :param pointer:
-        :return:
-        """
-
-        return [{"side": "before", "snapshot_id": self.before.id, "path": before_path, "pointer": pointer},
-                {"side": "after", "snapshot_id": self.after.id, "path": after_path, "pointer": pointer}]
 
     def compare_panels(self, uid: str, edited: bool, migrated: bool) -> None:
         """
@@ -740,10 +417,10 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             location = self.after.location(uid, new or old)
             path = f"dashboards/{uid}/panels/{key}"
             if new is None:
-                self.add(new_finding("panel_missing", location, conditions, before=(old or {}).get("model", {}).get("type"), path=path))
+                self.ctx.add(new_finding("panel_missing", location, conditions, before=(old or {}).get("model", {}).get("type"), path=path))
                 continue
             if old is None:
-                self.add(new_finding("panel_added", location, conditions, after=new.get("model", {}).get("type"), path=path))
+                self.ctx.add(new_finding("panel_added", location, conditions, after=new.get("model", {}).get("type"), path=path))
                 continue
             self.compare_panel_definition(uid, key, old, new, edited, migrated)
             self.compare_panel_data(_PanelPair(uid, key, self.before.read(f"{self.before.base(uid)}/data/{safe_name(key)}.json"),
@@ -768,11 +445,11 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         conditions = {"edited"} if edited else set()
         old_type, new_type = str(old_model.get("type") or ""), str(new_model.get("type") or "")
         if old_type != new_type:
-            self.add(new_finding("panel_type_changed", {**location, "plugin_id": new_type}, conditions, before=old_type, after=new_type,
+            self.ctx.add(new_finding("panel_type_changed", {**location, "plugin_id": new_type}, conditions, before=old_type, after=new_type,
                                  details={"plugin_versions": {"before": old_model.get("pluginVersion"), "after": new_model.get("pluginVersion")}}, path=f"{path}/type"))
         if new_type and new_type != "row" and self.after.plugins and new_type not in self.after.plugins and new_type not in AUTO_MIGRATED_PANEL_TYPES:
             already = bool(self.before.plugins) and new_type not in self.before.plugins
-            self.add(new_finding("panel_plugin_missing", {**location, "plugin_id": new_type}, {"already_missing"} if already else set(),
+            self.ctx.add(new_finding("panel_plugin_missing", {**location, "plugin_id": new_type}, {"already_missing"} if already else set(),
                                  before=(self.before.plugins.get(old_type) or {}).get("version"), message=new_type, path=f"{path}/plugin"))
         if old.get("definition_hash") == new.get("definition_hash"):
             return
@@ -782,8 +459,8 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             return
         plugin_migration = old_model.get("pluginVersion") != new_model.get("pluginVersion") or all(change["path"] == "pluginVersion" for change in changes)
         conditions = {"edited"} if edited else {"migration"} if (plugin_migration or migrated or old_type != new_type) else set()
-        self.add(new_finding("panel_definition_changed", location, conditions, message=changes_message(changes), details={"changes": changes},
-                             evidence=self.evidence(f"{self.before.base(uid)}/panels/{safe_name(key)}.json", f"{self.after.base(uid)}/panels/{safe_name(key)}.json", "/model"),
+        self.ctx.add(new_finding("panel_definition_changed", location, conditions, message=changes_message(changes), details={"changes": changes},
+                             evidence=self.ctx.evidence(f"{self.before.base(uid)}/panels/{safe_name(key)}.json", f"{self.after.base(uid)}/panels/{safe_name(key)}.json", "/model"),
                              path=path))
 
     def compare_variables(self, uid: str, edited: bool) -> None:  # pylint: disable= too-many-locals
@@ -804,17 +481,17 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             location = self.after.location(uid, variable=name)
             path = f"dashboards/{uid}/variables/{name}"
             file_path = f"{self.after.base(uid)}/variables/{safe_name(name)}.json"
-            evidence = self.evidence(f"{self.before.base(uid)}/variables/{safe_name(name)}.json", file_path, "")
+            evidence = self.ctx.evidence(f"{self.before.base(uid)}/variables/{safe_name(name)}.json", file_path, "")
             changes = json_diff(old.get("definition") or {}, new.get("definition") or {})
             if changes:
-                self.add(new_finding("variable_definition_changed", location, {"edited"} if edited else set(), message=changes_message(changes),
+                self.ctx.add(new_finding("variable_definition_changed", location, {"edited"} if edited else set(), message=changes_message(changes),
                                      details={"changes": changes}, evidence=evidence, path=path))
             old_options, new_options = old.get("options") or {}, new.get("options") or {}
             now_invalid = old.get("current_is_valid") is not False and new.get("current_is_valid") is False
             if old_options.get("hash") and new_options.get("hash") and old_options["hash"] != new_options["hash"]:
                 old_values = {item.get("value") for item in old_options.get("values") or []}
                 new_values = {item.get("value") for item in new_options.get("values") or []}
-                self.add(new_finding("variable_options_changed", location, {"current_now_invalid"} if now_invalid else set(), message=name, before=old_options.get("count"),
+                self.ctx.add(new_finding("variable_options_changed", location, {"current_now_invalid"} if now_invalid else set(), message=name, before=old_options.get("count"),
                                      after=new_options.get("count"), details={"added": sorted(map(str, new_values - old_values))[:50],
                                                                               "removed": sorted(map(str, old_values - new_values))[:50]},
                                      evidence=evidence, path=f"{path}/options"))
@@ -836,23 +513,23 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         common = {"evidence": evidence, "step_fields": {}}
         old_valid, new_valid = old.get("current_is_valid"), new.get("current_is_valid")
         if old_valid is not False and new_valid is False:
-            self.add(new_finding("variable_now_invalid", location, message=name, after=new.get("fallback_value"), path=f"{path}/current", **common))
+            self.ctx.add(new_finding("variable_now_invalid", location, message=name, after=new.get("fallback_value"), path=f"{path}/current", **common))
         elif old_valid is False and new_valid is False:
-            self.add(new_finding("variable_invalid_persists", location, message=name, after=new.get("fallback_value"), path=f"{path}/current", **common))
+            self.ctx.add(new_finding("variable_invalid_persists", location, message=name, after=new.get("fallback_value"), path=f"{path}/current", **common))
         elif old_valid is False and new_valid is True:
-            self.add(new_finding("variable_valid_again", location, message=name, path=f"{path}/current", **common))
-        old_error = self.mask(((old.get("resolution_error") or old.get("options_error")) or {}).get("message")) if (old.get("resolution_error") or old.get("options_error")) else None
-        new_error = self.mask(((new.get("resolution_error") or new.get("options_error")) or {}).get("message")) if (new.get("resolution_error") or new.get("options_error")) else None
+            self.ctx.add(new_finding("variable_valid_again", location, message=name, path=f"{path}/current", **common))
+        old_error = self.ctx.mask(((old.get("resolution_error") or old.get("options_error")) or {}).get("message")) if (old.get("resolution_error") or old.get("options_error")) else None
+        new_error = self.ctx.mask(((new.get("resolution_error") or new.get("options_error")) or {}).get("message")) if (new.get("resolution_error") or new.get("options_error")) else None
         if new_error and not old_error:
-            self.add(new_finding("variable_resolution_error_new", location, message=new_error, path=f"{path}/resolution", **common))
+            self.ctx.add(new_finding("variable_resolution_error_new", location, message=new_error, path=f"{path}/resolution", **common))
         elif new_error and old_error:
             category = "variable_resolution_error_persists" if new_error == old_error else "variable_resolution_error_changed"
-            self.add(new_finding(category, location, message=new_error, before=old_error, path=f"{path}/resolution", **common))
+            self.ctx.add(new_finding(category, location, message=new_error, before=old_error, path=f"{path}/resolution", **common))
         elif old_error and not new_error:
-            self.add(new_finding("variable_resolution_error_resolved", location, before=old_error, path=f"{path}/resolution", **common))
+            self.ctx.add(new_finding("variable_resolution_error_resolved", location, before=old_error, path=f"{path}/resolution", **common))
         pinned, resolved = new.get("pinned"), new.get("resolved")
         if pinned and resolved and canonical_json([pinned.get("value"), pinned.get("all_value")]) != canonical_json([resolved.get("value"), resolved.get("all_value")]):
-            self.add(new_finding("variable_resolution_changed", location, message=name, before=pinned.get("all_value") or pinned.get("value"),
+            self.ctx.add(new_finding("variable_resolution_changed", location, message=name, before=pinned.get("all_value") or pinned.get("value"),
                                  after=resolved.get("all_value") or resolved.get("value"), path=f"{path}/resolution_now", **common))
 
     # Panel data.
@@ -878,7 +555,8 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             self.compare_duration(pair)
         self.compare_live(pair)
         self.adjust_panel_findings(pair)
-        self.findings.extend(pair.findings)
+        for finding in pair.findings:
+            self.ctx.add(finding)
         if any(finding.classification in PROBLEM_CLASSIFICATIONS for finding in pair.findings):
             self.plugins_with_problems.add(str(pair.after_panel.get("model", {}).get("type")))
             self.plugins_with_problems |= {str((query.get("datasource") or {}).get("type")) for query in pair.after.get("queries") or []}
@@ -905,7 +583,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         pointer = f"/results/{ref_id}" if ref_id else ""
         urls = {side: url for side, url in (("before", self.before.panel_link(pair.uid, pair.before)), ("after", self.after.panel_link(pair.uid, pair.after))) if url}
         finding = new_finding(category, location, conditions or set(), urls=urls, step_fields=self.after.step_fields(pair.uid, pair.after, pair.key),
-                              evidence=self.evidence(f"{self.before.base(pair.uid)}/data/{safe_name(pair.key)}.json", path, pointer),
+                              evidence=self.ctx.evidence(f"{self.before.base(pair.uid)}/data/{safe_name(pair.key)}.json", path, pointer),
                               path=f"dashboards/{pair.uid}/data/{pair.key}" + (f"/{ref_id}" if ref_id else ""), **fields)
         pair.findings.append(finding)
         return finding
@@ -920,8 +598,8 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         :return:
         """
 
-        old = self.mask((pair.before.get("error") or {}).get("message")) if before_error else ""
-        new = self.mask((pair.after.get("error") or {}).get("message")) if after_error else ""
+        old = self.ctx.mask((pair.before.get("error") or {}).get("message")) if before_error else ""
+        new = self.ctx.mask((pair.after.get("error") or {}).get("message")) if after_error else ""
         if after_error and not before_error:
             self.data_finding(pair, "capture_error_new", message=new, before="captured", after=(pair.after.get("error") or {}).get("type"))
         elif after_error and before_error:
@@ -942,7 +620,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         """
 
         old_status, new_status = old.get("status"), new.get("status")
-        old_error, new_error = self.mask(old.get("error")), self.mask(new.get("error"))
+        old_error, new_error = self.ctx.mask(old.get("error")), self.ctx.mask(new.get("error"))
         describe = {"ok": lambda result: f"ok: {result.get('frame_count')} frames, {result.get('row_count')} rows",
                     "no_data": lambda result: "no data", "error": lambda result: f"error: {result.get('error')}",
                     "capture_error": lambda result: f"capture error: {result.get('error')}", "skipped": lambda result: f"skipped: {result.get('reason')}"}
@@ -1249,7 +927,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
                 elif tool_change or datasource_changed:
                     finding.classification = "environment_change"
                     finding.details["reason"] = "the queries were built differently by another horey version" if tool_change else "the data source settings changed"
-                elif not self.baseline_matches or not same_window:
+                elif not self.ctx.baseline_matches or not same_window:
                     finding.classification = "unknown"
                     finding.details["reason"] = "the windows or variable values were not replayed"
             adjusted.append(finding)
@@ -1272,16 +950,16 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
                 location = {"alert_rule_uid": uid, "alert_rule_title": ((new or old or {}).get("normalized") or {}).get("title")}
                 path = f"alerting/rules/{uid}"
                 if new is None:
-                    self.add(new_finding("alert_rule_missing", location, path=path))
+                    self.ctx.add(new_finding("alert_rule_missing", location, path=path))
                     continue
                 if old is None:
-                    self.add(new_finding("alert_rule_added", location, path=path))
+                    self.ctx.add(new_finding("alert_rule_added", location, path=path))
                     continue
                 changes = json_diff(old.get("normalized") or {}, new.get("normalized") or {})
                 if changes:
                     edited = old.get("updated") and new.get("updated") and old.get("updated") != new.get("updated") and old.get("api_variant") == new.get("api_variant")
-                    self.add(new_finding("alert_rule_changed", location, {"edited"} if edited else set(), message=changes_message(changes),
-                                         details={"changes": changes}, evidence=self.evidence(f"alerting/rules/{safe_name(uid)}.json", f"alerting/rules/{safe_name(uid)}.json", "/normalized"),
+                    self.ctx.add(new_finding("alert_rule_changed", location, {"edited"} if edited else set(), message=changes_message(changes),
+                                         details={"changes": changes}, evidence=self.ctx.evidence(f"alerting/rules/{safe_name(uid)}.json", f"alerting/rules/{safe_name(uid)}.json", "/normalized"),
                                          path=path))
                 self.compare_evaluation(uid, location)
         self.compare_contact_points()
@@ -1302,16 +980,16 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
         old, new = self.before.read(path), self.after.read(path)
         if not old or not new:
             return
-        common = {"evidence": self.evidence(path, path, ""), "step_fields": {"anchor": self.after.manifest.get("anchor")}, "path": f"alerting/evaluations/{uid}"}
-        old_error = self.mask((old.get("error") or {}).get("message")) if old.get("status") != "ok" else None
-        new_error = self.mask((new.get("error") or {}).get("message")) if new.get("status") != "ok" else None
+        common = {"evidence": self.ctx.evidence(path, path, ""), "step_fields": {"anchor": self.after.manifest.get("anchor")}, "path": f"alerting/evaluations/{uid}"}
+        old_error = self.ctx.mask((old.get("error") or {}).get("message")) if old.get("status") != "ok" else None
+        new_error = self.ctx.mask((new.get("error") or {}).get("message")) if new.get("status") != "ok" else None
         if new_error and not old_error:
-            self.add(new_finding("alert_rule_evaluation_changed", location, {"now_error"}, message=new_error, before="ok", after=new_error, **common))
+            self.ctx.add(new_finding("alert_rule_evaluation_changed", location, {"now_error"}, message=new_error, before="ok", after=new_error, **common))
         elif new_error and old_error:
             category = "alert_rule_evaluation_error_persists" if new_error == old_error else "alert_rule_evaluation_changed"
-            self.add(new_finding(category, location, message=new_error, before=old_error, after=new_error, **common))
+            self.ctx.add(new_finding(category, location, message=new_error, before=old_error, after=new_error, **common))
         elif old_error:
-            self.add(new_finding("alert_rule_evaluation_recovered", location, before=old_error, after="ok", **common))
+            self.ctx.add(new_finding("alert_rule_evaluation_recovered", location, before=old_error, after="ok", **common))
         else:
             old_states = {canonical_json(item.get("labels")): item.get("state") for item in old.get("condition_instances") or []}
             new_states = {canonical_json(item.get("labels")): item.get("state") for item in new.get("condition_instances") or []}
@@ -1320,7 +998,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
                 for before_frame, after_frame in zip((old["results"][ref_id].get("frames") or []), (new["results"][ref_id].get("frames") or [])):
                     deltas += [{"ref_id": ref_id, **delta} for delta in self.stats_deltas(before_frame, after_frame)]
             if old_states != new_states or deltas:
-                self.add(new_finding("alert_rule_evaluation_changed", location, message="condition states changed" if old_states != new_states else "values changed",
+                self.ctx.add(new_finding("alert_rule_evaluation_changed", location, message="condition states changed" if old_states != new_states else "values changed",
                                      before=old.get("summary"), after=new.get("summary"), details={"value_deltas": deltas[:20]}, **common))
 
     def compare_contact_points(self) -> None:
@@ -1345,15 +1023,15 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
                 next((item for item in new_items if item.get("title") == old.get("title")), None)
             location = {"contact_point": old.get("title")}
             if match is None:
-                self.add(new_finding("contact_point_missing", location, path=f"alerting/contact_points/{old.get('title')}"))
+                self.ctx.add(new_finding("contact_point_missing", location, path=f"alerting/contact_points/{old.get('title')}"))
                 continue
             new_items.remove(match)
             changes = json_diff(comparable(old), comparable(match))
             if changes:
-                self.add(new_finding("contact_point_changed", location, message=changes_message(changes), details={"changes": changes},
+                self.ctx.add(new_finding("contact_point_changed", location, message=changes_message(changes), details={"changes": changes},
                                      path=f"alerting/contact_points/{old.get('title')}"))
         for new in new_items:
-            self.add(new_finding("contact_point_added", {"contact_point": new.get("title")}, path=f"alerting/contact_points/{new.get('title')}"))
+            self.ctx.add(new_finding("contact_point_added", {"contact_point": new.get("title")}, path=f"alerting/contact_points/{new.get('title')}"))
 
     def compare_documents(self, path: str, key: str, category: str, item: str) -> None:
         """
@@ -1371,7 +1049,7 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
             return
         changes = json_diff(old[key], new[key])
         if changes:
-            self.add(new_finding(category, {"item": item}, message=changes_message(changes), details={"changes": changes}, path=f"alerting/{item}"))
+            self.ctx.add(new_finding(category, {"item": item}, message=changes_message(changes), details={"changes": changes}, path=f"alerting/{item}"))
 
     def compare_named(self, path: str, key: str, category: str) -> None:
         """
@@ -1397,4 +1075,26 @@ class _ComparisonRun:  # pylint: disable= too-many-instance-attributes, too-many
                 changes = json_diff(old_items[name], new_items[name])
                 message = changes_message(changes) if changes else ""
             if message:
-                self.add(new_finding(category, {"item": name}, message=message, path=f"{path[:-5]}/{name}"))
+                self.ctx.add(new_finding(category, {"item": name}, message=message, path=f"{path[:-5]}/{name}"))
+
+
+def check_format(manifest: dict[str, Any]) -> None:
+    """
+    Refuse a snapshot of another major format version; earlier minor versions are supported (TEMP: the engine's).
+
+    :param manifest:
+    :return:
+    """
+
+    from horey.grafana_api.snapshot_provider import GRAFANA_DESCRIPTOR  # pylint: disable= import-outside-toplevel
+    engine_compare.check_format(manifest, GRAFANA_DESCRIPTOR)
+
+
+class SnapshotComparator(engine_compare.SnapshotComparator):
+    """
+    Compares two Grafana snapshots of a storage (TEMP: the engine's comparator with the Grafana descriptor).
+    """
+
+    def __init__(self, storage: SnapshotStorage | None = None) -> None:
+        from horey.grafana_api.snapshot_provider import GRAFANA_DESCRIPTOR  # pylint: disable= import-outside-toplevel
+        super().__init__(storage or SnapshotStorage(), GRAFANA_DESCRIPTOR)
