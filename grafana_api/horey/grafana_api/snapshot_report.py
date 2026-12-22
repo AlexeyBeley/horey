@@ -1,15 +1,11 @@
 """
 The Grafana parts of the snapshot reports: titles, the one-line sentences of the top Grafana findings and the upgrade
-risks (GRAFANA_REPORT_PROFILE). The reports themselves moved to the snapshot engine
-(horey.infrastructure_api.snapshot_engine.report); their names stay importable from here.
-
-TEMP: imports the engine while the snapshot code moves (allowed by tests/test_snapshot_boundaries.py).
+risks (GRAFANA_REPORT_PROFILE). The reports themselves are the snapshot engine's
+(horey.infrastructure_api.snapshot_engine.report).
 """
 
 from typing import Any
 
-from horey.infrastructure_api.snapshot_engine import report as engine_report
-from horey.infrastructure_api.snapshot_engine.report import CLASSIFICATION_SECTIONS, MAX_HEADLINES, MAX_REPORT_OCCURRENCES  # pylint: disable= unused-import
 from horey.snapshot_contract.findings import Finding, occurrence_locations, plural, short_text
 from horey.snapshot_contract.model import ReportProfile
 
@@ -102,50 +98,3 @@ GRAFANA_REPORT_PROFILE = ReportProfile(title="Grafana", upgrade_risk_categories=
                                        always_headline_categories=("server_version_changed",), comparison_sides=comparison_sides,
                                        health_header=health_header, link_text="open in Grafana",
                                        occurrence_keys=("dashboard_title", "panel_title", "panel_id", "ref_id", "variable"))
-
-
-def headline(finding: Finding) -> str:
-    """
-    One sentence about a finding.
-
-    :param finding:
-    :return:
-    """
-
-    return engine_report.headline(finding, GRAFANA_REPORT_PROFILE)
-
-
-def headlines(findings: list[Finding], limit: int = MAX_HEADLINES) -> list[str]:
-    """
-    Up to limit sentences from the top findings, see the engine's headlines.
-
-    :param findings: sorted
-    :param limit:
-    :return:
-    """
-
-    return engine_report.headlines(findings, GRAFANA_REPORT_PROFILE, limit)
-
-
-def comparison_report(summary: dict[str, Any], findings: list[Finding]) -> str:
-    """
-    report.md of a comparison.
-
-    :param summary: the comparison summary
-    :param findings: every finding, sorted
-    :return:
-    """
-
-    return engine_report.comparison_report(summary, findings, GRAFANA_REPORT_PROFILE)
-
-
-def health_report(manifest: dict[str, Any], findings: list[Finding]) -> str:
-    """
-    report.md of a snapshot's health check: the problems that exist now, then the upgrade risks.
-
-    :param manifest:
-    :param findings:
-    :return:
-    """
-
-    return engine_report.health_report(manifest, findings, GRAFANA_REPORT_PROFILE)

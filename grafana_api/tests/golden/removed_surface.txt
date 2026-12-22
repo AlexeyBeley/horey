@@ -1,0 +1,99 @@
+# Names of the A0 public surface (public_surface.txt) removed on purpose by the snapshot refactor (step C2: the
+# Grafana snapshot moved to the snapshot engine and horey.snapshot_api), each with where it went.
+horey.grafana_api.snapshot: ALERTING_FILES -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: DEADLINE_MARGIN_SECONDS -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: FORMAT_VERSION -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: GrafanaSnapshotter -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: MAX_ERROR_LIST -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: MCP_MAX_RUNTIME_RANGE -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: MIN_GRAFANA_VERSION -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: NO_OPTIONS_VARIABLE_TYPES -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: PROGRESS_LOG_EVERY -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: PreflightError -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: REQUIRED_PERMISSIONS -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: RETRY_BASE_SECONDS -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: RETRY_MAX_BACKOFF_SECONDS -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: RETRY_STATUS_CODES -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: SERVER_FILES -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: STATUS_COMPLETE -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: STATUS_FAILED -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: STATUS_INCOMPLETE -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: STATUS_RUNNING -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: Snapshot -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: SnapshotClock -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: SnapshotError -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: SnapshotOptions -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: TESTED_GRAFANA_VERSIONS -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: TIMEOUT_SHARE_OF_RUNTIME -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: error_info -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: label_slug -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: logger -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: parse_version -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: server_identity -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot: snapshot_from_storage -> horey.infrastructure_api.snapshot_engine.runtime (Snapshotter, Snapshot, SnapshotClock) and horey.grafana_api.snapshot_provider (SnapshotOptions, the provider)
+horey.grafana_api.snapshot_cli: EXIT_CODES -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_cli: EXIT_ERROR -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_cli: build_parser -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_cli: load_api -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_cli: main -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_cli: print_json -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_cli: run -> horey.snapshot_api.cli
+horey.grafana_api.snapshot_compare: Comparison -> horey.infrastructure_api.snapshot_engine.compare
+horey.grafana_api.snapshot_compare: MAX_TOP_FINDINGS -> horey.infrastructure_api.snapshot_engine.compare
+horey.grafana_api.snapshot_compare: SnapshotComparator -> horey.infrastructure_api.snapshot_engine.compare
+horey.grafana_api.snapshot_compare: SnapshotFormatError -> horey.infrastructure_api.snapshot_engine.compare
+horey.grafana_api.snapshot_compare: check_format -> horey.infrastructure_api.snapshot_engine.compare
+horey.grafana_api.snapshot_findings: count_findings -> horey.infrastructure_api.snapshot_engine.findings
+horey.grafana_api.snapshot_findings: filter_findings -> horey.infrastructure_api.snapshot_engine.findings
+horey.grafana_api.snapshot_findings: finalize_findings -> horey.infrastructure_api.snapshot_engine.findings
+horey.grafana_api.snapshot_findings: group_findings -> horey.infrastructure_api.snapshot_engine.findings
+horey.grafana_api.snapshot_findings: sort_key -> horey.infrastructure_api.snapshot_engine.findings
+horey.grafana_api.snapshot_findings: verdict -> horey.infrastructure_api.snapshot_engine.findings
+horey.grafana_api.snapshot_health: SnapshotView -> horey.infrastructure_api.snapshot_engine.health (the Grafana lookups: GrafanaView)
+horey.grafana_api.snapshot_health: health_check -> horey.infrastructure_api.snapshot_engine.health (the Grafana lookups: GrafanaView)
+horey.grafana_api.snapshot_health: health_check_files -> horey.infrastructure_api.snapshot_engine.health (the Grafana lookups: GrafanaView)
+horey.grafana_api.snapshot_mcp: ApiFactory -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: DEFAULT_CLASSIFICATIONS -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: EVIDENCE_CHARACTERS -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: MAX_OCCURRENCES_IN_FINDING -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: MCP_REQUEST_TIMEOUT_SECONDS -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: OUTPUT_MARGIN -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: finding_evidence -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: fit_dict -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: output_size -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: page -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: redact_output -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: register_snapshot_tools -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: rows_as_lines -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: snapshot_output -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_mcp: snapshot_storage -> horey.snapshot_api.mcp_tools, output and grafana_product (snapshot_api_* tools)
+horey.grafana_api.snapshot_report: CLASSIFICATION_SECTIONS -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_report: MAX_HEADLINES -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_report: MAX_REPORT_OCCURRENCES -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_report: comparison_report -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_report: headline -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_report: headlines -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_report: health_report -> horey.infrastructure_api.snapshot_engine.report
+horey.grafana_api.snapshot_storage: COMPARISONS_DIR_NAME -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: COMPARISON_ID_REGEX -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: DEFAULT_ROOT -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: DIRECTORY_MODE -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: FILE_MODE -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: MANIFEST_FILE_NAME -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: MARKER_FILE_NAME -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: RETENTION_LIMIT -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: ROOT_ENVIRONMENT_VARIABLE -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SAFE_NAME_REGEX -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SNAPSHOT_ID_REGEX -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SNAPSHOT_LOCK_FILE_NAME -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: STORAGE_LOCK_FILE_NAME -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: STORAGE_LOCK_WAIT_SECONDS -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SnapshotIntegrityError -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SnapshotLockedError -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SnapshotNotFoundError -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: SnapshotStorage -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: check_relative_path -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: dumps -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: logger -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: safe_name -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider
+horey.grafana_api.snapshot_storage: utc_now_iso -> horey.infrastructure_api.snapshot_engine.storage; GRAFANA_STORAGE_SETTINGS in horey.grafana_api.snapshot_provider

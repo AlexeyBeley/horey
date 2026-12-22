@@ -1,6 +1,0 @@
-{
- "message": "Data source is working",
- "message_masked": "Data source is working",
- "status": "OK",
- "uid": "ds-horey-influx"
-}

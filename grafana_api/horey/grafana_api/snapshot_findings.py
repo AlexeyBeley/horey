@@ -4,17 +4,13 @@ settings (location keys, the grafana_url / grafana_urls names, title fields, ord
 category or a changed severity needs no engine change. Conditions name the situations that change a category's severity
 or classification (e.g. "used": a removed plugin that panels use is critical).
 
-The finding model and catalog moved to horey.snapshot_contract.findings, grouping, ids, verdict and filters to the
-snapshot engine (horey.infrastructure_api.snapshot_engine.findings); their names stay importable from here.
-
-TEMP: imports the engine while the snapshot code moves (allowed by tests/test_snapshot_boundaries.py).
+The finding model and catalog are horey.snapshot_contract.findings; the engine groups, identifies, orders and judges the
+findings (horey.infrastructure_api.snapshot_engine.findings).
 """
 
 import dataclasses
 from typing import Any
 
-from horey.infrastructure_api.snapshot_engine import findings as engine_findings
-from horey.infrastructure_api.snapshot_engine.findings import count_findings, finalize_findings, group_findings, sort_key, verdict  # pylint: disable= unused-import
 from horey.snapshot_contract.findings import COMPACT_TEXT_LENGTH, Finding, FindingCatalog, short_text  # pylint: disable= unused-import
 from horey.snapshot_contract.model import CLASSIFICATIONS, SEVERITIES, FindingCategory, FindingSettings, downgrade  # pylint: disable= unused-import
 
@@ -265,20 +261,3 @@ def new_finding(category: str, location: dict[str, Any], conditions: tuple[str, 
     """
 
     return CATALOG.new_finding(category, location, conditions, **fields)
-
-
-def filter_findings(findings: list[Finding], min_severity: str = "info", classifications: list[str] | None = None,
-                    categories: list[str] | None = None, dashboard_uid: str = "") -> list[Finding]:
-    """
-    The findings at or above min_severity, of the classifications and categories (None - all), of a dashboard.
-
-    :param findings:
-    :param min_severity:
-    :param classifications:
-    :param categories:
-    :param dashboard_uid:
-    :return:
-    """
-
-    return engine_findings.filter_findings(findings, min_severity, classifications, categories, {"dashboard_uid": dashboard_uid} if dashboard_uid else None,
-                                           CATALOG.category_ids)

@@ -4,8 +4,6 @@ compared item by item - server, plugins, data sources, folders, library panels, 
 live check) and alerting - with the Grafana classification rules (edited dashboards, tool changes, retention rollups,
 late data, other windows). Items are matched by stable keys (uids, panel ids, refIds, variable names), one dashboard at
 a time. The engine (horey.infrastructure_api.snapshot_engine.compare) checks the inputs, groups, judges and writes.
-
-SnapshotComparator, check_format and the re-exported names are TEMP until the refactor's step C2.
 """
 # pylint: disable= too-many-lines
 
@@ -19,11 +17,9 @@ from horey.h_logger import get_logger
 from horey.grafana_api.snapshot_findings import CATEGORIES, DATA_CATEGORIES, PROBLEM_CLASSIFICATIONS, Finding, downgrade, new_finding
 from horey.grafana_api.snapshot_fingerprint import canonical_json, series_key
 from horey.grafana_api.snapshot_health import AUTO_MIGRATED_PANEL_TYPES, GrafanaView
-from horey.grafana_api.snapshot_storage import SnapshotStorage, safe_name
-from horey.infrastructure_api.snapshot_engine import compare as engine_compare
-from horey.infrastructure_api.snapshot_engine.compare import MAX_TOP_FINDINGS, Comparison, SnapshotFormatError  # pylint: disable= unused-import
 from horey.snapshot_contract.diff import MAX_DIFF_CHANGES, changes_message, json_diff, values_equal  # pylint: disable= unused-import
 from horey.snapshot_contract.model import Area, CompareOptionsBase
+from horey.snapshot_contract.paths import safe_name
 from horey.snapshot_contract.timeutil import iso_to_milliseconds as to_milliseconds
 
 logger = get_logger()
@@ -1076,25 +1072,3 @@ class GrafanaComparison:  # pylint: disable= too-many-instance-attributes, too-m
                 message = changes_message(changes) if changes else ""
             if message:
                 self.ctx.add(new_finding(category, {"item": name}, message=message, path=f"{path[:-5]}/{name}"))
-
-
-def check_format(manifest: dict[str, Any]) -> None:
-    """
-    Refuse a snapshot of another major format version; earlier minor versions are supported (TEMP: the engine's).
-
-    :param manifest:
-    :return:
-    """
-
-    from horey.grafana_api.snapshot_provider import GRAFANA_DESCRIPTOR  # pylint: disable= import-outside-toplevel
-    engine_compare.check_format(manifest, GRAFANA_DESCRIPTOR)
-
-
-class SnapshotComparator(engine_compare.SnapshotComparator):
-    """
-    Compares two Grafana snapshots of a storage (TEMP: the engine's comparator with the Grafana descriptor).
-    """
-
-    def __init__(self, storage: SnapshotStorage | None = None) -> None:
-        from horey.grafana_api.snapshot_provider import GRAFANA_DESCRIPTOR  # pylint: disable= import-outside-toplevel
-        super().__init__(storage or SnapshotStorage(), GRAFANA_DESCRIPTOR)

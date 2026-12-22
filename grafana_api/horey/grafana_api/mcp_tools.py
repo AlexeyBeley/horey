@@ -2,9 +2,8 @@
 MCP tools of horey.grafana_api. Loaded by horey.mcp, see mcp/README.md.
 
 No tool changes Grafana: they send GET requests, or POST to the endpoints that query or evaluate and change nothing
-(/api/ds/query, /api/v1/eval). The snapshot tools (snapshot_*) write files on the MCP host only: snapshots and
-comparisons in a temporary directory, lost when the MCP server restarts. The results are formatted by mcp_formatting:
-compact, size capped, without secrets or personal data.
+(/api/ds/query, /api/v1/eval). The results are formatted by mcp_formatting: compact, size capped, without secrets or
+personal data. The Grafana snapshot tools moved to horey.snapshot_api (snapshot_api_grafana_create, snapshot_api_*).
 """
 
 from typing import TYPE_CHECKING, Any, Callable
@@ -44,7 +43,6 @@ from horey.grafana_api.mcp_formatting import (
 )
 from horey.grafana_api.notification_policy import NotificationPolicyTree
 from horey.grafana_api.receiver import Receiver
-from horey.grafana_api.snapshot_mcp import register_snapshot_tools
 
 if TYPE_CHECKING:
     from horey.mcp.mcp_tools_registry import MCPToolsRegistry
@@ -67,7 +65,6 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     register_datasource_tools(registry, grafana_api)
     register_alerting_tools(registry, grafana_api)
     register_notification_tools(registry, grafana_api)
-    register_snapshot_tools(registry, grafana_api)
 
 
 def register_dashboard_tools(registry: "MCPToolsRegistry", grafana_api: ApiFactory) -> None:
@@ -224,7 +221,7 @@ def register_datasource_tools(registry: "MCPToolsRegistry", grafana_api: ApiFact
                 for datasource in grafana_api(configuration_name).init_datasources()]
 
     @registry.tool(read_only=True)
-    def query_datasource(datasource_uid: str, query: str, time_from: str = "now-1h", time_to: str = "now",
+    def query_datasource(datasource_uid: str, query: str, time_from: str = "now-1h", time_to: str = "now",  # pylint: disable= too-many-arguments, too-many-positional-arguments
                          extra: dict[str, Any] | None = None, max_data_points: int = 1000, max_rows: int = 100,
                          configuration_name: str | None = None) -> dict[str, Any]:
         """

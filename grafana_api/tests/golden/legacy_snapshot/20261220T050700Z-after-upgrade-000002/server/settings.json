@@ -1,6 +1,0 @@
-{
- "angularSupportEnabled": false,
- "defaultDatasource": "influx-horey",
- "minRefreshInterval": "5s",
- "unifiedAlertingEnabled": true
-}

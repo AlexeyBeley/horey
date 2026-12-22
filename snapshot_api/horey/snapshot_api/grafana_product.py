@@ -107,14 +107,16 @@ class GrafanaProduct(Product):
             """
             Snapshot a Grafana instance before and after an upgrade, to find what changed. Never changes Grafana; writes
             files on the MCP host only. Workflow:
-            1. Before the upgrade: snapshot_api_grafana_create(label="before-upgrade"). While status is "incomplete",
-               call snapshot_api_grafana_create again with the arguments in next_call (the snapshot_id) until status is
-               "complete"; each call returns within max_runtime_seconds (10 to 600, default 50) and continues where the
-               last one stopped. Then read snapshot_api_health for the problems that exist already and the upgrade risks.
+            1. Before the upgrade: snapshot_api_grafana_create(label="before-upgrade"). While status is "incomplete", call
+               snapshot_api_grafana_create again with the arguments in next_call (the snapshot_id)
+               until status is "complete"; each call returns within max_runtime_seconds (10 to 600, default 50) and
+               continues where the last one stopped. Then read snapshot_api_health for the problems that exist already
+               and the upgrade risks.
             2. Upgrade Grafana.
-            3. After the upgrade: snapshot_api_grafana_create(label="after-upgrade", baseline_snapshot_id=<the before
-               snapshot id>), again repeated with next_call until complete. It replays the before snapshot exactly: the
-               same anchor, windows, query parameters and variable values, plus a live check of the last minutes.
+            3. After the upgrade: snapshot_api_grafana_create(label="after-upgrade",
+               baseline_snapshot_id=<the before snapshot id>), again repeated with next_call until complete. It replays
+               the before snapshot exactly: the same anchor, windows, query parameters and variable values, plus a live
+               check of the last minutes.
             4. snapshot_api_compare(before_snapshot_id, after_snapshot_id): verdict PASS / WARN / FAIL and findings; open
                one with snapshot_api_get_finding.
             Captured: server and build info, feature toggles, plugins, data sources (settings without secrets, health),

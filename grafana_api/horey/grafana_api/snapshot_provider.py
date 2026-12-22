@@ -33,13 +33,13 @@ from horey.grafana_api.snapshot_findings import CATEGORIES, GRAFANA_FINDING_SETT
 from horey.grafana_api.snapshot_compare import CompareOptions, GrafanaComparison
 from horey.grafana_api.snapshot_health import GrafanaView, collect_health_findings
 from horey.grafana_api.snapshot_report import GRAFANA_REPORT_PROFILE
-from horey.grafana_api.snapshot_storage import GRAFANA_STORAGE_SETTINGS
 from horey.grafana_api.snapshot_windows import calculate_interval, dashboard_window, panel_window, query_parameters
 from horey.grafana_api.template_variables import ResolvedVariable, TemplateVariables
 from horey.grafana_api.time_utils import CalendarSettings
 from horey.snapshot_contract import CONTRACT_VERSION
 from horey.snapshot_contract.hashing import json_sha256
-from horey.snapshot_contract.model import Area, BudgetStop, Identity, Phase, PreflightCheck, PreflightResult, SnapshotError, SnapshotOptionsBase
+from horey.snapshot_contract.model import (Area, BudgetStop, Identity, Phase, PreflightCheck, PreflightResult, SnapshotError, SnapshotOptionsBase,
+                                           StorageSettings)
 from horey.snapshot_contract.paths import safe_name
 from horey.snapshot_contract.sanitize import mask_identity, mask_volatile, sanitize, sanitize_message
 from horey.snapshot_contract.timeutil import utc_now_iso
@@ -61,6 +61,12 @@ NO_OPTIONS_VARIABLE_TYPES = ("adhoc", "groupby")
 REQUIRED_PERMISSIONS = (("dashboards:read", "read the dashboards", "always"), ("datasources:query", "query the data sources", "include_data"),
                         ("alert.rules:read", "read the alert rules", "include_alerting"))
 PREFLIGHT_CHECK_ID = "grafana.access"
+# Where the Grafana snapshots live: <system temp>/horey_mcp/grafana_api/snapshots, or this environment variable.
+ROOT_ENVIRONMENT_VARIABLE = "HOREY_GRAFANA_SNAPSHOTS_DIR"
+# At most this many snapshots per Grafana server (server key), incomplete ones included.
+RETENTION_LIMIT = 3
+GRAFANA_STORAGE_SETTINGS = StorageSettings(product="grafana_api", environment_variable=ROOT_ENVIRONMENT_VARIABLE, version_block="grafana",
+                                           version_field="version", retention_limit=RETENTION_LIMIT, server_label="Grafana server")
 MAX_ERROR_LIST = 50
 
 

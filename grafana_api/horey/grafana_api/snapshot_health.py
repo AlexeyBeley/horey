@@ -5,8 +5,7 @@ risks (Angular or deprecated plugins, panel types Grafana migrates, unsigned plu
 that do not support the target version). Findings use the contract's finding model, classification current_state.
 
 GrafanaView holds the Grafana lookups over a snapshot view (horey.snapshot_contract's SnapshotView) the health check
-and the comparison share. The engine groups and orders the findings (health_check and health_check_files are TEMP
-wrappers until the refactor's step C2).
+and the comparison share. The engine runs collect_health_findings through the provider and groups and orders them.
 """
 
 import functools
@@ -14,7 +13,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from horey.grafana_api.snapshot_capture import special_datasource
-from horey.grafana_api.snapshot_findings import Finding, finalize_findings, new_finding
+from horey.grafana_api.snapshot_findings import Finding, new_finding
 from horey.snapshot_contract.paths import safe_name
 from horey.snapshot_contract.sanitize import mask_volatile
 from horey.snapshot_contract.versions import VERSION_REGEX, version_satisfies  # pylint: disable= unused-import
@@ -203,80 +202,6 @@ class GrafanaView:
                 "variables": repr((data.get("variables") or {}).get("used") or {}), "max_data_points": params.get("max_data_points"),
                 "interval_ms": params.get("interval_ms"), "after_evidence": path, "after_snapshot_id": self.id, "after_path": path,
                 "anchor": self.manifest.get("anchor")}
-
-
-class _StorageView:
-    """
-    A snapshot view over a storage object (read_json, list_files, load_manifest).
-    """
-
-    def __init__(self, storage: Any, snapshot_id: str, manifest: dict[str, Any] | None = None) -> None:
-        self.storage = storage
-        self.id = snapshot_id
-        self.manifest = manifest if manifest is not None else storage.load_manifest(snapshot_id)
-
-    def read(self, relative_path: str, default: Any = None) -> Any:
-        """
-        A file of the snapshot, default when missing or unreadable.
-
-        :param relative_path:
-        :param default:
-        :return:
-        """
-
-        try:
-            value = self.storage.read_json(self.id, relative_path, default)
-        except ValueError:
-            return default
-        return default if value is None else value
-
-    def files(self, relative_dir: str) -> list[str]:
-        """
-        The file names of a directory.
-
-        :param relative_dir:
-        :return:
-        """
-
-        return self.storage.list_files(self.id, relative_dir)
-
-
-class SnapshotView(GrafanaView):
-    """
-    The Grafana lookups of a snapshot of a storage (the signature before the refactor).
-    """
-
-    def __init__(self, storage: Any, snapshot_id: str, manifest: dict[str, Any] | None = None) -> None:
-        super().__init__(_StorageView(storage, snapshot_id, manifest))
-        self.storage = storage
-
-
-def health_check(storage: Any, snapshot_id: str, target_version: str | None = None) -> list[Finding]:
-    """
-    The problems a snapshot shows by itself, and the upgrade risks; target_version adds the plugins that do not support
-    it. Identical problems are grouped.
-
-    :param storage:
-    :param snapshot_id:
-    :param target_version: e.g. "13.4.0"
-    :return: findings, classification current_state, most severe first
-    """
-
-    return health_check_files(storage, snapshot_id, None, target_version)
-
-
-def health_check_files(storage: Any, snapshot_id: str, manifest: dict[str, Any] | None, target_version: str | None = None) -> list[Finding]:
-    """
-    health_check with the manifest already in memory.
-
-    :param storage:
-    :param snapshot_id:
-    :param manifest:
-    :param target_version:
-    :return:
-    """
-
-    return finalize_findings(collect_health_findings(SnapshotView(storage, snapshot_id, manifest), target_version))
 
 
 def collect_health_findings(view: GrafanaView, target_version: str | None = None) -> list[Finding]:

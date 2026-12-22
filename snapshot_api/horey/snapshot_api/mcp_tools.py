@@ -92,8 +92,8 @@ def register_generic_tools(registry: "MCPToolsRegistry", api: SnapshotApi) -> No
         """
         The state of a snapshot as the last create call left it: status (running, incomplete, complete, failed),
         progress per item type (done / total / errors), counts, the first errors, next_call when work remains (call the
-        create tool with it). Does no work: nothing runs between create calls. Snapshots are lost when the MCP server
-        restarts. product: only when two products hold the id.
+        create tool with it). Does no work: nothing runs between create calls.
+        Snapshots are lost when the MCP server restarts. product: only when two products hold the id.
         """
         found, storage = api.locate(snapshot_id, product)
         snapshot, being_written = operations.status(storage, snapshot_id)
