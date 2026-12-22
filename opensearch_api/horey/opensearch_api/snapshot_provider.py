@@ -20,6 +20,7 @@ from horey.opensearch_api.opensearch_api import OpensearchAPI, OpensearchAPIErro
 from horey.opensearch_api.snapshot_data import OpenSearchDataCapture
 from horey.opensearch_api.snapshot_findings import CATEGORIES, FINDING_SETTINGS, REPORT_PROFILE
 from horey.opensearch_api.snapshot_options import OpenSearchSnapshotOptions
+from horey.opensearch_api.snapshot_preflight import OpenSearchPreflight, preflight_record
 from horey.opensearch_api.snapshot_rules import parse_opensearch_version
 from horey.snapshot_contract import CONTRACT_VERSION
 from horey.snapshot_contract.model import Area, CompareOptionsBase, Identity, Phase, PreflightCheck, StorageSettings
@@ -279,25 +280,24 @@ class OpenSearchSnapshotProvider(OpenSearchSnapshotDescriptor):
 
     def preflight_checks(self, options: OpenSearchSnapshotOptions) -> list[PreflightCheck]:
         """
-        Every access check the capture needs.
+        The gate (connection, credentials, version) and one REST lane check per route the capture reads.
 
         :param options:
         :return:
         """
 
-        del options
-        return []
+        return OpenSearchPreflight(self, options).checks()
 
     @staticmethod
     def preflight_record(report: Any) -> dict[str, Any]:
         """
-        What the manifest keeps of a passed preflight.
+        The cluster, the server's time, the outcome of every check, the routes not available, the warnings.
 
         :param report:
         :return:
         """
 
-        return report.to_dict() if hasattr(report, "to_dict") else {}
+        return preflight_record(report)
 
     def manifest_fields(self, options: OpenSearchSnapshotOptions, baseline: dict[str, Any] | None, preflight: dict[str, Any]) -> dict[str, Any]:
         """
