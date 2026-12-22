@@ -288,7 +288,8 @@
       "Sid": "ReadOnlySts",
       "Effect": "Allow",
       "Action": [
-        "sts:DecodeAuthorizationMessage"
+        "sts:DecodeAuthorizationMessage",
+        "sts:GetCallerIdentity"
       ],
       "Resource": "*"
     },

@@ -26,7 +26,8 @@ class IAMInspectionAPI(InspectionAPI):
                 "list_instance_profiles": "iam:ListInstanceProfiles",
                 "get_account_summary": "iam:GetAccountSummary",
                 "get_access_key_last_used": "iam:GetAccessKeyLastUsed"},
-        "sts": {"decode_authorization_message": "sts:DecodeAuthorizationMessage"},
+        "sts": {"decode_authorization_message": "sts:DecodeAuthorizationMessage",
+                "get_caller_identity": "sts:GetCallerIdentity"},
         "resourcegroupstaggingapi": {"get_resources": "tag:GetResources"},
     }
 
@@ -93,6 +94,16 @@ class IAMInspectionAPI(InspectionAPI):
         decoded = self.aws_api.sts_client.decode_authorization_message_raw(
             self.region, {"EncodedMessage": encoded_message.strip()})
         return json.loads(decoded["DecodedMessage"])
+
+    def get_caller_identity(self, region: str | None = None) -> dict[str, Any]:
+        """
+        The identity of the credentials in use (GetCallerIdentity, allowed to every identity): Account, Arn, UserId.
+
+        :param region: the STS endpoint's region, default the environment region
+        :return:
+        """
+
+        return self.aws_api.sts_client.get_caller_identity_raw(self.get_region(region))
 
     def list_roles(self, name_contains: str = "", path_prefix: str = "",
                    limit: int | None = None) -> tuple[list[dict[str, Any]], bool]:

@@ -41,6 +41,18 @@ class STSClient(Boto3Client):
                                      "DecodedMessage", filters_req=filters_req):
             return response
 
+    def get_caller_identity_raw(self, region, filters_req=None):
+        """
+        GetCallerIdentity response without ResponseMetadata: Account, Arn, UserId of the credentials in use.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetCallerIdentity request (empty)
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_caller_identity, filters_req=filters_req)
+
     def decode_authorization_message_raw(self, region, filters_req=None):
         """
         DecodeAuthorizationMessage response without ResponseMetadata.

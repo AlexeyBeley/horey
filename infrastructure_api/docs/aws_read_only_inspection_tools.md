@@ -328,6 +328,10 @@ the read-only policy; grant them to the MCP service role separately.
   (`summary=false` for the text); new `opensearch_list_domain_packages` and `opensearch_get_domain_metrics`
   (`MonitoringInspectionAPI.get_metrics_data`: several metrics per `GetMetricData` request, pages followed). New
   `horey.aws_api` `OpensearchClient.yield_list_packages_for_domain_raw`. IAM policy: + `es:ListPackagesForDomain`.
+* OpenSearch AWS snapshot provider (`horey.infrastructure_api.opensearch_aws_snapshot`): reads only through the
+  inspection APIs above; its preflight gate checks the credentials with `IAMInspectionAPI.get_caller_identity` (new
+  `horey.aws_api` `STSClient.get_caller_identity_raw`). IAM policy: + `sts:GetCallerIdentity` (allowed to every
+  identity: listed so the policy names every call).
 * No `ReadOnlyClient` guard: the inspection APIs call explicit `*_raw` / `yield_*_raw` methods of the environment's
   `horey.aws_api` clients (new `CloudTrailClient`, `ResourceGroupsTaggingAPIClient`, `Route53ResolverClient`); the
   IAM role is the guard. Errors: `horey.aws_api` `AWSAPIError` (was `AWSReadOnlyError`). CloudTrail tools moved from
