@@ -17,7 +17,7 @@ import requests
 
 from horey.opensearch_api import __version__
 from horey.opensearch_api.opensearch_api import OpensearchAPI, OpensearchAPIError, OpensearchDeadlineError, OpensearchReadOnlyError
-from horey.opensearch_api.snapshot_capture import OpenSearchCapture
+from horey.opensearch_api.snapshot_data import OpenSearchDataCapture
 from horey.opensearch_api.snapshot_findings import CATEGORIES, FINDING_SETTINGS, REPORT_PROFILE
 from horey.opensearch_api.snapshot_options import OpenSearchSnapshotOptions
 from horey.opensearch_api.snapshot_rules import parse_opensearch_version
@@ -322,7 +322,7 @@ class OpenSearchSnapshotProvider(OpenSearchSnapshotDescriptor):
         :return:
         """
 
-        return OpenSearchCapture(ctx).phases()
+        return OpenSearchDataCapture(ctx).phases()
 
     def capture_progress(self, ctx: Any) -> None:
         """
@@ -332,7 +332,7 @@ class OpenSearchSnapshotProvider(OpenSearchSnapshotDescriptor):
         :return:
         """
 
-        OpenSearchCapture(ctx).progress()
+        OpenSearchDataCapture(ctx).progress()
 
     def finish_capture(self, ctx: Any) -> None:
         """
@@ -342,4 +342,4 @@ class OpenSearchSnapshotProvider(OpenSearchSnapshotDescriptor):
         :return:
         """
 
-        OpenSearchCapture(ctx).finish()
+        OpenSearchDataCapture(ctx).finish()

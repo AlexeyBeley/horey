@@ -156,6 +156,7 @@ class FakeOpenSearch:  # pylint: disable= too-many-instance-attributes, too-many
         self.failures: dict[str, list[Any]] = {}
         self.permanent_failures: dict[str, Any] = {}
         self.calls: list[tuple[str, str, Any]] = []
+        self.queries: list[tuple[str, str, dict[str, str]]] = []
         self.lock = threading.Lock()
         self.in_flight = 0
         self.max_in_flight = 0
@@ -220,6 +221,7 @@ class FakeOpenSearch:  # pylint: disable= too-many-instance-attributes, too-many
             body = json.loads(kwargs["data"])
         with self.lock:
             self.calls.append((method, path, copy.deepcopy(body)))
+            self.queries.append((method, path, dict(query)))
             self.in_flight += 1
             self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
