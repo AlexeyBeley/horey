@@ -2852,17 +2852,18 @@ class AWSAPI:
 
         self.ec2_client.provision_route_table(route_table)
 
-    def provision_ec2_instance(self, ec2_instance, wait_until_active=False):
+    def provision_ec2_instance(self, ec2_instance, wait_until_active=False, reuse_stopped=True):
         """
         Self explanatory
 
         @param ec2_instance:
         @param wait_until_active:
+        @param reuse_stopped: see EC2Client.provision_ec2_instance.
         @return:
         """
 
         self.ec2_client.provision_ec2_instance(
-            ec2_instance, wait_until_active=wait_until_active
+            ec2_instance, wait_until_active=wait_until_active, reuse_stopped=reuse_stopped
         )
 
     def provision_ecs_capacity_provider(self, ecs_capacity_provider):

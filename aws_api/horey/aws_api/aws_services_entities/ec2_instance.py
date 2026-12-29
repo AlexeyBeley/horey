@@ -43,6 +43,8 @@ class EC2Instance(AwsObject):
         self.public_ip_address = None
         self.private_ip_address = None
         self.placement = {}
+        self.disable_api_termination = None
+        self.metadata_options = None
 
         if from_cache:
             self._init_instance_from_cache(dict_src)
@@ -344,6 +346,11 @@ class EC2Instance(AwsObject):
         """
         Generate run instance request.
 
+        disable_api_termination and metadata_options are sent only when set (not None).
+        Note: update_from_raw_response fills metadata_options with the AWS response shape
+        (e.g. "State", "HttpPutResponseHopLimit", "InstanceMetadataTags"), so an object updated
+        from AWS should not be reused to generate a create request.
+
         :return:
         """
 
@@ -359,6 +366,12 @@ class EC2Instance(AwsObject):
 
         if self.iam_instance_profile is not None:
             request["IamInstanceProfile"] = self.iam_instance_profile
+
+        if self.disable_api_termination is not None:
+            request["DisableApiTermination"] = self.disable_api_termination
+
+        if self.metadata_options is not None:
+            request["MetadataOptions"] = self.metadata_options
 
         tags = copy.deepcopy(self.tags)
         for tag in tags:

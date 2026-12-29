@@ -202,19 +202,43 @@ class EC2APIMCPTools(BaseMCPTools):
         @self.registry.tool()
         def ec2_provision_ubuntu_24_04_instance(name: str, security_group_names: list[str], instance_type: str = "",
                                                 architecture: str = "amd64", volume_size: int = 30, key_name: str = "",
-                                                wait: bool = False,
+                                                wait: bool = False, subnet_type: str = "private",
+                                                volume_encrypted: bool = False, disable_api_termination: bool = False,
+                                                imdsv2_required: bool = False,
                                                 configuration_name: str | None = None) -> dict[str, Any]:
             """
-            Create an Ubuntu 24.04 EC2 instance in an environment private subnet (no public IP), tagged Name=name,
-            unless a running or pending instance with this name exists. Costs money while it runs.
+            Create an Ubuntu 24.04 EC2 instance in an environment private or public subnet (no auto-assigned public
+            IP), tagged Name=name, unless a pending, running, stopping or stopped instance with this name exists -
+            it is returned untouched. Costs money while it runs.
             security_group_names: of the environment VPC. instance_type: default t3a.medium (amd64), t4g.medium (arm64).
             key_name: default - a new key "key_<name>", its private key saved to Secrets Manager.
             volume_size: root gp3 volume GB. wait: until the instance runs (minutes), else return right away.
+            subnet_type: "private" or "public". volume_encrypted: encrypt the root volume.
+            disable_api_termination: termination protection. imdsv2_required: require IMDSv2.
+            These options apply only at creation. For a static public IP use ec2_provision_elastic_address.
             """
             api = self.ec2_api(configuration_name)
             security_groups = [api.get_security_group(name=group_name) for group_name in security_group_names]
             ec2_instance = api.provision_ubuntu_24_04_instance(name, security_groups=security_groups,
                                                                volume_size=volume_size, key_name=key_name or None,
                                                                instance_type=instance_type or None,
-                                                               architecture=architecture, asynchronous=not wait)
+                                                               architecture=architecture, asynchronous=not wait,
+                                                               subnet_type=subnet_type,
+                                                               volume_encrypted=volume_encrypted,
+                                                               disable_api_termination=disable_api_termination,
+                                                               imdsv2_required=imdsv2_required)
             return ec2_instance_summary(ec2_instance)
+
+        @self.registry.tool(idempotent=True)
+        def ec2_provision_elastic_address(name: str, instance_name: str = "",
+                                          configuration_name: str | None = None) -> dict[str, Any]:
+            """
+            Allocate an Elastic IP tagged Name=name in the environment region if it does not exist and, when
+            instance_name is given, associate it with that instance (by Name tag). Costs money.
+            Already associated with the instance - no change. Associated elsewhere - error, never re-associated.
+            """
+            api = self.ec2_api(configuration_name)
+            ec2_instance = api.get_instance(name=instance_name) if instance_name else None
+            elastic_address = api.provision_elastic_address(name, ec2_instance=ec2_instance)
+            return {"name": name, "allocation_id": elastic_address.id, "public_ip": elastic_address.public_ip,
+                    "instance_id": elastic_address.instance_id, "association_id": elastic_address.association_id}

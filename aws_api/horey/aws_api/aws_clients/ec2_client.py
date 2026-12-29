@@ -2448,40 +2448,68 @@ class EC2Client(Boto3Client):
             final_result.extend(instance["Instances"])
         return [EC2Instance(instance) for instance in final_result]
 
+    def _find_existing_ec2_instance(self, ec2_instance: EC2Instance, reuse_stopped):
+        """
+        Find the single existing instance with ec2_instance Name tag and update ec2_instance from it.
+
+        :param ec2_instance:
+        :param reuse_stopped: see provision_ec2_instance.
+        :return: True if found, False otherwise.
+        """
+
+        name = ec2_instance.get_tagname()
+        existing_states = [EC2Instance.State.PENDING, EC2Instance.State.RUNNING]
+        existing_state_names = ["pending", "running"]
+        if reuse_stopped:
+            existing_states += [EC2Instance.State.STOPPING, EC2Instance.State.STOPPED]
+            existing_state_names += ["stopping", "stopped"]
+
+        filters = {
+            "Filters": [{"Name": "tag:Name", "Values": [name]},
+                        {"Name": "instance-state-name", "Values": existing_state_names}]
+        }
+        existing_instances = []
+        for region_ec2_instance in self.get_region_ec2_instances(ec2_instance.region, custom_filters=filters):
+            # Tag filter values are wildcards - compare exactly.
+            if region_ec2_instance.get_tagname(ignore_missing_tag=True) != name:
+                continue
+            if region_ec2_instance.get_state() not in existing_states:
+                continue
+            existing_instances.append(region_ec2_instance)
+
+        if not existing_instances:
+            return False
+
+        if len(existing_instances) > 1:
+            raise RuntimeError(f"Found {len(existing_instances)} existing EC2 instances named '{name}': "
+                               f"{[instance.id for instance in existing_instances]}")
+
+        existing_instance = existing_instances[0]
+        logger.info(f"Found existing EC2 instance '{name}': {existing_instance.id}, "
+                    f"state: {existing_instance.state.get('Name')}")
+        ec2_instance.update_from_raw_response(existing_instance.dict_src)
+        return True
+
     def provision_ec2_instance(
-            self, ec2_instance: EC2Instance, wait_until_active=False, tagname_uid=True,
+            self, ec2_instance: EC2Instance, wait_until_active=False, tagname_uid=True, reuse_stopped=True,
     ):
         """
         Provision EC2 instance if not exists.
 
+        When tagname_uid is set, an existing instance with the same Name tag is reused:
+        ec2_instance is updated from it and nothing is created. The existing instance state is left
+        untouched (a stopped instance is not started, wait_until_active is not applied to it).
+
         :param ec2_instance:
-        :param wait_until_active:
-        :param tagname_uid:
+        :param wait_until_active: wait for a newly created instance to run.
+        :param tagname_uid: Name tag is the instance unique id.
+        :param reuse_stopped: True - pending, running, stopping and stopped instances count as existing.
+            False - only pending and running ones (old behaviour: a stopped instance is ignored and a new one created).
         :return:
         """
 
-        if tagname_uid:
-            filter_by_tag = {
-                "Filters": [{"Name": "tag:Name", "Values": [ec2_instance.get_tagname()]}]
-            }
-            region_ec2_instances = self.get_region_ec2_instances(
-                ec2_instance.region, custom_filters=filter_by_tag
-            )
-            for region_ec2_instance in region_ec2_instances:
-                if region_ec2_instance.get_state() not in [
-                    region_ec2_instance.State.RUNNING,
-                    region_ec2_instance.State.PENDING,
-                ]:
-                    continue
-
-                if (
-                        region_ec2_instance.get_tagname(ignore_missing_tag=True)
-                        == ec2_instance.get_tagname()
-                ):
-                    ec2_instance.update_from_raw_response(region_ec2_instance.dict_src)
-                    return
-
-                raise RuntimeError("Filter by tag Name did not work.")
+        if tagname_uid and self._find_existing_ec2_instance(ec2_instance, reuse_stopped):
+            return
 
         try:
             response = self.provision_ec2_instance_raw(ec2_instance.region,
@@ -2491,6 +2519,7 @@ class EC2Client(Boto3Client):
         except Exception as exception_inst:
             logger.warning(repr(exception_inst))
             raise
+        logger.info(f"Created EC2 instance '{ec2_instance.get_tagname()}': {ec2_instance.id}")
 
         if wait_until_active:
             try:
@@ -3210,4 +3239,3 @@ class EC2Client(Boto3Client):
         return list(self.execute(
             self.get_session_client(region=region).describe_instance_type_offerings, "InstanceTypeOfferings", filters_req=filters_req
         ))
-

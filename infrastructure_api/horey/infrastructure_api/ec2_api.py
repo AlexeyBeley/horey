@@ -9,6 +9,7 @@ from horey.h_logger import get_logger
 from horey.aws_api.aws_services_entities.ec2_security_group import EC2SecurityGroup
 from horey.infrastructure_api.ec2_api_configuration_policy import EC2APIConfigurationPolicy
 from horey.aws_api.aws_services_entities.ec2_instance import EC2Instance
+from horey.aws_api.aws_services_entities.elastic_address import ElasticAddress
 logger = get_logger()
 
 
@@ -145,10 +146,20 @@ class EC2API:
             raise RuntimeError(f"Can not find single AMI using filter: {filter_request}")
         return amis[0]
 
-    # pylint: disable=too-many-positional-arguments, too-many-arguments
-    def provision_ubuntu_24_04_instance(self, name: str, security_groups=None, volume_size=None, key_name=None, instance_type=None, architecture="amd64", asynchronous=False):
+    # pylint: disable=too-many-positional-arguments, too-many-arguments, too-many-locals, too-many-branches
+    def provision_ubuntu_24_04_instance(self, name: str, security_groups=None, volume_size=None, key_name=None,
+                                        instance_type=None, architecture="amd64", asynchronous=False,
+                                        subnet_type="private",
+                                        associate_public_ip_address=False,
+                                        volume_encrypted=False,
+                                        disable_api_termination=False,
+                                        imdsv2_required=False,
+                                        subnet_id=None):
         """
-        Provision instance.
+        Provision instance, unless an instance with this Name tag exists.
+
+        An existing pending, running, stopping or stopped instance with this name is returned untouched:
+        it is not started, modified or replaced. All the options below apply only when a new instance is created.
 
         :param asynchronous: return without waiting for the instance to run.
         :param instance_type: Default: t3a.medium (amd64), t4g.medium (arm64).
@@ -157,11 +168,29 @@ class EC2API:
         :param name:
         :param security_groups: EC2SecurityGroup list.
         :param volume_size: GB, default 30.
+        :param subnet_type: "private" - environment private subnets, "public" - environment public subnets.
+        :param associate_public_ip_address: auto-assign a public IP to the primary network interface.
+        :param volume_encrypted: encrypt the root volume.
+        :param disable_api_termination: enable termination protection.
+        :param imdsv2_required: require IMDSv2 tokens.
+        :param subnet_id: explicit subnet id, must be one of the subnet_type subnets, e.g. "subnet-horey".
         :return:
         """
 
         if not security_groups:
             raise ValueError("security_groups were not set")
+
+        if subnet_type == "private":
+            subnets = self.environment_api.private_subnets
+        elif subnet_type == "public":
+            subnets = self.environment_api.public_subnets
+        else:
+            raise ValueError(f"subnet_type must be 'private' or 'public', got: '{subnet_type}'")
+
+        if subnet_id is not None:
+            subnets = [subnet for subnet in subnets if subnet.id == subnet_id]
+            if not subnets:
+                raise ValueError(f"Subnet '{subnet_id}' is not one of the environment {subnet_type} subnets")
 
         if instance_type is None:
             if architecture == "amd64":
@@ -194,11 +223,14 @@ class EC2API:
 
         ec2_instance.ebs_optimized = True
         ec2_instance.instance_initiated_shutdown_behavior = "stop"
-        available_subnets = self.choose_subnets_with_instance_type_offerings(instance_type, self.environment_api.private_subnets)
+        available_subnets = self.choose_subnets_with_instance_type_offerings(instance_type, subnets)
+        if not available_subnets:
+            raise RuntimeError(f"No environment {subnet_type} subnet{f' {subnet_id}' if subnet_id else 's'} "
+                               f"in an availability zone offering instance type '{instance_type}'")
 
         ec2_instance.network_interfaces = [
             {
-                "AssociatePublicIpAddress": False,
+                "AssociatePublicIpAddress": associate_public_ip_address,
                 "DeleteOnTermination": True,
                 "Description": "Primary network interface",
                 "DeviceIndex": 0,
@@ -221,9 +253,65 @@ class EC2API:
                 },
             }
         ]
+        if volume_encrypted:
+            ec2_instance.block_device_mappings[0]["Ebs"]["Encrypted"] = True
+        if disable_api_termination:
+            ec2_instance.disable_api_termination = True
+        if imdsv2_required:
+            ec2_instance.metadata_options = {"HttpTokens": "required", "HttpEndpoint": "enabled"}
         ec2_instance.monitoring = {"Enabled": False}
         self.environment_api.aws_api.provision_ec2_instance(ec2_instance, wait_until_active=not asynchronous)
         return ec2_instance
+
+    def provision_elastic_address(self, name: str, ec2_instance=None):
+        """
+        Allocate (if missing) an Elastic IP tagged Name=name in the environment region and,
+        when ec2_instance is given, associate it with the instance.
+
+        An address already associated with another instance or network interface raises RuntimeError:
+        it is never re-associated silently. Nothing is released.
+
+        :param name: Name tag value, e.g. "eip-horey".
+        :param ec2_instance: EC2Instance to associate the address with.
+        :return: ElasticAddress
+        """
+
+        elastic_address = ElasticAddress({})
+        elastic_address.region = self.environment_api.region
+        elastic_address.tags = [dict(tag) for tag in self.environment_api.configuration.tags
+                                if tag["Key"] != "Name"]
+        elastic_address.tags.append({
+            "Key": "Name",
+            "Value": name
+        })
+        self.environment_api.aws_api.provision_elastic_address(elastic_address)
+
+        if ec2_instance is None:
+            return elastic_address
+
+        if not ec2_instance.id:
+            raise ValueError(f"EC2 instance has no id, can not associate elastic address '{name}'")
+
+        if elastic_address.instance_id == ec2_instance.id:
+            logger.info(f"Elastic address '{name}' {elastic_address.public_ip} is already associated with "
+                        f"{ec2_instance.id}")
+            return elastic_address
+
+        if elastic_address.association_id:
+            raise RuntimeError(f"Elastic address '{name}' {elastic_address.public_ip} is associated with "
+                               f"instance {elastic_address.instance_id}, network interface "
+                               f"{elastic_address.network_interface_id}, expected instance {ec2_instance.id}")
+
+        logger.info(f"Associating elastic address '{name}' {elastic_address.public_ip} with {ec2_instance.id}")
+        self.environment_api.aws_api.associate_elastic_address(ec2_instance, elastic_address)
+
+        filters = {"AllocationIds": [elastic_address.id]}
+        addresses = self.environment_api.aws_api.ec2_client.get_region_elastic_addresses(
+            self.environment_api.region, filters_req=filters)
+        if len(addresses) != 1:
+            raise RuntimeError(f"Expected to find single elastic address by {filters}, found: {len(addresses)}")
+        elastic_address.update_from_raw_response(addresses[0].dict_src)
+        return elastic_address
 
     def choose_subnets_with_instance_type_offerings(self, instance_type, subnets):
         """
