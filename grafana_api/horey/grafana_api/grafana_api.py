@@ -162,14 +162,18 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
         return self._request("post", request_path, data=data, old_style=old_style, params=params,
                              expected=(200, 201, 202)).json()
 
-    def put(self, request_path, data, params=None):
+    def put(self, request_path, data, params=None, old_style: bool = False,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+            headers: dict[str, str] | None = None):
         """
-        Execute post call
+        Execute put call
         @param request_path:
+        @param data:
         @param params: URL query parameters
+        @param old_style: /api/ instead of /apis/
+        @param headers: extra request headers, merged over the default ones. Never logged.
         @return:
         """
-        return self._request("put", request_path, data=data, params=params).json()
+        return self._request("put", request_path, data=data, old_style=old_style, params=params, headers=headers).json()
 
     def delete(self, request_path, params=None):
         """
@@ -181,7 +185,8 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
         return self._request("delete", request_path, params=params, expected=(200, 202)).json()
 
     def _request(self, method: str, request_path: str, data: Any = None, old_style: bool = False,  # pylint: disable= too-many-arguments, too-many-positional-arguments
-                 params: dict[str, Any] | None = None, expected: tuple[int, ...] = (200, 201)) -> requests.Response:
+                 params: dict[str, Any] | None = None, expected: tuple[int, ...] = (200, 201),
+                 headers: dict[str, str] | None = None) -> requests.Response:
         """
         Send the request, raise GrafanaAPIError on an unexpected status code.
 
@@ -191,12 +196,14 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
         :param old_style: /api/ instead of /apis/
         :param params: URL query parameters, sent with requests' params.
         :param expected: accepted status codes
+        :param headers: extra request headers, merged over the default ones. Never logged: they may hold credentials.
         :return:
         """
 
-        headers = {"Content-Type": "application/json"}
+        default_headers = {"Content-Type": "application/json"}
         if self.token is not None:
-            headers["Authorization"] = f"Bearer {self.token}"
+            default_headers["Authorization"] = f"Bearer {self.token}"
+        headers = {**default_headers, **(headers or {})}
         timeout = self.request_timeout
         if self.deadline is not None:
             remaining = self.deadline - self.clock()
@@ -1233,14 +1240,17 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
         """
         Reconcile all the rules of one folder and group: the group is the ownership boundary, only its rules are
         created, updated or deleted. The folder must exist (provision_folder), the contact points too.
+        Then the group's evaluation interval is reconciled (provision_alert_rule_group_interval): the AlertRule API
+        ignores spec.trigger.interval of grouped rules, a new group would stay at Grafana's 60s default.
 
         :param desired_rules: the complete set, the group index follows the list order. Folder and group are set here.
-            Empty with delete_stale - delete the whole group.
+            Empty with delete_stale - delete the whole group, no interval write.
         :param folder_uid:
-        :param group: the group's rules have the same trigger.interval.
+        :param group: the group's rules have the same trigger.interval, it becomes the group's interval.
         :param delete_stale: delete the group's rules missing in desired_rules.
-        :param dry_run: the server validates the writes but stores nothing.
-        :return: {"created": [names], "updated": [...], "unchanged": [...], "deleted": [...]}
+        :param dry_run: the server validates the rule writes but stores nothing, the group interval is only read.
+        :return: {"created": [names], "updated": [...], "unchanged": [...], "deleted": [...],
+            "group_interval_updated": [group] when the group interval was (dry run: would be) changed, else []}
         """
 
         AlertRule.validate_label_value(folder_uid, "folder_uid", allow_empty=False)
@@ -1252,6 +1262,9 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
             rule.set_folder_uid(folder_uid)
             rule.set_group(group, index)
             rule.validate()
+        # Read before the rule writes: they update the desired rules from the server copies, which carry the
+        # group's current interval.
+        desired_interval = desired_rules[0].spec["trigger"]["interval"] if desired_rules else None
 
         current_rules = self.init_alert_rules(folder_uid=folder_uid, group=group)
         self._check_alert_rules_ownership(desired_rules, current_rules, folder_uid, group)
@@ -1274,9 +1287,125 @@ class GrafanaAPI:  # pylint: disable= too-many-instance-attributes
                 elif self.delete_alert_rule(rule.name, dry_run=dry_run):
                     ret["deleted"].append(rule.name)
 
+        # After the rule writes: a new group exists only now, created at the 60s default.
+        ret["group_interval_updated"] = [group] if desired_interval is not None and self._provision_alert_rules_group_interval(
+            desired_rules, folder_uid, group, desired_interval, dry_run) else []
+
         logger.info(f"Provisioned alert rules folder={folder_uid} group={group}: "
                     f"{' '.join(f'{key}={len(names)}' for key, names in ret.items())}")
         return ret
+
+    def _provision_alert_rules_group_interval(self, desired_rules: list[AlertRule], folder_uid: str, group: str,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                                              interval: str, dry_run: bool) -> bool:
+        """
+        provision_alert_rules' group interval step, after the rule writes.
+
+        :param desired_rules: not empty. Their trigger.interval is set back to interval when the group has it.
+        :param folder_uid:
+        :param group:
+        :param interval: the desired rules' trigger.interval, read before the rule writes.
+        :param dry_run:
+        :return: the group interval was (dry run: would be) changed.
+        """
+
+        result = self.provision_alert_rule_group_interval(folder_uid, group, interval, dry_run=dry_run)
+        if result in ("updated", "unchanged"):
+            # The rule writes copied the old group interval from the server into the rules: the group has the
+            # desired one now, and the rules stay usable as the desired set of a next call.
+            for rule in desired_rules:
+                rule.spec["trigger"]["interval"] = interval
+        elif result == "missing":
+            if not dry_run:
+                raise RuntimeError(f"Alert rule group {folder_uid}/{group} is missing after provisioning "
+                                   f"{len(desired_rules)} rules: its interval was not set")
+            logger.info(f"Dry run: alert rule group {folder_uid}/{group} is new, its interval would be set after "
+                        f"the rules are created")
+        return result in ("updated", "dry_run")
+
+    def _alert_rule_group_path(self, folder_uid: str, group: str) -> str:
+        """
+        Relative provisioning API path of a rule group (old style, /api/). Folder and group go into the path, so they
+        are validated.
+
+        :param folder_uid:
+        :param group:
+        :return:
+        """
+
+        AlertRule.validate_label_value(folder_uid, "folder_uid", allow_empty=False)
+        AlertRule.validate_label_value(group, "group", allow_empty=False)
+        return f"v1/provisioning/folder/{folder_uid}/rule-groups/{group}"
+
+    def get_alert_rule_group_raw(self, folder_uid: str, group: str) -> dict[str, Any] | None:
+        """
+        Rule group from the provisioning API: {"title", "folderUid", "interval" (int seconds), "rules": [...]}.
+
+        :param folder_uid:
+        :param group:
+        :return: None if the group does not exist (has no rules).
+        """
+
+        path = self._alert_rule_group_path(folder_uid, group)
+        try:
+            return self._call_with_retries(f"get alert rule group {folder_uid}/{group}",
+                                           lambda: self.get(path, old_style=True))
+        except GrafanaAPIError as error_inst:
+            if error_inst.status_code == 404:
+                return None
+            raise
+
+    def provision_alert_rule_group_interval(self, folder_uid: str, group: str, interval: str,
+                                            dry_run: bool = False) -> str:
+        """
+        Set the evaluation interval of an existing rule group, only when it differs. In Grafana the interval belongs to
+        the group: the AlertRule API ignores spec.trigger.interval of grouped rules, only the rule-group endpoint
+        changes it.
+        The PUT replaces the whole group (a rule left out is deleted), so the GET body is sent back with only "interval"
+        changed, with X-Disable-Provenance (else the rules become read-only "api" provisioned in the UI). The group is
+        read again after the PUT: same rule uids in the same order and the new interval, else RuntimeError.
+
+        :param folder_uid:
+        :param group:
+        :param interval: Prometheus duration, e.g. "5m": more than 0, a multiple of BASE_EVALUATION_INTERVAL_SECONDS.
+        :param dry_run: read and log only. The rule-group endpoints have no server side dry run.
+        :return: "missing" (no such group), "unchanged", "dry_run" (would update) or "updated"
+        """
+
+        path = self._alert_rule_group_path(folder_uid, group)
+        milliseconds = AlertRule.parse_duration(interval)
+        base_milliseconds = AlertRule.BASE_EVALUATION_INTERVAL_SECONDS * 1000
+        if milliseconds <= 0 or milliseconds % base_milliseconds:
+            raise ValueError(f"Invalid alert rule group interval {interval!r}: expected more than 0 and a multiple of "
+                             f"{AlertRule.BASE_EVALUATION_INTERVAL_SECONDS}s")
+        desired_seconds = milliseconds // 1000
+
+        current = self.get_alert_rule_group_raw(folder_uid, group)
+        if current is None:
+            logger.info(f"Alert rule group {folder_uid}/{group} does not exist, no interval to set")
+            return "missing"
+        if current.get("interval") == desired_seconds:
+            logger.info(f"Alert rule group {folder_uid}/{group} interval is unchanged: {desired_seconds}s")
+            return "unchanged"
+
+        logger.info(f"{'Dry run: ' if dry_run else ''}Alert rule group {folder_uid}/{group} interval "
+                    f"{current.get('interval')}s -> {desired_seconds}s")
+        if dry_run:
+            return "dry_run"
+
+        request = copy.deepcopy(current)
+        request["interval"] = desired_seconds
+        self._call_with_retries(f"update alert rule group {folder_uid}/{group}",
+                                lambda: self.put(path, request, old_style=True, headers={"X-Disable-Provenance": "true"}))
+
+        updated = self.get_alert_rule_group_raw(folder_uid, group)
+        uids = [rule.get("uid") for rule in current.get("rules") or []]
+        updated_uids = None if updated is None else [rule.get("uid") for rule in updated.get("rules") or []]
+        if updated is None or updated.get("interval") != desired_seconds or updated_uids != uids:
+            got = "no group" if updated is None else f"interval {updated.get('interval')}s and rules {updated_uids}"
+            raise RuntimeError(f"Alert rule group {folder_uid}/{group} check after the interval update failed: "
+                               f"expected interval {desired_seconds}s and rules {uids}, got {got}")
+        logger.info(f"Updated alert rule group {folder_uid}/{group} interval to {desired_seconds}s")
+        return "updated"
 
     def _check_alert_rules_ownership(self, desired_rules: list[AlertRule], current_rules: list[AlertRule],
                                      folder_uid: str, group: str) -> None:

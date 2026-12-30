@@ -489,13 +489,16 @@ class AlertRule(GrafanaObject):
         """
         Update (PUT) request replacing the current server copy with this rule.
         current's resourceVersion, current's annotations and labels overlaid with the desired ones (server managed
-        annotations, e.g. provenance, are preserved), the desired spec as is.
+        annotations, e.g. provenance, are preserved), the desired spec as is. A desired spec without "paused" gets
+        the server's spec.paused: a rule paused by hand is not unpaused.
 
         :param current: the server copy
         :return:
         """
 
         ret = self.generate_create_request()
+        if "paused" not in ret["spec"] and "paused" in (current.spec or {}):
+            ret["spec"]["paused"] = copy.deepcopy(current.spec["paused"])
         metadata = ret["metadata"]
         metadata["resourceVersion"] = current.resource_version
         annotations = copy.deepcopy(current._metadata_map("annotations"))
@@ -550,6 +553,9 @@ class AlertRule(GrafanaObject):
     def _spec_differences(self, current: "AlertRule") -> list[str]:
         """
         Spec fields other than notificationSettings and expressions.
+        spec.paused only when the desired spec sets it: a rule paused by hand stays paused (generate_update_request
+        keeps the server's value). spec.trigger.interval only for ungrouped rules: the group's interval is the group's
+        (GrafanaAPI.provision_alert_rule_group_interval), the server ignores the rule's.
 
         :param current:
         :return:
@@ -558,10 +564,10 @@ class AlertRule(GrafanaObject):
         desired_spec, current_spec = self.spec or {}, current.spec or {}
         differences = [f"spec.{key}" for key in ["title", "noDataState", "execErrState"]
                        if desired_spec.get(key) != current_spec.get(key)]
-        if (desired_spec.get("paused") or False) != (current_spec.get("paused") or False):
+        if "paused" in desired_spec and (desired_spec.get("paused") or False) != (current_spec.get("paused") or False):
             differences.append("spec.paused")
-        if not self._durations_equal((desired_spec.get("trigger") or {}).get("interval"),
-                                     (current_spec.get("trigger") or {}).get("interval")):
+        if self.group is None and not self._durations_equal((desired_spec.get("trigger") or {}).get("interval"),
+                                                            (current_spec.get("trigger") or {}).get("interval")):
             differences.append("spec.trigger.interval")
         for key in ["for", "keepFiringFor"]:
             if not self._durations_equal(desired_spec.get(key), current_spec.get(key), default="0s"):

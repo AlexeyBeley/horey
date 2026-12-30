@@ -318,7 +318,45 @@ def test_generate_update_request() -> None:
                                   "grafana.app/folder": "folder-horey"}
     assert set(metadata) == {"name", "annotations", "labels", "resourceVersion"}
     assert "status" not in request
-    assert request["spec"] == desired.spec
+    # The desired spec does not set "paused": the server's value is kept.
+    assert request["spec"] == {**desired.spec, "paused": False}
+
+
+@pytest.mark.unit
+def test_manual_pause_is_kept() -> None:
+    current_dict = server_copy()
+    current_dict["spec"]["paused"] = True
+    desired = AlertRule(rule_dict())
+    assert "paused" not in desired.spec
+    assert desired.get_differences(AlertRule(current_dict)) == []
+    desired.spec["title"] = "Rule Horey 1 - renamed"
+    assert desired.get_differences(AlertRule(current_dict)) == ["spec.title"]
+    request = desired.generate_update_request(AlertRule(current_dict))
+    assert request["spec"]["paused"] is True
+    assert "paused" not in desired.spec, "the desired rule is not changed"
+
+
+@pytest.mark.unit
+def test_explicit_paused_wins() -> None:
+    current_dict = server_copy()
+    current_dict["spec"]["paused"] = True
+    desired = AlertRule(rule_dict())
+    desired.spec["paused"] = False
+    assert desired.get_differences(AlertRule(current_dict)) == ["spec.paused"]
+    assert desired.generate_update_request(AlertRule(current_dict))["spec"]["paused"] is False
+
+
+@pytest.mark.unit
+def test_trigger_interval_compared_only_for_ungrouped_rules() -> None:
+    current_dict = server_copy()
+    current_dict["spec"]["trigger"]["interval"] = "1m"
+    # Grouped: the group owns the interval (GrafanaAPI.provision_alert_rule_group_interval).
+    assert AlertRule(rule_dict()).get_differences(AlertRule(current_dict)) == []
+    desired_dict = rule_dict()
+    for dict_src in [desired_dict, current_dict]:
+        for key in ["grafana.com/group", "grafana.com/group-index"]:
+            del dict_src["metadata"]["labels"][key]
+    assert AlertRule(desired_dict).get_differences(AlertRule(current_dict)) == ["spec.trigger.interval"]
 
 
 @pytest.mark.unit
@@ -382,7 +420,7 @@ def test_is_equal_ignores_server_mutations(mutate_desired: Callable[[dict[str, A
      "metadata.annotations.grafana.app/folder"),
     (None, change("spec", "title", value="Rule Horey 1"), "spec.title"),
     (None, change("spec", "noDataState", value="NoData"), "spec.noDataState"),
-    (None, change("spec", "paused", value=True), "spec.paused"),
+    (change("spec", "paused", value=False), change("spec", "paused", value=True), "spec.paused"),
     (None, change("spec", "for", value="5m"), "spec.for"),
     (None, change("spec", "annotations", "summary", value="Other"), "spec.annotations.summary"),
     (None, change("spec", "expressions", "C", "source"), "spec.expressions.C.source"),

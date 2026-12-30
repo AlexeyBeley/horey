@@ -1,7 +1,9 @@
 """
 Testing horey.grafana_api alert rule and folder provisioning. Offline: requests get/post/put/delete are patched with
-an in-memory fake of the Grafana App Platform API (rules.alerting.grafana.app/v1beta1, folder.grafana.app/v1).
+an in-memory fake of the Grafana App Platform API (rules.alerting.grafana.app/v1beta1, folder.grafana.app/v1) and of
+the provisioning rule-group endpoints.
 """
+# pylint: disable= too-many-lines
 
 import copy
 import json
@@ -23,6 +25,9 @@ URL = "https://grafana.horey.com"
 RULES_REQUEST_PATH = "rules.alerting.grafana.app/v1beta1/namespaces/default/alertrules"
 RULES_PATH = f"/apis/{RULES_REQUEST_PATH}"
 FOLDERS_PATH = "/apis/folder.grafana.app/v1/namespaces/default/folders"
+GROUPS_PREFIX = "/api/v1/provisioning/folder/"
+GROUP_PATH = f"{GROUPS_PREFIX}folder-horey/rule-groups/group-horey"
+DEFAULT_GROUP_INTERVAL_SECONDS = 60
 DATASOURCE = {"uid": "ds-horey", "type": "grafana-postgresql-datasource"}
 QUERY = "SELECT COUNT(*) AS value FROM table_horey WHERE $__timeFilter(time)"
 DURATION_UNITS = [("y", 365 * 86400000), ("w", 7 * 86400000), ("d", 86400000), ("h", 3600000), ("m", 60000),
@@ -74,18 +79,25 @@ def go_duration(value: str) -> str:
 class FakeGrafana:
     """
     Alert rules and folders in memory: server mutations, pagination, labelSelector, dryRun, 404, 409 on a stale
-    resourceVersion and injected responses. Records (method, url, params, body) of every call.
+    resourceVersion and injected responses. Records (method, url, params, body) of every call, and the headers.
+    Rule groups as in Grafana 13.4: the interval belongs to the group (default 60s), the AlertRule API ignores the
+    sent trigger.interval of grouped rules, only the provisioning rule-group PUT changes it.
     """
 
     def __init__(self) -> None:
         self.rules: dict[str, dict[str, Any]] = {}
         self.folders: dict[str, dict[str, Any]] = {}
         self.calls: list[tuple[str, str, Any, Any]] = []
+        self.call_headers: list[dict[str, str]] = []
         self.injected: list[list[Any]] = []
         self.ignore_selectors = False
         self.page_size: int | None = None
         self.resource_version = 0
         self.sleeps: list[float] = []
+        # (folder uid, group) -> seconds. Dropped when the group has no rules (Grafana deletes empty groups).
+        self.group_intervals: dict[tuple[str, str], int] = {}
+        # Called after a rule-group PUT was applied, e.g. to simulate a server that loses a change.
+        self.after_group_put: Any = None
 
     def inject(self, method: str, path: str, status_code: int, times: int = 1) -> None:
         """The next `times` matching calls return status_code with a Status body."""
@@ -103,14 +115,23 @@ class FakeGrafana:
     def bodies(self, method: str) -> list[Any]:
         return [call[3] for call in self.calls if call[0] == method]
 
-    def request(self, method: str, url: str, params: Any = None, data: Any = None) -> MagicMock:
+    def group_paths(self, method: str | None = None) -> list[tuple[str, str]]:
+        return [call for call in self.paths(method) if call[1].startswith(GROUPS_PREFIX)]
+
+    def request(self, method: str, url: str, params: Any = None, data: Any = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                headers: dict[str, str] | None = None) -> MagicMock:
         path = urlsplit(url).path
         call = (method, url, copy.deepcopy(params), json.loads(data) if data is not None else None)
         self.calls.append(call)
+        self.call_headers.append(dict(headers or {}))
         for injected in self.injected:
             if injected[:2] == [method, path] and injected[3] > 0:
                 injected[3] -= 1
                 return response(status(injected[2], f"injected {injected[2]}"), injected[2])
+        if path.startswith(GROUPS_PREFIX):
+            parts = path.split("/")
+            if len(parts) == 8 and parts[6] == "rule-groups":
+                return self.handle_group(parts[5], parts[7], call, headers or {})
         for prefix, kind in [(RULES_PATH, "AlertRule"), (FOLDERS_PATH, "Folder")]:
             if path == prefix:
                 return self.list_items(kind, params or {}) if method == "get" else self.create(kind, call)
@@ -184,7 +205,13 @@ class FakeGrafana:
                             "grafana.app/updatedTimestamp": "2026-01-01T00:00:00Z"})
         metadata.setdefault("labels", {})[AlertRule.FOLDER_LABEL_KEY] = annotations[AlertRule.FOLDER_ANNOTATION_KEY]
         spec = stored["spec"]
-        spec["trigger"]["interval"] = format_duration(spec["trigger"]["interval"])
+        group = metadata["labels"].get(AlertRule.GROUP_LABEL_KEY)
+        if group is None:
+            spec["trigger"]["interval"] = format_duration(spec["trigger"]["interval"])
+        else:
+            # Grafana 13.4: a grouped rule gets the group's interval, the sent one is ignored.
+            spec["trigger"]["interval"] = format_duration(
+                f"{self.group_interval(annotations[AlertRule.FOLDER_ANNOTATION_KEY], group)}s")
         for_duration = spec.pop("for", None)
         if for_duration and AlertRule.parse_duration(for_duration):
             spec["for"] = format_duration(for_duration)
@@ -200,6 +227,58 @@ class FakeGrafana:
             spec["notificationSettings"].setdefault("type", "SimplifiedRouting")
         stored["status"] = {}
         return stored
+
+    def group_rules(self, folder_uid: str, group: str) -> list[dict[str, Any]]:
+        """The stored rules of the group, in group-index order."""
+        rules = [rule for rule in self.rules.values()
+                 if rule["metadata"]["annotations"].get(AlertRule.FOLDER_ANNOTATION_KEY) == folder_uid and
+                 rule["metadata"]["labels"].get(AlertRule.GROUP_LABEL_KEY) == group]
+        return sorted(rules, key=lambda rule: int(rule["metadata"]["labels"][AlertRule.GROUP_INDEX_LABEL_KEY]))
+
+    def group_interval(self, folder_uid: str, group: str) -> int:
+        if not self.group_rules(folder_uid, group):
+            self.group_intervals.pop((folder_uid, group), None)
+        return self.group_intervals.get((folder_uid, group), DEFAULT_GROUP_INTERVAL_SECONDS)
+
+    def group_body(self, folder_uid: str, group: str) -> dict[str, Any]:
+        """The group as GET /api/v1/provisioning/folder/{f}/rule-groups/{g} returns it (a subset of the rule fields)."""
+        return {"title": group, "folderUid": folder_uid, "interval": self.group_interval(folder_uid, group), "rules": [
+            {"uid": rule["metadata"]["name"], "title": rule["spec"]["title"], "ruleGroup": group, "folderUID": folder_uid,
+             "noDataState": rule["spec"]["noDataState"], "execErrState": rule["spec"]["execErrState"],
+             "for": rule["spec"].get("for", "0s"), "labels": rule["spec"].get("labels") or {},
+             "annotations": rule["spec"].get("annotations") or {}, "isPaused": bool(rule["spec"].get("paused")),
+             "provenance": rule["metadata"]["annotations"].get("grafana.com/provenance", "")}
+            for rule in self.group_rules(folder_uid, group)]}
+
+    def handle_group(self, folder_uid: str, group: str, call: tuple[str, str, Any, Any],
+                     headers: dict[str, str]) -> MagicMock:
+        method, body = call[0], call[3]
+        if method == "get":
+            if not self.group_rules(folder_uid, group):
+                return response({"message": "rule group does not exist"}, 404)
+            return response(self.group_body(folder_uid, group))
+        if method != "put":
+            return response({"message": "method not allowed"}, 405)
+        interval = body.get("interval")
+        if not isinstance(interval, int) or interval <= 0 or interval % AlertRule.BASE_EVALUATION_INTERVAL_SECONDS:
+            return response({"message": f"invalid interval {interval!r}"}, 400)
+        sent = {rule["uid"]: rule for rule in body.get("rules") or []}
+        for rule in self.group_rules(folder_uid, group):
+            if rule["metadata"]["name"] not in sent:
+                # The PUT replaces the whole group: a rule left out is deleted.
+                del self.rules[rule["metadata"]["name"]]
+        self.group_intervals[(folder_uid, group)] = interval
+        provenance = "" if headers.get("X-Disable-Provenance") == "true" else "api"
+        for rule in self.group_rules(folder_uid, group):
+            self.resource_version += 1
+            rule["metadata"]["resourceVersion"] = str(self.resource_version)
+            rule["spec"]["trigger"]["interval"] = format_duration(f"{interval}s")
+            if bool(rule["spec"].get("paused")) != bool(sent[rule["metadata"]["name"]].get("isPaused")):
+                rule["spec"]["paused"] = bool(sent[rule["metadata"]["name"]].get("isPaused"))
+            rule["metadata"]["annotations"]["grafana.com/provenance"] = provenance
+        if self.after_group_put is not None:
+            self.after_group_put()
+        return response(self.group_body(folder_uid, group))
 
     def seed_rule(self, rule: AlertRule) -> dict[str, Any]:
         self.rules[rule.name] = self.store("AlertRule", rule.generate_create_request())
@@ -233,7 +312,8 @@ def fixture_fake(monkeypatch: pytest.MonkeyPatch) -> FakeGrafana:
     fake = FakeGrafana()
     for method in ["get", "post", "put", "delete"]:
         monkeypatch.setattr(f"horey.grafana_api.grafana_api.requests.{method}",
-                            lambda url, method=method, params=None, data=None, **_: fake.request(method, url, params, data))
+                            lambda url, method=method, params=None, data=None, headers=None, **_:
+                            fake.request(method, url, params, data, headers))
     monkeypatch.setattr("horey.grafana_api.grafana_api.time.sleep", fake.sleeps.append)
     return fake
 
@@ -421,8 +501,8 @@ def test_provision_alert_rule_conflict_resolved_by_reread(api: GrafanaAPI, fake:
     fake.inject("put", f"{RULES_PATH}/rule-horey-1", 409)
     original_request = fake.request
 
-    def request(method: str, url: str, params: Any = None, data: Any = None) -> MagicMock:
-        ret = original_request(method, url, params, data)
+    def request(method: str, url: str, params: Any = None, data: Any = None, headers: Any = None) -> MagicMock:
+        ret = original_request(method, url, params, data, headers)
         if method == "put":
             # Someone else applied the same change meanwhile.
             fake.rules["rule-horey-1"]["spec"]["title"] = "Rule Horey renamed"
@@ -519,15 +599,19 @@ def test_provision_alert_rules(api: GrafanaAPI, fake: FakeGrafana, caplog: pytes
                make_rule("rule-horey-3")]
     assert api.provision_alert_rules(desired, "folder-horey", "group-horey") == {
         "created": ["rule-horey-3"], "updated": ["rule-horey-2"], "unchanged": ["rule-horey-1"],
-        "deleted": ["rule-horey-stale"]}
+        "deleted": ["rule-horey-stale"], "group_interval_updated": ["group-horey"]}
     assert sorted(fake.rules) == ["rule-horey-1", "rule-horey-2", "rule-horey-3"]
     assert fake.writes() == [("put", f"{RULES_PATH}/rule-horey-2"), ("post", RULES_PATH),
-                             ("delete", f"{RULES_PATH}/rule-horey-stale")]
-    assert ("Provisioned alert rules folder=folder-horey group=group-horey: created=1 updated=1 unchanged=1 deleted=1"
-            in caplog.text)
+                             ("delete", f"{RULES_PATH}/rule-horey-stale"), ("put", GROUP_PATH)]
+    assert fake.group_intervals[("folder-horey", "group-horey")] == 300
+    assert ("Provisioned alert rules folder=folder-horey group=group-horey: created=1 updated=1 unchanged=1 deleted=1 "
+            "group_interval_updated=1" in caplog.text)
     # Second run: nothing to do.
+    writes_before = len(fake.writes())
     assert api.provision_alert_rules(desired, "folder-horey", "group-horey") == {
-        "created": [], "updated": [], "unchanged": ["rule-horey-1", "rule-horey-2", "rule-horey-3"], "deleted": []}
+        "created": [], "updated": [], "unchanged": ["rule-horey-1", "rule-horey-2", "rule-horey-3"], "deleted": [],
+        "group_interval_updated": []}
+    assert len(fake.writes()) == writes_before
 
 
 @pytest.mark.unit
@@ -554,7 +638,12 @@ def test_provision_alert_rules_group_index_follows_list_order(api: GrafanaAPI, f
 def test_provision_alert_rules_same_interval_in_another_form(api: GrafanaAPI, fake: FakeGrafana) -> None:
     desired = [make_rule("rule-horey-1", interval="5m"), make_rule("rule-horey-2", interval="300s")]
     assert api.provision_alert_rules(desired, "folder-horey", "group-horey")["created"] == ["rule-horey-1", "rule-horey-2"]
-    assert len(fake.writes()) == 2
+    assert fake.writes() == [("post", RULES_PATH), ("post", RULES_PATH), ("put", GROUP_PATH)]
+    assert fake.bodies("put")[-1]["interval"] == 300
+    # "300s" is the group's "5m": no write.
+    desired = [make_rule("rule-horey-1", interval="300s"), make_rule("rule-horey-2", interval="300s")]
+    assert api.provision_alert_rules(desired, "folder-horey", "group-horey")["unchanged"] == ["rule-horey-1", "rule-horey-2"]
+    assert len(fake.writes()) == 3
 
 
 @pytest.mark.unit
@@ -622,8 +711,10 @@ def test_provision_alert_rules_empty_deletes_the_group(api: GrafanaAPI, fake: Fa
     fake.seed_rule(placed(make_rule("rule-horey-2"), index=1))
     fake.seed_rule(placed(make_rule("rule-horey-other"), group="group-horey-other"))
     assert api.provision_alert_rules([], "folder-horey", "group-horey") == {
-        "created": [], "updated": [], "unchanged": [], "deleted": ["rule-horey-1", "rule-horey-2"]}
+        "created": [], "updated": [], "unchanged": [], "deleted": ["rule-horey-1", "rule-horey-2"],
+        "group_interval_updated": []}
     assert list(fake.rules) == ["rule-horey-other"]
+    assert not fake.group_paths(), "a deleted group gets no interval read or write"
     assert any(record.levelno == logging.WARNING and "deleting all 2 rules of the group" in record.getMessage()
                for record in caplog.records)
 
@@ -639,8 +730,9 @@ def test_provision_alert_rules_empty_without_delete_stale_raises(api: GrafanaAPI
 def test_provision_alert_rules_keeps_stale_without_delete_stale(api: GrafanaAPI, fake: FakeGrafana) -> None:
     fake.seed_rule(placed(make_rule("rule-horey-stale"), index=1))
     assert api.provision_alert_rules([make_rule("rule-horey-1")], "folder-horey", "group-horey", delete_stale=False) == {
-        "created": ["rule-horey-1"], "updated": [], "unchanged": [], "deleted": []}
+        "created": ["rule-horey-1"], "updated": [], "unchanged": [], "deleted": [], "group_interval_updated": ["group-horey"]}
     assert "rule-horey-stale" in fake.rules
+    assert [rule["uid"] for rule in fake.bodies("put")[-1]["rules"]] == ["rule-horey-1", "rule-horey-stale"]
 
 
 @pytest.mark.unit
@@ -648,9 +740,161 @@ def test_provision_alert_rules_dry_run(api: GrafanaAPI, fake: FakeGrafana) -> No
     fake.seed_rule(placed(make_rule("rule-horey-stale")))
     rules_before = copy.deepcopy(fake.rules)
     assert api.provision_alert_rules([make_rule("rule-horey-1")], "folder-horey", "group-horey", dry_run=True) == {
-        "created": ["rule-horey-1"], "updated": [], "unchanged": [], "deleted": ["rule-horey-stale"]}
+        "created": ["rule-horey-1"], "updated": [], "unchanged": [], "deleted": ["rule-horey-stale"],
+        "group_interval_updated": ["group-horey"]}
     assert fake.rules == rules_before
     assert all(params == {"dryRun": "All"} for params in fake.params("post") + fake.params("delete"))
+    assert fake.group_paths() == [("get", GROUP_PATH)], "dry run: the group is only read"
+    assert ("folder-horey", "group-horey") not in fake.group_intervals
+
+
+@pytest.mark.unit
+def test_provision_alert_rules_new_group_gets_the_interval(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    desired = [make_rule("rule-horey-1"), make_rule("rule-horey-2")]
+    assert api.provision_alert_rules(desired, "folder-horey", "group-horey") == {
+        "created": ["rule-horey-1", "rule-horey-2"], "updated": [], "unchanged": [], "deleted": [],
+        "group_interval_updated": ["group-horey"]}
+    assert fake.group_paths("put") == [("put", GROUP_PATH)]
+    put_index = [index for index, call in enumerate(fake.calls) if call[0] == "put"][0]
+    assert fake.call_headers[put_index].get("X-Disable-Provenance") == "true"
+    assert fake.call_headers[put_index].get("Authorization") == "Bearer token-horey", "merged over the defaults"
+    assert fake.group_intervals[("folder-horey", "group-horey")] == 300
+    assert {rule["spec"]["trigger"]["interval"] for rule in fake.rules.values()} == {"5m"}
+    assert {rule["metadata"]["annotations"]["grafana.com/provenance"] for rule in fake.rules.values()} == {""}
+
+
+@pytest.mark.unit
+def test_provision_alert_rules_existing_group_at_60s(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    for index in range(2):
+        fake.seed_rule(placed(make_rule(f"rule-horey-{index}"), index=index))
+    assert {rule["spec"]["trigger"]["interval"] for rule in fake.rules.values()} == {"1m"}
+    result = api.provision_alert_rules([make_rule("rule-horey-0"), make_rule("rule-horey-1")], "folder-horey", "group-horey")
+    assert result["unchanged"] == ["rule-horey-0", "rule-horey-1"], "the interval is not a per rule difference"
+    assert result["group_interval_updated"] == ["group-horey"]
+    assert fake.writes() == [("put", GROUP_PATH)]
+    assert fake.bodies("put")[0]["interval"] == 300
+
+
+@pytest.mark.unit
+def test_provision_alert_rules_existing_group_at_300s_is_idempotent(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    fake.seed_rule(placed(make_rule("rule-horey-0"), index=0))
+    fake.group_intervals[("folder-horey", "group-horey")] = 300
+    result = api.provision_alert_rules([make_rule("rule-horey-0")], "folder-horey", "group-horey")
+    assert result == {"created": [], "updated": [], "unchanged": ["rule-horey-0"], "deleted": [], "group_interval_updated": []}
+    assert not fake.writes()
+    assert fake.group_paths() == [("get", GROUP_PATH)]
+
+
+@pytest.mark.unit
+def test_group_interval_put_body_is_the_get_body(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    for index in range(3):
+        fake.seed_rule(placed(make_rule(f"rule-horey-{index}"), index=index))
+    fake.rules["rule-horey-1"]["spec"]["paused"] = True
+    before = fake.group_body("folder-horey", "group-horey")
+    assert api.provision_alert_rule_group_interval("folder-horey", "group-horey", "5m") == "updated"
+    body = fake.bodies("put")[0]
+    assert body == {**before, "interval": 300}
+    assert [rule["uid"] for rule in body["rules"]] == ["rule-horey-0", "rule-horey-1", "rule-horey-2"]
+    assert fake.rules["rule-horey-1"]["spec"]["paused"] is True
+    assert sorted(fake.rules) == ["rule-horey-0", "rule-horey-1", "rule-horey-2"]
+    assert {rule["metadata"]["annotations"]["grafana.com/provenance"] for rule in fake.rules.values()} == {""}
+
+
+@pytest.mark.unit
+def test_group_interval_dry_run_logs_and_writes_nothing(api: GrafanaAPI, fake: FakeGrafana,
+                                                        caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="horey")
+    fake.seed_rule(placed(make_rule()))
+    assert api.provision_alert_rule_group_interval("folder-horey", "group-horey", "5m", dry_run=True) == "dry_run"
+    assert not fake.writes()
+    assert "Dry run: Alert rule group folder-horey/group-horey interval 60s -> 300s" in caplog.text
+
+
+@pytest.mark.unit
+def test_group_interval_new_group_dry_run(api: GrafanaAPI, fake: FakeGrafana, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="horey")
+    result = api.provision_alert_rules([make_rule()], "folder-horey", "group-horey", dry_run=True)
+    assert result["created"] == ["rule-horey-1"] and result["group_interval_updated"] == []
+    assert fake.group_paths() == [("get", GROUP_PATH)]
+    assert "its interval would be set after the rules are created" in caplog.text
+
+
+@pytest.mark.unit
+def test_group_interval_missing_group(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    assert api.provision_alert_rule_group_interval("folder-horey", "group-horey", "5m") == "missing"
+    assert not fake.writes()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("break_it, message", [
+    (lambda fake: fake.group_intervals.update({("folder-horey", "group-horey"): 60}), "interval 60s"),
+    (lambda fake: fake.rules.pop("rule-horey-1"), "rules ['rule-horey-0']"),
+], ids=["interval not applied", "rule missing"])
+def test_group_interval_check_after_put_fails(api: GrafanaAPI, fake: FakeGrafana, break_it: Any, message: str) -> None:
+    for index in range(2):
+        fake.seed_rule(placed(make_rule(f"rule-horey-{index}"), index=index))
+    fake.after_group_put = lambda: break_it(fake)
+    with pytest.raises(RuntimeError, match=r"check after the interval update failed: expected interval 300s and rules "
+                                           r"\['rule-horey-0', 'rule-horey-1'\], got .*" + message.replace("[", r"\[").replace("]", r"\]")):
+        api.provision_alert_rule_group_interval("folder-horey", "group-horey", "5m")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("arguments, match", [
+    (("folder/horey", "group-horey", "5m"), "label value"),
+    (("folder-horey", "group horey", "5m"), "label value"),
+    (("folder-horey", "group-horey", "5 minutes"), "Invalid duration"),
+    (("folder-horey", "group-horey", "0s"), "more than 0"),
+    (("folder-horey", "group-horey", "15s"), "multiple of 10s"),
+])
+def test_group_interval_invalid_arguments(api: GrafanaAPI, fake: FakeGrafana, arguments: tuple[str, str, str],
+                                          match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        api.provision_alert_rule_group_interval(*arguments)
+    assert not fake.calls
+
+
+@pytest.mark.unit
+def test_group_interval_retries_server_errors(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    fake.seed_rule(placed(make_rule()))
+    fake.inject("get", GROUP_PATH, 503)
+    fake.inject("put", GROUP_PATH, 502)
+    assert api.provision_alert_rule_group_interval("folder-horey", "group-horey", "5m") == "updated"
+    assert fake.sleeps == [5, 5]
+    assert fake.group_intervals[("folder-horey", "group-horey")] == 300
+
+
+@pytest.mark.unit
+def test_provision_alert_rules_keeps_manual_pause(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    fake.seed_rule(placed(make_rule("rule-horey-1")))
+    fake.group_intervals[("folder-horey", "group-horey")] = 300
+    fake.rules["rule-horey-1"]["spec"]["paused"] = True
+    assert api.provision_alert_rules([make_rule("rule-horey-1")], "folder-horey", "group-horey")["unchanged"] == ["rule-horey-1"]
+    assert not fake.writes()
+    # An update caused by another field keeps the pause.
+    assert api.provision_alert_rules([make_rule("rule-horey-1", receiver="contact-point-horey-2")], "folder-horey",
+                                     "group-horey")["updated"] == ["rule-horey-1"]
+    assert fake.bodies("put")[-1]["spec"]["paused"] is True
+    assert fake.rules["rule-horey-1"]["spec"]["paused"] is True
+
+
+@pytest.mark.unit
+def test_provision_alert_rules_explicit_paused_false_unpauses(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    fake.seed_rule(placed(make_rule("rule-horey-1")))
+    fake.group_intervals[("folder-horey", "group-horey")] = 300
+    fake.rules["rule-horey-1"]["spec"]["paused"] = True
+    desired = make_rule("rule-horey-1")
+    desired.spec["paused"] = False
+    assert api.provision_alert_rules([desired], "folder-horey", "group-horey")["updated"] == ["rule-horey-1"]
+    assert fake.rules["rule-horey-1"]["spec"]["paused"] is False
+
+
+@pytest.mark.unit
+def test_provision_alert_rule_ungrouped_compares_the_interval(api: GrafanaAPI, fake: FakeGrafana) -> None:
+    fake.seed_rule(placed(make_rule(interval="1m"), group=None))
+    assert api.provision_alert_rule(placed(make_rule(interval="5m"), group=None)) == "updated"
+    assert fake.rules["rule-horey-1"]["spec"]["trigger"]["interval"] == "5m"
+    assert not fake.group_paths()
 
 
 @pytest.mark.unit
