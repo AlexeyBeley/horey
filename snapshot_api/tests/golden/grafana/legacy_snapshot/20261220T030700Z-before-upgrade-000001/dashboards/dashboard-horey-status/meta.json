@@ -1,0 +1,33 @@
+{
+ "capture": {
+  "api_variant": "legacy:/api/dashboards/uid",
+  "changed_during_snapshot": false,
+  "versions_seen": [
+   7
+  ],
+  "window": {
+   "from": 1797710700000,
+   "raw_from": "now-6h",
+   "raw_to": "now",
+   "source": "dashboard",
+   "time_zone": "utc",
+   "to": 1797732300000
+  }
+ },
+ "meta": {
+  "created": "2026-01-01T00:00:00Z",
+  "createdBy": "user:5c363760d6",
+  "folderTitle": "Folder Horey",
+  "folderUid": "folder-horey",
+  "provisioned": false,
+  "updated": "2026-06-01T00:00:00Z",
+  "updatedBy": "user:e6c43fb519",
+  "url": "/d/dashboard-horey-status/dashboard-horey-status",
+  "version": 7
+ },
+ "schema_version": 39,
+ "title": "Dashboard Horey Status",
+ "uid": "dashboard-horey-status",
+ "url": "https://grafana.horey.com/d/dashboard-horey-status/dashboard-horey-status",
+ "version": 7
+}

@@ -816,10 +816,12 @@ class ECSAPI:
 
         self.configuration.ecs_task_execution_role_name = role_name 
 
-    def provision_task_execution_role(self, role_name=None):
+    def provision_task_execution_role(self, role_name=None, policies=None):
         """
         Role used by ECS service task running on the container instance to manage containers.
 
+        :param role_name:
+        :param policies: additional inline IamPolicy list, e.g. reading the container secrets.
         :return:
         """
 
@@ -846,7 +848,8 @@ class ECSAPI:
         })
 
         managed_policies_arns = ["arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"]
-        return self.iam_api.provision_role(managed_policies_arns=managed_policies_arns,
+        return self.iam_api.provision_role(policies=policies,
+                                               managed_policies_arns=managed_policies_arns,
                                                role_name= self.configuration.ecs_task_execution_role_name,
                                                assume_role_policy=assume_role_policy_document,
                                                description="ECS task role used to control containers lifecycle")

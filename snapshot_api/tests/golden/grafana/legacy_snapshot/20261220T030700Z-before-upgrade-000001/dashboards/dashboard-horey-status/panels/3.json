@@ -1,0 +1,31 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "definition_hash": "83a5f1994b9a60acf6429baa74d5f4b6",
+ "has_queries": true,
+ "library_panel_uid": null,
+ "model": {
+  "datasource": {
+   "type": "influxdb",
+   "uid": "${ds}"
+  },
+  "gridPos": {
+   "h": 8,
+   "w": 12,
+   "x": 12,
+   "y": 1
+  },
+  "id": 3,
+  "targets": [
+   {
+    "query": "SELECT count(\"usage\") FROM \"cpu\" WHERE $timeFilter AND env = '$env'",
+    "rawQuery": true,
+    "refId": "A"
+   }
+  ],
+  "timeFrom": "1h",
+  "timeShift": "1d",
+  "title": "Last hour",
+  "type": "stat"
+ },
+ "panel_id": 3
+}

@@ -41,12 +41,7 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
     def get_job_info(job_name: str, configuration_name: str | None = None) -> dict[str, Any]:
         """Get a Jenkins job: buildable, in queue, last/last successful/last failed build numbers and parameters."""
         info = jenkins_api(configuration_name).get_job_info(job_name)
-        parameters = []
-        for job_property in info.get("property", []):
-            for definition in job_property.get("parameterDefinitions", []):
-                parameters.append({"name": definition.get("name"), "type": definition.get("type"),
-                                   "default": (definition.get("defaultParameterValue") or {}).get("value"),
-                                   "description": definition.get("description")})
+        parameters = JenkinsAPI.parse_job_parameter_definitions(info)
         return {"name": info.get("fullName") or info.get("name"), "url": info.get("url"),
                 "buildable": info.get("buildable"), "in_queue": info.get("inQueue"), "color": info.get("color"),
                 "last_build": _build_number(info.get("lastBuild")),
@@ -78,6 +73,17 @@ def register_mcp_tools(registry: "MCPToolsRegistry") -> None:
         """Get a Jenkins build: result (None while building), building, duration, timestamp (ms), url."""
         info = jenkins_api(configuration_name).server.get_build_info(job_name, build_number)
         return {field: info.get(field) for field in BUILD_FIELDS}
+
+    @registry.tool(read_only=True)
+    def get_build_parameters(job_name: str, build_number: int,
+                             configuration_name: str | None = None) -> dict[str, Any]:
+        """
+        Get the parameter values a Jenkins build ran with: {name: value}. Password values are not returned (None).
+        For the parameters the job accepts (types, defaults, choices) use get_job_info.
+        job_name: full name, e.g. "folder/job".
+        """
+        return {"job_name": job_name, "build_number": build_number,
+                "parameters": jenkins_api(configuration_name).get_build_parameters(job_name, build_number)}
 
     @registry.tool(read_only=True)
     def get_build_log(job_name: str, build_number: int, tail_lines: int = 200,

@@ -1,0 +1,20 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "definition_hash": "f886035fb45a7f75a491b945b5797abd",
+ "has_queries": false,
+ "library_panel_uid": null,
+ "model": {
+  "collapsed": false,
+  "gridPos": {
+   "h": 1,
+   "w": 24,
+   "x": 0,
+   "y": 0
+  },
+  "id": 1,
+  "panel_ids": [],
+  "title": "Overview",
+  "type": "row"
+ },
+ "panel_id": 1
+}

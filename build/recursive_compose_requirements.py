@@ -4,7 +4,33 @@ Compose multiple packages' requirements into single file
 
 import argparse
 import os
+import re
 from enum import Enum
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # python < 3.11
+    tomllib = None
+
+
+def read_pyproject_dependencies(pyproject_file_path):
+    """
+    Read [project].dependencies from pyproject.toml.
+
+    @param pyproject_file_path:
+    @return: list of requirement strings
+    """
+
+    if tomllib is not None:
+        with open(pyproject_file_path, "rb") as pyproject_file_handler:
+            return tomllib.load(pyproject_file_handler).get("project", {}).get("dependencies", [])
+
+    with open(pyproject_file_path, encoding="utf-8") as pyproject_file_handler:
+        content = pyproject_file_handler.read()
+    match = re.search(r"^dependencies\s*=\s*\[(.*?)\]", content, re.M | re.S)
+    if match is None:
+        return []
+    return re.findall(r"[\"']([^\"']+)[\"']", match.group(1))
 
 
 class Package:
@@ -94,10 +120,9 @@ class Package:
         @return:
         """
 
-        requirements_file_path = os.path.join(self.root_dir, self.name[len("horey."):], "requirements.txt")
+        requirements_file_path = os.path.join(self.root_dir, self.name[len("horey."):], "pyproject.toml")
         try:
-            with open(requirements_file_path, encoding="utf-8") as _file_handler:
-                lines = [line.strip() for line in _file_handler.readlines()]
+            lines = [line.strip() for line in read_pyproject_dependencies(requirements_file_path)]
         except FileNotFoundError as exception_received:
             print(f"{repr(exception_received)}: {requirements_file_path}")
             return

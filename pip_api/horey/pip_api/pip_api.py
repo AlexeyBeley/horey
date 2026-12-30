@@ -295,8 +295,8 @@ class PipAPI:
             for prefix, repo_path in self.multi_package_repos_prefix_map.items():
                 if requirement.name.startswith(prefix):
                     package_dir_name = requirement.name.split(".")[-1]
-                    multi_package_repo_requirements_file_path = os.path.join(
-                        repo_path, package_dir_name, "requirements.txt"
+                    multi_package_repo_requirements_file_path = StandaloneMethods.get_requirements_file_path(
+                        repo_path, package_dir_name
                     )
                     self.compose_requirements_recursive(
                         multi_package_repo_requirements_file_path
@@ -469,7 +469,7 @@ class PipAPI:
         """
         Create wheel.
 
-        :param setup_dir_path: Path to the directory with setup.py
+        :param setup_dir_path: Path to the directory with pyproject.toml
         :param build_dir_path: Tmp build dir
         :return:
         """
@@ -483,18 +483,17 @@ class PipAPI:
 
         if branch_name:
             os.chdir(setup_dir_path)
-            self.checkout_branch(branch_name)
+            try:
+                self.checkout_branch(branch_name)
+            finally:
+                os.chdir(old_cwd)
 
         shutil.copytree(setup_dir_path, build_dir_path)
-        os.chdir(build_dir_path)
+        dist_dir_path = os.path.join(build_dir_path, "dist")
+        command = f"{sys.executable} -m pip wheel --no-deps --wheel-dir {dist_dir_path} {build_dir_path}"
+        self.run_bash(command, debug=True)
 
-        try:
-            command = f"{sys.executable} setup.py sdist bdist_wheel;"
-            self.run_bash(command, debug=True)
-        finally:
-            os.chdir(old_cwd)
-
-        return os.path.join(build_dir_path, "dist")
+        return dist_dir_path
 
     def checkout_branch(self, branch_name):
         """
@@ -546,7 +545,7 @@ class PipAPI:
         :return:
         """
 
-        base_names = ["pip_api", "build", "Makefile", "pip_api_docker_configuration.py", "pip_api_configuration.py"]
+        base_names = ["h_packager", "pip_api", "build", "Makefile", "pip_api_docker_configuration.py", "pip_api_configuration.py"]
 
         build_horey_dir_path = dst_dir_path / "horey"
         build_horey_dir_path.mkdir(exist_ok=True)

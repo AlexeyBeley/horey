@@ -3,16 +3,23 @@ Opensearch API
 https://opensearch.org/docs/2.12/api-reference/
 
 """
+# pylint: disable= too-many-lines
 import copy
 import fnmatch
 import json
 import os
 import pathlib
+import re
+import threading
 import time
 import uuid
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import urlencode
 
 import requests
 from horey.h_logger import get_logger
+from horey.snapshot_contract.sanitize import sanitize_message
 from horey.opensearch_api.opensearch_api_configuration_policy import (
     OpensearchAPIConfigurationPolicy,
 )
@@ -20,21 +27,68 @@ from horey.opensearch_api.opensearch_api_configuration_policy import (
 from horey.opensearch_api.index_pattern import IndexPattern
 from horey.opensearch_api.index_management_policy import IndexManagementPolicy
 from horey.opensearch_api.monitor import Monitor
+from horey.opensearch_api.opensearch_reads import OpensearchReadsMixin
 from horey.common_utils.common_utils import CommonUtils
 
 logger = get_logger()
 
+RETRY_STATUS_CODES = (429, 502, 503, 504)
+ERROR_EXCERPT_CHARACTERS = 500
+# The read-only guard (OpensearchAPI.check_read_only): the paths a read-only client may send, without the query.
+READ_ONLY_GET_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"", r"_cluster/(health|settings|stats|pending_tasks|state|allocation/explain)(/.*)?", r"_cat(/[a-z_]+)?(/.*)?", r"_nodes(/[^/]+)*",
+    r"_tasks(/[^/]+)?", r"_snapshot(/[^/]+)*", r"_index_template(/[^/]+)?", r"_component_template(/[^/]+)?", r"_template(/[^/]+)?",
+    r"_data_stream(/[^/]+)*", r"_alias(/[^/]+)?", r"_aliases", r"_mapping", r"_settings", r"_stats(/[^/]+)?", r"_resolve/index/[^/]+",
+    r"_count", r"_search", r"[^_/][^/]*/(_mapping|_settings|_stats|_alias|_aliases|_count|_search)(/[^/]+)*", r"[^_/][^/]*",
+    r"_plugins/_ism/(policies(/[^/]+)?|explain(/[^/]+)?)", r"_plugins/_rollup/jobs(/[^/]+)?(/_explain)?", r"_plugins/_transform(/[^/]+)?(/_explain)?",
+    r"_plugins/_sm/policies(/[^/]+)?(/_explain)?", r"_plugins/_alerting/(monitors(/[^/]+)?|monitors/alerts|workflows(/[^/]+)?|findings/_search|stats)",
+    r"_plugins/_notifications/(configs(/[^/]+)?|features|channels)", r"_plugins/_security/api/(roles|rolesmapping|internalusers|tenants|actiongroups|"
+    r"allowlist|account)(/[^/]+)?", r"_plugins/_security/authinfo", r"_dashboards/api/(status|saved_objects/_find)"))
+READ_ONLY_POST_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"([^/]+/)?_search", r"_search/scroll", r"([^/]+/)?_count", r"([^/]+/)?_msearch", r"([^/]+/)?_mget", r"_plugins/_alerting/monitors/_search",
+    r"_plugins/_alerting/monitors/[^/]+/_execute"))
+READ_ONLY_DELETE_PATTERNS = (re.compile(r"_search/scroll"),)
 
-class OpensearchAPI:
+
+class OpensearchAPIError(RuntimeError):
+    """
+    An error answer of OpenSearch: status code, method, path and a sanitized excerpt of the body.
+    """
+
+    def __init__(self, status_code: int, method: str, request_path: str, body: str):
+        self.status_code = status_code
+        self.method = method
+        self.request_path = request_path
+        self.body_excerpt = sanitize_message(str(body or ""))[:ERROR_EXCERPT_CHARACTERS]
+        super().__init__(f"Request to opensearch api returned an error {status_code}, the response is:\n{self.body_excerpt}")
+
+
+class OpensearchReadOnlyError(PermissionError):
+    """
+    The read-only client refused a request that could change OpenSearch; it was not sent.
+    """
+
+
+class OpensearchDeadlineError(TimeoutError):
+    """
+    A request (or its retry) would pass the client's deadline; it was not sent.
+    """
+
+
+class OpensearchAPI(OpensearchReadsMixin):  # pylint: disable= too-many-instance-attributes, too-many-public-methods
     """
     API to work with Opensearch 8 API
     """
 
-    def __init__(self, configuration: OpensearchAPIConfigurationPolicy = None):
+    def __init__(self, configuration: OpensearchAPIConfigurationPolicy = None, read_only: bool = False, request_timeout: float = 60,
+                 retry_attempts: int = 3):
         """
         Init the API client.
 
         :param configuration: server address and credentials.
+        :param read_only: refuse every request that could change OpenSearch (check_read_only), before it is sent
+        :param request_timeout: seconds per request
+        :param retry_attempts: attempts of a request answered 429, 502, 503 or 504
         """
 
         self._monitors = None
@@ -45,6 +99,19 @@ class OpensearchAPI:
 
         self.index_patterns = []
         self.headers = {"Content-Type": "application/json; charset=utf-8"}
+        self.read_only = read_only
+        self.request_timeout = request_timeout
+        self.retry_attempts = retry_attempts
+        self.retry_base_seconds = 1.0
+        self.retry_max_backoff_seconds = 30.0
+        # A monotonic deadline (seconds of clock): no request starts or waits past it (OpensearchDeadlineError).
+        self.deadline = None
+        self.clock = time.monotonic
+        self.sleep = time.sleep
+        self.counters_lock = threading.Lock()
+        self.requests_total = 0
+        self.requests_in_flight = 0
+        self.max_in_flight = 0
 
     @property
     def monitors(self):
@@ -70,6 +137,136 @@ class OpensearchAPI:
             self.init_index_management_policies()
         return self._index_management_policies
 
+    def check_read_only(self, method: str, request_path: str) -> None:
+        """
+        The read-only guard: GET only on the allow-listed read endpoints, POST only to _search, _count, _msearch, _mget
+        and a monitor's _execute?dryrun=true, DELETE only to clear a scroll; anything else raises before it is sent.
+
+        :param method:
+        :param request_path:
+        :return: None, raises OpensearchReadOnlyError
+        """
+
+        path, _, query = request_path.lstrip("/").partition("?")
+        patterns = {"GET": READ_ONLY_GET_PATTERNS, "POST": READ_ONLY_POST_PATTERNS, "DELETE": READ_ONLY_DELETE_PATTERNS}.get(method.upper(), ())
+        allowed = any(pattern.fullmatch(path) for pattern in patterns)
+        if allowed and method.upper() == "POST" and path.endswith("/_execute"):
+            allowed = "dryrun=true" in query.lower()
+        if not allowed:
+            raise OpensearchReadOnlyError(f"The read-only OpenSearch client refuses {method.upper()} {path}: only reads are sent")
+
+    def retry_delay(self, response: Any, attempts: int) -> float:
+        """
+        The wait before the next attempt: Retry-After when OpenSearch sends it, else exponential backoff.
+
+        :param response:
+        :param attempts: the attempts made
+        :return: seconds
+        """
+
+        headers = getattr(response, "headers", None)
+        retry_after = headers.get("Retry-After") if isinstance(headers, Mapping) else None
+        if isinstance(retry_after, (str, int, float)):
+            try:
+                return min(max(float(retry_after), 0.0), self.retry_max_backoff_seconds)
+            except ValueError:
+                pass
+        return min(self.retry_base_seconds * 2 ** (attempts - 1), self.retry_max_backoff_seconds)
+
+    def _http(self, method: str, url: str, json_body: Any, data: Any, timeout: float,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+              headers: dict[str, str] | None = None) -> Any:
+        """
+        One HTTP request (the module's requests functions, so tests can patch them).
+
+        :param method:
+        :param url:
+        :param json_body: GET bodies are sent as json
+        :param data: other bodies, already serialized
+        :param timeout:
+        :param headers: added to the client's headers
+        :return: the response
+        """
+
+        arguments: dict[str, Any] = {"auth": (self.configuration.user, self.configuration.password), "headers": {**self.headers, **(headers or {})},
+                                     "timeout": timeout}
+        if method == "GET":
+            return requests.get(url, json=json_body, **arguments)
+        if data is not None:
+            arguments["data"] = data
+        return getattr(requests, method.lower())(url, **arguments)
+
+    def send(self, method: str, request_path: str, json_body: Any = None, data: Any = None, accept: tuple[int, ...] = (200, 201),  # pylint: disable= too-many-arguments, too-many-positional-arguments
+             headers: dict[str, str] | None = None) -> Any:
+        """
+        Send a request: the read-only guard, the timeout (never past the deadline), retries with backoff on 429, 502,
+        503 and 504 (Retry-After honored), typed errors with a sanitized body excerpt, the request counters.
+
+        :param method: GET, POST, PUT, PATCH, DELETE
+        :param request_path: relative to the server address, may hold a query
+        :param json_body: a GET body
+        :param data: another method's body, serialized
+        :param accept: the success status codes
+        :param headers: added to the client's headers (e.g. a Dashboards tenant)
+        :return: the response
+        """
+
+        method = method.upper()
+        if self.read_only:
+            self.check_read_only(method, request_path)
+        url = self.create_request(request_path)
+        attempts = 0
+        while True:
+            attempts += 1
+            timeout = self.request_timeout
+            if self.deadline is not None:
+                remaining = self.deadline - self.clock()
+                if remaining <= 0:
+                    raise OpensearchDeadlineError(f"{method} {request_path.partition('?')[0]}: the call's deadline is reached")
+                timeout = min(timeout, remaining)
+            with self.counters_lock:
+                self.requests_total += 1
+                self.requests_in_flight += 1
+                self.max_in_flight = max(self.max_in_flight, self.requests_in_flight)
+            try:
+                response = self._http(method, url, json_body, data, timeout, headers)
+            finally:
+                with self.counters_lock:
+                    self.requests_in_flight -= 1
+            if response.status_code in accept:
+                return response
+            if response.status_code in RETRY_STATUS_CODES and attempts < self.retry_attempts:
+                delay = self.retry_delay(response, attempts)
+                if self.deadline is not None and self.clock() + delay >= self.deadline:
+                    raise OpensearchDeadlineError(f"{method} {request_path.partition('?')[0]}: HTTP {response.status_code}, no time left to retry")
+                logger.info(f"OpenSearch answered {response.status_code} to {method} {request_path.partition('?')[0]}, retrying in {delay:.1f} s")
+                self.sleep(delay)
+                continue
+            raise OpensearchAPIError(response.status_code, method, request_path.partition("?")[0], getattr(response, "text", ""))
+
+    def get_json(self, request_path: str, params: dict[str, Any] | None = None, method: str = "GET", body: Any = None,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+                 headers: dict[str, str] | None = None) -> Any:
+        """
+        A JSON answer, typed errors.
+
+        :param request_path:
+        :param params: query parameters
+        :param method: GET or POST
+        :param body: the body (GET: sent as json)
+        :param headers: added to the client's headers
+        :return: the parsed JSON
+        """
+
+        if params:
+            request_path = f"{request_path}{'&' if '?' in request_path else '?'}{urlencode(params, doseq=True)}"
+        if method.upper() == "GET":
+            response = self.send("GET", request_path, json_body=body, headers=headers)
+        else:
+            response = self.send(method, request_path, data=None if body is None else json.dumps(body), headers=headers)
+        try:
+            return response.json()
+        except ValueError as error_inst:
+            raise OpensearchAPIError(response.status_code, method.upper(), request_path.partition("?")[0], "the answer is not JSON") from error_inst
+
     def get(self, request_path, data=None):
         """
         Execute get call
@@ -78,20 +275,9 @@ class OpensearchAPI:
         @return:
         """
 
-        request = self.create_request(request_path)
-
-        response = requests.get(request, auth=(self.configuration.user, self.configuration.password),
-                                headers=self.headers, timeout=60, json=data)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to opensearch api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-
-        return response.json()
+        return self.send("GET", request_path, json_body=data).json()
 
     def post(self, request_path, data):
-
         """
         Execute post call
 
@@ -100,16 +286,7 @@ class OpensearchAPI:
         @return:
         """
 
-        request = self.create_request(request_path)
-
-        response = requests.post(request, auth=(self.configuration.user, self.configuration.password),
-                                 data=json.dumps(data), headers=self.headers, timeout=60)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to opensearch api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response.json()
+        return self.send("POST", request_path, data=json.dumps(data)).json()
 
     def put(self, request_path, data):
         """
@@ -119,16 +296,7 @@ class OpensearchAPI:
         @return:
         """
 
-        request = self.create_request(request_path)
-
-        response = requests.put(request, auth=(self.configuration.user, self.configuration.password),
-                                data=json.dumps(data), headers=self.headers, timeout=60)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to opensearch api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response.json()
+        return self.send("PUT", request_path, data=json.dumps(data)).json()
 
     def patch(self, request_path, data):
         """
@@ -139,16 +307,7 @@ class OpensearchAPI:
         @return:
         """
 
-        request = self.create_request(request_path)
-
-        response = requests.patch(request, auth=(self.configuration.user, self.configuration.password),
-                                  data=json.dumps(data), headers=self.headers, timeout=60)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to opensearch api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response.json()
+        return self.send("PATCH", request_path, data=json.dumps(data)).json()
 
     def delete(self, request_path):
         """
@@ -157,16 +316,7 @@ class OpensearchAPI:
         @return:
         """
 
-        request = self.create_request(request_path)
-
-        response = requests.delete(request, auth=(self.configuration.user, self.configuration.password),
-                                   headers=self.headers, timeout=60)
-
-        if response.status_code not in [200, 201]:
-            raise RuntimeError(
-                f"Request to opensearch api returned an error {response.status_code}, the response is:\n{response.text}"
-            )
-        return response
+        return self.send("DELETE", request_path)
 
     def create_request(self, request: str):
         """
@@ -548,6 +698,194 @@ class OpensearchAPI:
 
         ret = self.get("_plugins/_notifications/configs")
         return ret["config_list"]
+
+    @staticmethod
+    def build_query(query=None, time_field="@timestamp", time_from=None, time_to=None):
+        """
+        Query DSL clause: the query, filtered by the time range.
+
+        :param query: None - match all, str - query_string (Lucene syntax), dict - query DSL clause.
+        :param time_field:
+        :param time_from: ISO 8601, epoch millis or date math, e.g. "now-1h".
+        :param time_to:
+        :return:
+        """
+
+        if query is None or query == "":
+            clause = {"match_all": {}}
+        elif isinstance(query, str):
+            clause = {"query_string": {"query": query}}
+        else:
+            clause = query
+
+        if time_from is None and time_to is None:
+            return clause
+
+        time_range = {}
+        if time_from is not None:
+            time_range["gte"] = time_from
+        if time_to is not None:
+            time_range["lte"] = time_to
+        return {"bool": {"must": [clause], "filter": [{"range": {time_field: time_range}}]}}
+
+    def search(self, index, query=None, time_field="@timestamp", time_from=None, time_to=None, size=20,  # pylint: disable= too-many-arguments, too-many-positional-arguments
+               sort=None, source_fields=None, aggregations=None, timeout=None, request_cache=None, max_concurrent_shard_requests=None):
+        """
+        Search documents.
+
+        :param index: index name or pattern, e.g. "logs-horey-*".
+        :param query: see build_query.
+        :param time_field:
+        :param time_from:
+        :param time_to:
+        :param size: number of hits, 0 - aggregations only.
+        :param sort: e.g. [{"@timestamp": "desc"}]. Default: time_field descending.
+        :param source_fields: _source fields to return, None - all.
+        :param aggregations: aggs DSL.
+        :param timeout: the search's own timeout, e.g. "30s": partial results after it (timed_out true).
+        :param request_cache: use (True) or skip (False) the shard request cache, None - the index default.
+        :param max_concurrent_shard_requests: shard requests per node at once, e.g. 1 to spare a busy cluster.
+        :return: raw _search response.
+        """
+
+        body = {"query": self.build_query(query, time_field=time_field, time_from=time_from, time_to=time_to),
+                "size": size, "track_total_hits": True,
+                "sort": sort if sort is not None else [{time_field: {"order": "desc", "unmapped_type": "date"}}]}
+        if source_fields:
+            body["_source"] = source_fields
+        if aggregations:
+            body["aggs"] = aggregations
+        if timeout:
+            body["timeout"] = timeout
+        parameters = "ignore_unavailable=true&allow_no_indices=true"
+        if request_cache is not None:
+            parameters += f"&request_cache={str(bool(request_cache)).lower()}"
+        if max_concurrent_shard_requests:
+            parameters += f"&max_concurrent_shard_requests={int(max_concurrent_shard_requests)}"
+        return self.post(f"{index}/_search?{parameters}", body)
+
+    def count(self, index, query=None, time_field="@timestamp", time_from=None, time_to=None):
+        """
+        Count the documents matching the query.
+
+        :return: int
+        """
+
+        body = {"query": self.build_query(query, time_field=time_field, time_from=time_from, time_to=time_to)}
+        return self.post(f"{index}/_count?ignore_unavailable=true&allow_no_indices=true", body)["count"]
+
+    def get_index_mapping_fields(self, index):
+        """
+        Field names and types, merged over the matching indices.
+
+        :param index: index name or pattern.
+        :return: {"field.path": "type" or ["type1", "type2"] when the indices disagree}
+        """
+
+        fields = {}
+
+        def walk(properties, prefix):
+            for name, definition in (properties or {}).items():
+                path = f"{prefix}{name}"
+                if "type" in definition:
+                    fields.setdefault(path, set()).add(definition["type"])
+                for sub_name, sub_definition in (definition.get("fields") or {}).items():
+                    fields.setdefault(f"{path}.{sub_name}", set()).add(sub_definition.get("type"))
+                walk(definition.get("properties"), f"{path}.")
+
+        for index_mapping in self.get(f"{index}/_mapping").values():
+            walk((index_mapping.get("mappings") or {}).get("properties"), "")
+        return {path: types.pop() if len(types) == 1 else sorted(types) for path, types in sorted(fields.items())}
+
+    def download_documents(self, file_path, index, query=None, time_field="@timestamp", time_from=None,  # pylint: disable= too-many-arguments, too-many-positional-arguments, too-many-locals
+                           time_to=None, source_fields=None, max_documents=100000, batch_size=1000):
+        """
+        Export the matching documents to a NDJSON file (one _source per line, with _index and _id),
+        oldest first, using the scroll API.
+
+        :param file_path:
+        :param index:
+        :param query: see build_query.
+        :param time_field:
+        :param time_from:
+        :param time_to:
+        :param source_fields:
+        :param max_documents:
+        :param batch_size:
+        :return: number of documents written.
+        """
+
+        body = {"query": self.build_query(query, time_field=time_field, time_from=time_from, time_to=time_to),
+                "size": min(batch_size, max_documents),
+                "sort": [{time_field: {"order": "asc", "unmapped_type": "date"}}, "_doc"]}
+        if source_fields:
+            body["_source"] = source_fields
+
+        written = 0
+        response = self.post(f"{index}/_search?scroll=2m&ignore_unavailable=true&allow_no_indices=true", body)
+        scroll_ids = set()
+        try:
+            with open(file_path, "w", encoding="utf-8") as file_handler:
+                while True:
+                    scroll_ids.add(response.get("_scroll_id"))
+                    hits = response["hits"]["hits"]
+                    for hit in hits:
+                        if written >= max_documents:
+                            break
+                        document = dict(hit.get("_source") or {})
+                        document["_index"] = hit.get("_index")
+                        document["_id"] = hit.get("_id")
+                        file_handler.write(json.dumps(document) + "\n")
+                        written += 1
+                    if not hits or written >= max_documents:
+                        break
+                    response = self.post("_search/scroll", {"scroll": "2m", "scroll_id": response["_scroll_id"]})
+        finally:
+            scroll_ids.discard(None)
+            if scroll_ids:
+                try:
+                    self.post_raw_delete("_search/scroll", {"scroll_id": list(scroll_ids)})
+                except Exception as inst_error:  # pylint: disable= broad-exception-caught
+                    logger.warning(f"Failed to clear the scroll context: {inst_error}")
+        return written
+
+    def post_raw_delete(self, request_path, data):
+        """
+        DELETE with a body, e.g. clearing a scroll context.
+
+        :param request_path:
+        :param data:
+        :return:
+        """
+
+        return self.send("DELETE", request_path, data=json.dumps(data), accept=(200, 201, 404))
+
+    def get_monitor(self, monitor_id):
+        """
+        Alerting monitor definition.
+
+        :param monitor_id:
+        :return: monitor dict.
+        """
+
+        return self.get(f"_plugins/_alerting/monitors/{monitor_id}").get("monitor") or {}
+
+    def get_alerts(self, alert_state="ALL", monitor_id=None, severity_level="ALL", size=100):
+        """
+        Alerting plugin alerts, newest first.
+
+        :param alert_state: ALL, ACTIVE, ACKNOWLEDGED, COMPLETED, ERROR, DELETED.
+        :param monitor_id:
+        :param severity_level: ALL, 1 ... 5.
+        :param size:
+        :return: alert dicts.
+        """
+
+        path = (f"_plugins/_alerting/monitors/alerts?alertState={alert_state}&severityLevel={severity_level}"
+                f"&size={size}&sortString=start_time&sortOrder=desc")
+        if monitor_id:
+            path += f"&monitorId={monitor_id}"
+        return self.get(path).get("alerts", [])
 
     def backup(self, dst_dir: pathlib.Path):
         """

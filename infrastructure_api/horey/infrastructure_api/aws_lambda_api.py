@@ -790,8 +790,8 @@ class AWSLambdaAPI:
 
         entrypoint_file = entrypoint.split(".")[0] + ".py"
 
-        install_horey_packages_block = "\n".join(["RUN python ${LAMBDA_TASK_ROOT}/horey/pip_api/horey/pip_api/pip_api_make.py"
-                                                  f" --install horey.{horey_package_raw_name} --pip_api_configuration ${{LAMBDA_TASK_ROOT}}/horey/pip_api_docker_configuration.py"
+        install_horey_packages_block = "\n".join(["RUN python ${LAMBDA_TASK_ROOT}/horey/h_packager/horey/h_packager/h_packager.py"
+                                                  f" install horey.{horey_package_raw_name} --pip_api_configuration ${{LAMBDA_TASK_ROOT}}/horey/pip_api_docker_configuration.py"
                                                   for horey_package_raw_name in horey_package_raw_names])
 
         dockerfile_path = dir_path / "Dockerfile"

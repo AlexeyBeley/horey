@@ -8,7 +8,7 @@ VENV_BIN_DIR := ${CURRENT_DIR}/../build/_build/_venv/bin
 FORCE: ;
 
 build_ng:
-	python ${HOREY_DIR_PATH}/pip_api/horey/pip_api/pip_api_make.py --install horey.infrastructure_api --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
+	python ${HOREY_DIR_PATH}/h_packager/horey/h_packager/h_packager.py install horey.infrastructure_api --force_reinstall --pip_api_configuration ${HOREY_DIR_PATH}/pip_api_configuration.py
 
 
 cleanup: build_ng

@@ -3,6 +3,7 @@ Azure API CLient
 """
 
 from azure.mgmt.network import NetworkManagementClient
+from azure.mgmt.network.models import NextHopParameters, VerificationIPFlowParameters
 from horey.azure_api.azure_clients.azure_client import AzureClient
 from horey.azure_api.azure_service_entities.load_balancer import LoadBalancer
 from horey.azure_api.azure_service_entities.nat_gateway import NatGateway
@@ -306,3 +307,173 @@ class NetworkClient(AzureClient):
         ret =  response.result()
         return route_table.update_from_raw_response(ret.as_dict())
 
+
+    # Operations group name -> its subscription wide list method name.
+    LIST_ALL_METHOD_NAMES = {
+        "network_interfaces": "list_all",
+        "network_security_groups": "list_all",
+        "route_tables": "list_all",
+        "virtual_networks": "list_all",
+        "load_balancers": "list_all",
+        "application_gateways": "list_all",
+        "nat_gateways": "list_all",
+        "public_ip_addresses": "list_all",
+        "private_endpoints": "list_by_subscription",
+    }
+
+    def get_all_raw(self, operations_name, resource_group_name=None):
+        """
+        List resources as dicts. No resource group - the whole subscription.
+
+        :param operations_name: network client operations group, e.g. "network_interfaces", see LIST_ALL_METHOD_NAMES.
+        :param resource_group_name:
+        :return: list of dicts.
+        """
+
+        if operations_name not in self.LIST_ALL_METHOD_NAMES:
+            raise ValueError(f"Unsupported operations group: {operations_name}")
+        operations = getattr(self.client, operations_name)
+        if resource_group_name:
+            objects = operations.list(resource_group_name)
+        else:
+            objects = getattr(operations, self.LIST_ALL_METHOD_NAMES[operations_name])()
+        return [obj.as_dict() for obj in objects]
+
+    def get_raw(self, operations_name, resource_group_name, name):
+        """
+        Get a resource as dict.
+
+        :param operations_name: see get_all_raw.
+        :param resource_group_name:
+        :param name:
+        :return: dict
+        """
+
+        if operations_name not in self.LIST_ALL_METHOD_NAMES:
+            raise ValueError(f"Unsupported operations group: {operations_name}")
+        return getattr(self.client, operations_name).get(resource_group_name, name).as_dict()
+
+    def get_effective_route_table(self, resource_group_name, network_interface_name):
+        """
+        Routes in effect on a NIC: system routes, UDRs and BGP. Azure runs it as a short POST job, it changes nothing.
+        The NIC must be attached to a running VM.
+
+        :param resource_group_name:
+        :param network_interface_name:
+        :return: list of route dicts.
+        """
+
+        poller = self.client.network_interfaces.begin_get_effective_route_table(resource_group_name,
+                                                                                 network_interface_name)
+        return poller.result().as_dict().get("value", [])
+
+    def get_effective_network_security_groups(self, resource_group_name, network_interface_name):
+        """
+        NSG rules in effect on a NIC: the NIC and subnet NSGs combined, expanded prefixes.
+        Azure runs it as a short POST job, it changes nothing. The NIC must be attached to a running VM.
+
+        :param resource_group_name:
+        :param network_interface_name:
+        :return: list of dicts, one per associated NSG.
+        """
+
+        poller = self.client.network_interfaces.begin_list_effective_network_security_groups(resource_group_name,
+                                                                                              network_interface_name)
+        return poller.result().as_dict().get("value", [])
+
+    def get_network_watcher(self, location):
+        """
+        The region's network watcher, usually NetworkWatcher_<location> in NetworkWatcherRG.
+
+        :param location:
+        :return: dict
+        """
+
+        location = location.replace(" ", "").lower()
+        for watcher in self.client.network_watchers.list_all():
+            if (watcher.location or "").replace(" ", "").lower() == location:
+                return watcher.as_dict()
+        raise ValueError(f"No network watcher in {location}")
+
+    @staticmethod
+    def split_resource_id(resource_id):
+        """
+        Resource group and name of a resource id.
+
+        :param resource_id:
+        :return: (resource group name, name)
+        """
+
+        parts = resource_id.split("/")
+        return parts[parts.index("resourceGroups") + 1], parts[-1]
+
+    def verify_ip_flow(self, location, vm_id, direction, protocol, local_ip_address, local_port,
+                       remote_ip_address, remote_port, network_interface_id=None):
+        """
+        Would a packet be allowed to/from a VM, and by which NSG rule. Network Watcher POST job, changes nothing.
+
+        :param location: the VM region.
+        :param vm_id:
+        :param direction: Inbound / Outbound
+        :param protocol: TCP / UDP
+        :param local_ip_address: the VM IP.
+        :param local_port:
+        :param remote_ip_address:
+        :param remote_port:
+        :param network_interface_id: needed when the VM has several NICs.
+        :return: {"access": "Allow"/"Deny", "rule_name": ...}
+        """
+
+        watcher = self.get_network_watcher(location)
+        parameters = VerificationIPFlowParameters(
+            target_resource_id=vm_id, direction=direction, protocol=protocol, local_port=str(local_port),
+            remote_port=str(remote_port), local_ip_address=local_ip_address, remote_ip_address=remote_ip_address,
+            target_nic_resource_id=network_interface_id)
+        resource_group_name, name = self.split_resource_id(watcher["id"])
+        return self.client.network_watchers.begin_verify_ip_flow(resource_group_name, name,
+                                                                 parameters).result().as_dict()
+
+    def get_next_hop(self, location, vm_id, source_ip_address, destination_ip_address, network_interface_id=None):
+        """
+        Next hop of a packet from a VM. Network Watcher POST job, changes nothing.
+
+        :param location: the VM region.
+        :param vm_id:
+        :param source_ip_address: the VM IP.
+        :param destination_ip_address:
+        :param network_interface_id: needed when the VM has several NICs.
+        :return: {"next_hop_type": ..., "next_hop_ip_address": ..., "route_table_id": ...}
+        """
+
+        watcher = self.get_network_watcher(location)
+        parameters = NextHopParameters(target_resource_id=vm_id, source_ip_address=source_ip_address,
+                                       destination_ip_address=destination_ip_address,
+                                       target_nic_resource_id=network_interface_id)
+        resource_group_name, name = self.split_resource_id(watcher["id"])
+        return self.client.network_watchers.begin_get_next_hop(resource_group_name, name,
+                                                               parameters).result().as_dict()
+
+    def get_application_gateway_backend_health(self, resource_group_name, name):
+        """
+        Application gateway backend pools health: per server the probe health and log.
+        Azure runs it as a POST job, it changes nothing.
+
+        :param resource_group_name:
+        :param name:
+        :return: dict
+        """
+
+        return self.client.application_gateways.begin_backend_health(resource_group_name, name).result().as_dict()
+
+    def get_all_flow_logs(self):
+        """
+        Flow logs configured in all the network watchers of the subscription.
+
+        :return: list of dicts.
+        """
+
+        ret = []
+        for watcher in self.client.network_watchers.list_all():
+            resource_group_name, name = self.split_resource_id(watcher.id)
+            ret += [flow_log.as_dict() for flow_log in self.client.flow_logs.list(resource_group_name, name)]
+        return ret

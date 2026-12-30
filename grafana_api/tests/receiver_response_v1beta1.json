@@ -1,0 +1,37 @@
+{
+  "apiVersion": "notifications.alerting.grafana.app/v1beta1",
+  "kind": "Receiver",
+  "metadata": {
+    "name": "contact-point-horey",
+    "namespace": "default",
+    "uid": "uid-horey-cluster",
+    "resourceVersion": "version-horey-1",
+    "annotations": {
+      "grafana.com/access/canAdmin": "true",
+      "grafana.com/access/canWrite": "true",
+      "grafana.com/access/canDelete": "true",
+      "grafana.com/access/canTest": "true",
+      "grafana.com/inUse/routes": "0",
+      "grafana.com/inUse/rules": "2",
+      "grafana.com/canUse": "true"
+    }
+  },
+  "spec": {
+    "title": "contact-point-horey",
+    "integrations": [
+      {
+        "uid": "integration-horey-1",
+        "type": "sns",
+        "version": "v1",
+        "disableResolveMessage": false,
+        "settings": {
+          "topic_arn": "arn:aws:sns:us-east-1:123456789012:topic-horey",
+          "sigv4": {"region": "us-east-1"},
+          "subject": "{{ .CommonLabels.alertname }}",
+          "message": "{{ coll.Dict \"status\" .Status \"alerts\" (len .Alerts) | data.ToJSON }}"
+        },
+        "secureFields": {}
+      }
+    ]
+  }
+}

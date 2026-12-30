@@ -62,3 +62,16 @@ class SSMClient(Boto3Client):
                 self.get_session_client(region=region).describe_parameters, "Parameters", filters_req=filters_req
             )
         )
+
+    def yield_describe_parameters_raw(self, region, filters_req=None):
+        """
+        DescribeParameters "Parameters" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeParameters request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).describe_parameters, "Parameters",
+                                        filters_req=filters_req)

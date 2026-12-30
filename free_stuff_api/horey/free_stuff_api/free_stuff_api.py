@@ -58,6 +58,7 @@ class FreeStuffAPI:
             self._platforms = []
 
         platform_apis = [FacebookAPI(selenium_api=self.selenium_api), KijijiAPI(selenium_api=self.selenium_api)]
+        #platform_apis = [KijijiAPI(selenium_api=self.selenium_api)]
         self.add_platform(FRSPlatform(None, platform_apis[0].NAME))
 
         with sqlite3.connect(self.configuration.db_file_path) as conn:
@@ -198,43 +199,13 @@ class FreeStuffAPI:
                                                                                                   "free_stuff_api"
                                                                                                   )
 
-        response = requests.get(
-            "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json")
-        dict_data = response.json()
-        # Determine platform based on architecture
-        if self.configuration.architecture == "amd64":
-            platform = "linux64"
-            docker_platform = "linux/amd64"
-        else:
-            platform = "linux-arm64"
-            docker_platform = "linux/arm64"
+        # Chrome is installed by the Dockerfile, chromedriver is resolved by Selenium Manager.
+        docker_platform = "linux/amd64" if self.configuration.architecture == "amd64" else "linux/arm64"
 
         # Store docker platform for build process
         self.eks_api.build_api.configuration.docker_build_arguments = {
             "platform": docker_platform
         }
-        downloads_dir = self.environment_api.configuration.data_directory_path / dict_data["channels"]["Stable"][
-            "version"] / platform
-        # /opt/hfrs/146.0.7680.31/linux64
-        downloads_dir.mkdir(exist_ok=True, parents=True)
-        chrome_directory = downloads_dir / "chrome"
-        if not chrome_directory.exists():
-            for chrome_dict in dict_data["channels"]["Stable"]["downloads"]["chrome"]:
-                if chrome_dict["platform"] == platform:
-                    download_chrome_url = chrome_dict["url"]
-                    self.download_file(download_chrome_url, chrome_directory)
-                    break
-
-        chromedriver_directory = downloads_dir / "chromedriver"
-        if not chromedriver_directory.exists():
-            for chrome_dict in dict_data["channels"]["Stable"]["downloads"]["chromedriver"]:
-                if chrome_dict["platform"] == platform:
-                    download_chromedriver_url = chrome_dict["url"]
-                    self.download_file(download_chromedriver_url, chromedriver_directory)
-                    break
-
-        shutil.copytree(chrome_directory, docker_build_directory / "chrome")
-        shutil.copytree(chromedriver_directory, docker_build_directory / "chromedriver")
 
         shutil.copy(self.configuration.horey_directory_path / "free_stuff_api" / "horey" /"free_stuff_api" / "build" / "Dockerfile",
                     docker_build_directory)
@@ -251,42 +222,13 @@ class FreeStuffAPI:
         :return:
         """
 
-        response = requests.get("https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json")
-        dict_data = response.json()
-        # Determine platform based on architecture
-        if self.aws_lambda_api.configuration.architecture == "x86_64":
-            platform = "linux64"
-            docker_platform = "linux/amd64"
-        else:
-            platform = "linux-arm64"
-            docker_platform = "linux/arm64"
-        
+        # Chrome is installed by the Dockerfile, chromedriver is resolved by Selenium Manager.
+        docker_platform = "linux/amd64" if self.aws_lambda_api.configuration.architecture == "x86_64" else "linux/arm64"
+
         # Store docker platform for build process
         self.aws_lambda_api.build_api.configuration.docker_build_arguments = {
             "platform": docker_platform
         }
-        downloads_dir = self.environment_api.configuration.data_directory_path / dict_data["channels"]["Stable"]["version"] / platform
-        # /opt/hfrs/146.0.7680.31/linux64
-        downloads_dir.mkdir(exist_ok=True, parents=True)
-        chrome_directory = downloads_dir / "chrome"
-        if not chrome_directory.exists():
-            for chrome_dict in dict_data["channels"]["Stable"]["downloads"]["chrome"]:
-                if chrome_dict["platform"] == platform:
-                    download_chrome_url = chrome_dict["url"]
-                    self.download_file(download_chrome_url, chrome_directory)
-                    break
-
-        chromedriver_directory = downloads_dir / "chromedriver"
-        if not chromedriver_directory.exists():
-            for chrome_dict in dict_data["channels"]["Stable"]["downloads"]["chromedriver"]:
-                if chrome_dict["platform"] == platform:
-                    download_chromedriver_url = chrome_dict["url"]
-                    self.download_file(download_chromedriver_url, chromedriver_directory)
-                    break
-
-        shutil.copytree(chrome_directory, docker_build_directory/ "chrome")
-        shutil.copytree(chromedriver_directory, docker_build_directory/"chromedriver")
-
 
         shutil.copy(self.configuration.horey_directory_path / "free_stuff_api" / "horey" /"free_stuff_api" / "build" / "lambda_handler.py",
                     docker_build_directory)
@@ -353,6 +295,7 @@ class FreeStuffAPI:
 
         :return:
         """
+
         for platform in self.platforms:
             try:
                 free_items = platform.get_new_free_items()

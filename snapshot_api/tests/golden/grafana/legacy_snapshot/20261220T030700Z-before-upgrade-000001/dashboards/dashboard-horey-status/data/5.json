@@ -1,0 +1,210 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "datasources": [
+  "__expr__:__expr__",
+  "grafana-postgresql-datasource:ds-horey-pg",
+  "influxdb:ds-horey-influx"
+ ],
+ "panel_id": 5,
+ "panel_key": "5",
+ "panel_title": "Mixed",
+ "panel_type": "timeseries",
+ "queries": [
+  {
+   "datasource": {
+    "type": "influxdb",
+    "uid": "ds-horey-influx"
+   },
+   "intervalMs": 20000,
+   "maxDataPoints": 1000,
+   "query": "SELECT mean(\"load\") FROM \"system\" WHERE $timeFilter",
+   "rawQuery": true,
+   "refId": "A"
+  },
+  {
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "ds-horey-pg"
+   },
+   "format": "time_series",
+   "intervalMs": 20000,
+   "maxDataPoints": 1000,
+   "rawSql": "SELECT time, value FROM load WHERE $__timeFilter(time)",
+   "refId": "B"
+  },
+  {
+   "datasource": {
+    "type": "__expr__",
+    "uid": "__expr__"
+   },
+   "expression": "$A * 2",
+   "intervalMs": 20000,
+   "maxDataPoints": 1000,
+   "refId": "C",
+   "type": "math"
+  }
+ ],
+ "query_parameters": {
+  "interval": "20s",
+  "interval_ms": 20000,
+  "max_data_points": 1000,
+  "min_interval": null
+ },
+ "results": {
+  "A": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 20,
+        "first": 1797709680000,
+        "last": 1797730200000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {
+        "host": "host-horey-1"
+       },
+       "name": "Value",
+       "stats": {
+        "avg": 733.25,
+        "count": 20,
+        "first": 719.0,
+        "last": 747.5,
+        "max": 747.5,
+        "min": 719.0,
+        "null_count": 0,
+        "sum": 14665.0
+       },
+       "type": "number"
+      }
+     ],
+     "meta": {
+      "executedQueryString": "SELECT mean(\"load\") FROM \"system\" WHERE $timeFilter"
+     },
+     "name": "SELECT mean(\"load\") FROM \"syst",
+     "ref_id": "A",
+     "row_count": 20,
+     "schema_hash": "d0095f852da60b1d",
+     "values_hash": "f5c526219452a4881a587684499e7a5f"
+    }
+   ],
+   "row_count": 20,
+   "status": "ok"
+  },
+  "B": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 20,
+        "first": 1797709680000,
+        "last": 1797730200000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {},
+       "name": "Value",
+       "stats": {
+        "avg": 513.25,
+        "count": 20,
+        "first": 499.0,
+        "last": 527.5,
+        "max": 527.5,
+        "min": 499.0,
+        "null_count": 0,
+        "sum": 10265.0
+       },
+       "type": "number"
+      }
+     ],
+     "meta": {
+      "executedQueryString": "SELECT time, value FROM load WHERE $__timeFilter(time)"
+     },
+     "name": "SELECT time, value FROM load W",
+     "ref_id": "B",
+     "row_count": 20,
+     "schema_hash": "fb4795760013b78f",
+     "values_hash": "036bd2ea9d4a3d5dbdddb46bc40ee3c3"
+    }
+   ],
+   "row_count": 20,
+   "status": "ok"
+  },
+  "C": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 1,
+        "first": 1797710700000,
+        "last": 1797710700000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {},
+       "name": "C",
+       "stats": {
+        "avg": 2.0,
+        "count": 1,
+        "first": 2.0,
+        "last": 2.0,
+        "max": 2.0,
+        "min": 2.0,
+        "null_count": 0,
+        "sum": 2.0
+       },
+       "type": "number"
+      }
+     ],
+     "name": "",
+     "ref_id": "C",
+     "row_count": 1,
+     "schema_hash": "fea9792b21e0b3ba",
+     "values_hash": "dbb401a3b267f10163a5b34af9feebea"
+    }
+   ],
+   "row_count": 1,
+   "status": "ok"
+  }
+ },
+ "rows": {
+  "cut_to_max_bytes": false,
+  "file": "dashboards/dashboard-horey-status/data/5.rows.json.gz",
+  "frames": 3,
+  "truncated": false
+ },
+ "status": "ok",
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "variables": {
+  "pinned": false,
+  "used": {}
+ },
+ "warnings": [],
+ "window": {
+  "from": 1797710700000,
+  "to": 1797732300000
+ },
+ "window_source": "computed"
+}

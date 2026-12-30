@@ -1,0 +1,1051 @@
+### verdict FAIL, partial False
+### files
+=== findings.json
+{
+ "comparison_id": "20261220T030700Z-before-upgrade-000001__20261220T050700Z-after-upgrade-000002",
+ "findings": [
+  {
+   "after": "pq: password authentication failed for user grafana-horey",
+   "before": "ok",
+   "category": "alert_rule_evaluation_changed",
+   "classification": "regression",
+   "details": {},
+   "evidence": [
+    {
+     "path": "alerting/evaluations/rule-horey-sql.json",
+     "pointer": "",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "alerting/evaluations/rule-horey-sql.json",
+     "pointer": "",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "",
+   "id": "f-83630fdb4725",
+   "location": {
+    "alert_rule_title": "SQL rows",
+    "alert_rule_uid": "rule-horey-sql"
+   },
+   "message": "pq: password authentication failed for user grafana-horey",
+   "next_steps": [
+    "grafana_api_evaluate_alert_rule(uid='rule-horey-sql', now='2026-12-20T02:05:00Z')"
+   ],
+   "path": "alerting/evaluations/rule-horey-sql",
+   "severity": "critical",
+   "title": "Alert rule SQL rows evaluates differently: pq: password authentication failed for user grafana-horey"
+  },
+  {
+   "after": null,
+   "before": "1.2.0",
+   "category": "plugin_removed",
+   "classification": "regression",
+   "details": {},
+   "evidence": [],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "reinstall the plugin or migrate the panels",
+   "id": "f-f80bccf53d18",
+   "location": {
+    "plugin_id": "plugin-horey-panel"
+   },
+   "message": "",
+   "next_steps": [],
+   "path": "plugins/plugin-horey-panel",
+   "severity": "critical",
+   "title": "Plugin plugin-horey-panel is missing"
+  },
+  {
+   "after": null,
+   "before": "Dashboard Horey SQL",
+   "category": "dashboard_missing",
+   "classification": "regression",
+   "details": {},
+   "evidence": [],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "provisioning, permissions, API variant",
+   "id": "f-09720e4e636b",
+   "location": {
+    "dashboard_title": "Dashboard Horey SQL",
+    "dashboard_uid": "dashboard-horey-sql",
+    "folder_title": "Folder Horey Other"
+   },
+   "message": "",
+   "next_steps": [
+    "grafana_api_get_dashboard(uid='dashboard-horey-sql')"
+   ],
+   "path": "dashboards/dashboard-horey-sql",
+   "severity": "critical",
+   "title": "Dashboard Dashboard Horey SQL is missing"
+  },
+  {
+   "after": "error: pq: password authentication failed for user grafana-horey",
+   "before": "ok: 1 frames, 20 rows",
+   "category": "query_error_new",
+   "classification": "regression",
+   "details": {},
+   "evidence": [
+    {
+     "path": "dashboards/dashboard-horey-status/data/4.json",
+     "pointer": "/results/A",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "dashboards/dashboard-horey-status/data/4.json",
+     "pointer": "/results/A",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+   "grafana_urls": {
+    "after": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+    "before": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10"
+   },
+   "hint": "reproduce it with grafana_api_get_panel_data over the window; check the data source health and plugin version",
+   "id": "f-675c8e3ebf4f",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "datasource_name": "postgres-horey",
+    "datasource_type": "grafana-postgresql-datasource",
+    "datasource_uid": "ds-horey-pg",
+    "folder_title": "Folder Horey"
+   },
+   "message": "pq: password authentication failed for user grafana-horey",
+   "next_steps": [
+    "grafana_api_get_panel_data(dashboard_uid='dashboard-horey-status', panel_id=4, time_from='1797710700000', time_to='1797732300000', variables={'host': ['host-horey-1', 'host-horey-2'], 'limit': '10'}, max_data_points=500, interval_ms=60000)",
+    "grafana_api_check_datasource_health(uid='ds-horey-pg')",
+    "grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-status/data/4.json of the after snapshot>, time_from='1797710700000', time_to='1797732300000')"
+   ],
+   "occurrences": {
+    "count": 2,
+    "locations": [
+     {
+      "after": "error: pq: password authentication failed for user grafana-horey",
+      "before": "ok: 1 frames, 20 rows",
+      "details": {},
+      "evidence": [
+       {
+        "path": "dashboards/dashboard-horey-status/data/4.json",
+        "pointer": "/results/A",
+        "side": "before",
+        "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+       },
+       {
+        "path": "dashboards/dashboard-horey-status/data/4.json",
+        "pointer": "/results/A",
+        "side": "after",
+        "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+       }
+      ],
+      "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+      "location": {
+       "dashboard_title": "Dashboard Horey Status",
+       "dashboard_uid": "dashboard-horey-status",
+       "datasource_name": "postgres-horey",
+       "datasource_type": "grafana-postgresql-datasource",
+       "datasource_uid": "ds-horey-pg",
+       "folder_title": "Folder Horey",
+       "panel_id": 4,
+       "panel_title": "Incidents",
+       "ref_id": "A"
+      },
+      "severity": "critical"
+     },
+     {
+      "after": "error: pq: password authentication failed for user grafana-horey",
+      "before": "ok: 1 frames, 20 rows",
+      "details": {},
+      "evidence": [
+       {
+        "path": "dashboards/dashboard-horey-status/data/5.json",
+        "pointer": "/results/B",
+        "side": "before",
+        "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+       },
+       {
+        "path": "dashboards/dashboard-horey-status/data/5.json",
+        "pointer": "/results/B",
+        "side": "after",
+        "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+       }
+      ],
+      "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=5&from=1797710700000&to=1797732300000",
+      "location": {
+       "dashboard_title": "Dashboard Horey Status",
+       "dashboard_uid": "dashboard-horey-status",
+       "datasource_name": "postgres-horey",
+       "datasource_type": "grafana-postgresql-datasource",
+       "datasource_uid": "ds-horey-pg",
+       "folder_title": "Folder Horey",
+       "panel_id": 5,
+       "panel_title": "Mixed",
+       "ref_id": "B"
+      },
+      "severity": "critical"
+     }
+    ]
+   },
+   "path": "dashboards/dashboard-horey-status/data/4/A",
+   "severity": "critical",
+   "title": "Query error after the upgrade: refId A of 'Incidents' (Dashboard Horey Status) (and 1 more)"
+  },
+  {
+   "after": null,
+   "before": "1.2.0",
+   "category": "panel_plugin_missing",
+   "classification": "regression",
+   "details": {},
+   "evidence": [],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "install the plugin or migrate the panel",
+   "id": "f-3abd490bbc63",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "folder_title": "Folder Horey",
+    "panel_id": 11,
+    "panel_title": "Plugin",
+    "plugin_id": "plugin-horey-panel"
+   },
+   "message": "plugin-horey-panel",
+   "next_steps": [
+    "grafana_api_get_dashboard(uid='dashboard-horey-status', panel_id=11)"
+   ],
+   "path": "dashboards/dashboard-horey-status/panels/11/plugin",
+   "severity": "critical",
+   "title": "Panel 'Plugin' (Dashboard Horey Status) uses the missing panel plugin plugin-horey-panel"
+  },
+  {
+   "after": "AccessDenied: RequestID: 4f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c",
+   "before": "AccessDenied: RequestID: 4f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c",
+   "category": "datasource_health_degraded",
+   "classification": "pre_existing",
+   "details": {},
+   "evidence": [
+    {
+     "path": "datasources/ds-horey-cw/health.json",
+     "pointer": "",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "datasources/ds-horey-cw/health.json",
+     "pointer": "",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "network, credentials, plugin version",
+   "id": "f-9b23c4e6de96",
+   "location": {
+    "datasource_name": "cloudwatch-horey",
+    "datasource_type": "cloudwatch",
+    "datasource_uid": "ds-horey-cw"
+   },
+   "message": "AccessDenied: RequestID: <masked>",
+   "next_steps": [
+    "grafana_api_check_datasource_health(uid='ds-horey-cw')"
+   ],
+   "path": "datasources/ds-horey-cw/health",
+   "severity": "critical",
+   "title": "Data source cloudwatch-horey is unhealthy: AccessDenied: RequestID: 4f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c"
+  },
+  {
+   "after": "error: pq: password authentication failed for user grafana-horey",
+   "before": "13 rows",
+   "category": "live_data_stopped",
+   "classification": "regression",
+   "details": {
+    "after_window": {
+     "from": 1797742320000,
+     "to": 1797743100000
+    },
+    "before_window": {
+     "from": 1797735120000,
+     "to": 1797735900000
+    }
+   },
+   "evidence": [
+    {
+     "path": "dashboards/dashboard-horey-status/live/4.json",
+     "pointer": "/results/A",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "dashboards/dashboard-horey-status/live/4.json",
+     "pointer": "/results/A",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+   "grafana_urls": {
+    "after": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+    "before": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10"
+   },
+   "hint": "is data flowing after the upgrade?",
+   "id": "f-3aba427da444",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "datasource_name": "postgres-horey",
+    "datasource_type": "grafana-postgresql-datasource",
+    "datasource_uid": "ds-horey-pg",
+    "folder_title": "Folder Horey"
+   },
+   "message": "live data of grafana-postgresql-datasource ds-horey-pg",
+   "next_steps": [
+    "grafana_api_get_panel_data(dashboard_uid='dashboard-horey-status', panel_id=4, time_from='1797710700000', time_to='1797732300000', variables={'host': ['host-horey-1', 'host-horey-2'], 'limit': '10'}, max_data_points=500, interval_ms=60000)",
+    "grafana_api_check_datasource_health(uid='ds-horey-pg')",
+    "grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-status/data/4.json of the after snapshot>, time_from='1797710700000', time_to='1797732300000')"
+   ],
+   "occurrences": {
+    "count": 2,
+    "locations": [
+     {
+      "after": "error: pq: password authentication failed for user grafana-horey",
+      "before": "13 rows",
+      "details": {
+       "after_window": {
+        "from": 1797742320000,
+        "to": 1797743100000
+       },
+       "before_window": {
+        "from": 1797735120000,
+        "to": 1797735900000
+       }
+      },
+      "evidence": [
+       {
+        "path": "dashboards/dashboard-horey-status/live/4.json",
+        "pointer": "/results/A",
+        "side": "before",
+        "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+       },
+       {
+        "path": "dashboards/dashboard-horey-status/live/4.json",
+        "pointer": "/results/A",
+        "side": "after",
+        "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+       }
+      ],
+      "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+      "location": {
+       "dashboard_title": "Dashboard Horey Status",
+       "dashboard_uid": "dashboard-horey-status",
+       "datasource_name": "postgres-horey",
+       "datasource_type": "grafana-postgresql-datasource",
+       "datasource_uid": "ds-horey-pg",
+       "folder_title": "Folder Horey",
+       "panel_id": 4,
+       "panel_title": "Incidents",
+       "ref_id": "A"
+      },
+      "severity": "major"
+     },
+     {
+      "after": "error: pq: password authentication failed for user grafana-horey",
+      "before": "20 rows",
+      "details": {
+       "after_window": {
+        "from": 1797742320000,
+        "to": 1797743100000
+       },
+       "before_window": {
+        "from": 1797735120000,
+        "to": 1797735900000
+       }
+      },
+      "evidence": [
+       {
+        "path": "dashboards/dashboard-horey-status/live/5.json",
+        "pointer": "/results/B",
+        "side": "before",
+        "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+       },
+       {
+        "path": "dashboards/dashboard-horey-status/live/5.json",
+        "pointer": "/results/B",
+        "side": "after",
+        "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+       }
+      ],
+      "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=5&from=1797710700000&to=1797732300000",
+      "location": {
+       "dashboard_title": "Dashboard Horey Status",
+       "dashboard_uid": "dashboard-horey-status",
+       "datasource_name": "postgres-horey",
+       "datasource_type": "grafana-postgresql-datasource",
+       "datasource_uid": "ds-horey-pg",
+       "folder_title": "Folder Horey",
+       "panel_id": 5,
+       "panel_title": "Mixed",
+       "ref_id": "B"
+      },
+      "severity": "major"
+     }
+    ]
+   },
+   "path": "dashboards/dashboard-horey-status/data/4/A",
+   "severity": "major",
+   "title": "Live data stopped: refId A of 'Incidents' (Dashboard Horey Status) (and 1 more)"
+  },
+  {
+   "after": null,
+   "before": "Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [...]}): pass variables={'index': [...]}, see get_variable_options",
+   "category": "variable_resolution_error_persists",
+   "classification": "pre_existing",
+   "details": {},
+   "evidence": [
+    {
+     "path": "dashboards/dashboard-horey-cw/variables/index.json",
+     "pointer": "",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "dashboards/dashboard-horey-cw/variables/index.json",
+     "pointer": "",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "",
+   "id": "f-ccd22b4e64c3",
+   "location": {
+    "dashboard_title": "Dashboard Horey CloudWatch",
+    "dashboard_uid": "dashboard-horey-cw",
+    "folder_title": "Folder Horey Child",
+    "variable": "index"
+   },
+   "message": "Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [...]}): pass variables={'index': [...]}, see get_variable_options",
+   "next_steps": [
+    "grafana_api_get_variable_options(dashboard_uid='dashboard-horey-cw', name='index')"
+   ],
+   "path": "dashboards/dashboard-horey-cw/variables/index/resolution",
+   "severity": "major",
+   "title": "Variable index of Dashboard Horey CloudWatch can not be resolved: Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [....[truncated]"
+  },
+  {
+   "after": null,
+   "before": null,
+   "category": "capture_error_persists",
+   "classification": "pre_existing",
+   "details": {},
+   "evidence": [
+    {
+     "path": "dashboards/dashboard-horey-cw/data/3.json",
+     "pointer": "",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "dashboards/dashboard-horey-cw/data/3.json",
+     "pointer": "",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": "https://grafana.horey.com/d/dashboard-horey-cw?viewPanel=3&from=1797638400000&to=1797724799999",
+   "grafana_urls": {
+    "after": "https://grafana.horey.com/d/dashboard-horey-cw?viewPanel=3&from=1797638400000&to=1797724799999",
+    "before": "https://grafana.horey.com/d/dashboard-horey-cw?viewPanel=3&from=1797638400000&to=1797724799999"
+   },
+   "hint": "",
+   "id": "f-9ea9c636042b",
+   "location": {
+    "dashboard_title": "Dashboard Horey CloudWatch",
+    "dashboard_uid": "dashboard-horey-cw",
+    "folder_title": "Folder Horey Child",
+    "panel_id": 3,
+    "panel_title": "Indexes"
+   },
+   "message": "Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [...]}): pass variables={'index': [...]}, see get_variable_options",
+   "next_steps": [
+    "grafana_api_get_panel_data(dashboard_uid='dashboard-horey-cw', panel_id=3, time_from='1797638400000', time_to='1797724799999', variables={}, max_data_points=1000, interval_ms=60000)",
+    "grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-cw/data/3.json of the after snapshot>, time_from='1797638400000', time_to='1797724799999')"
+   ],
+   "path": "dashboards/dashboard-horey-cw/data/3",
+   "severity": "major",
+   "title": "Panel 'Indexes' (Dashboard Horey CloudWatch) could not be captured before and after: Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [....[truncated]"
+  },
+  {
+   "after": [
+    "service-horey-1"
+   ],
+   "before": null,
+   "category": "variable_invalid_persists",
+   "classification": "pre_existing",
+   "details": {},
+   "evidence": [
+    {
+     "path": "dashboards/dashboard-horey-cw/variables/service.json",
+     "pointer": "",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "dashboards/dashboard-horey-cw/variables/service.json",
+     "pointer": "",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "",
+   "id": "f-d5eaa2e986e3",
+   "location": {
+    "dashboard_title": "Dashboard Horey CloudWatch",
+    "dashboard_uid": "dashboard-horey-cw",
+    "folder_title": "Folder Horey Child",
+    "variable": "service"
+   },
+   "message": "service",
+   "next_steps": [
+    "grafana_api_get_variable_options(dashboard_uid='dashboard-horey-cw', name='service')"
+   ],
+   "path": "dashboards/dashboard-horey-cw/variables/service/current",
+   "severity": "minor",
+   "title": "Variable service of Dashboard Horey CloudWatch: the saved value is invalid"
+  },
+  {
+   "after": "region-horey-1",
+   "before": null,
+   "category": "variable_invalid_persists",
+   "classification": "pre_existing",
+   "details": {},
+   "evidence": [
+    {
+     "path": "dashboards/dashboard-horey-status/variables/region.json",
+     "pointer": "",
+     "side": "before",
+     "snapshot_id": "20261220T030700Z-before-upgrade-000001"
+    },
+    {
+     "path": "dashboards/dashboard-horey-status/variables/region.json",
+     "pointer": "",
+     "side": "after",
+     "snapshot_id": "20261220T050700Z-after-upgrade-000002"
+    }
+   ],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "",
+   "id": "f-52165498bdcc",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "folder_title": "Folder Horey",
+    "variable": "region"
+   },
+   "message": "region",
+   "next_steps": [
+    "grafana_api_get_variable_options(dashboard_uid='dashboard-horey-status', name='region')"
+   ],
+   "path": "dashboards/dashboard-horey-status/variables/region/current",
+   "severity": "minor",
+   "title": "Variable region of Dashboard Horey Status: the saved value is invalid"
+  },
+  {
+   "after": "13.4.0",
+   "before": "12.2.1",
+   "category": "server_version_changed",
+   "classification": "expected_upgrade_change",
+   "details": {
+    "commit": {
+     "after": "commit-horey-1",
+     "before": "commit-horey-1"
+    }
+   },
+   "evidence": [],
+   "grafana_url": null,
+   "grafana_urls": {},
+   "hint": "",
+   "id": "f-c64dc576d7da",
+   "location": {
+    "item": "server"
+   },
+   "message": "",
+   "next_steps": [
+    "grafana_api_get_server_info()"
+   ],
+   "path": "server/version",
+   "severity": "info",
+   "title": "Grafana changed from 12.2.1 to 13.4.0"
+  }
+ ]
+}
+=== report.md
+# Grafana snapshot comparison: FAIL
+
+Before: `20261220T030700Z-before-upgrade-000001` (Grafana 12.2.1, 2026-12-20T03:07:00Z). After: `20261220T050700Z-after-upgrade-000002` (Grafana 13.4.0, 2026-12-20T05:07:00Z).
+
+## Headlines
+
+- Alert rule SQL rows evaluates differently: pq: password authentication failed for user grafana-horey
+- Plugin plugin-horey-panel is missing
+- 1 dashboard missing after the upgrade: Dashboard Horey SQL
+- 2 panels on 'Dashboard Horey Status' fail with a new query error (grafana-postgresql-datasource, ds-horey-pg): pq: password authentication failed for user grafana-horey
+- 1 panel on 'Dashboard Horey Status' use the missing plugin plugin-horey-panel
+- Live data stopped on 2 panels on 'Dashboard Horey Status' (grafana-postgresql-datasource, ds-horey-pg)
+- Grafana changed from 12.2.1 to 13.4.0
+
+## Counts
+
+| classification | critical | major | minor | info |
+|---|---|---|---|---|
+| regression | 5 | 1 | 0 | 0 |
+| expected_upgrade_change | 0 | 0 | 0 | 1 |
+| pre_existing | 1 | 2 | 2 | 0 |
+
+## Regressions
+
+### [critical] Alert rule SQL rows evaluates differently: pq: password authentication failed for user grafana-horey
+
+- id: `f-83630fdb4725`, category `alert_rule_evaluation_changed`, regression
+- location: alert_rule_uid=rule-horey-sql, alert_rule_title=SQL rows
+- before: `ok`
+- after: `pq: password authentication failed for user grafana-horey`
+- next step: `grafana_api_evaluate_alert_rule(uid='rule-horey-sql', now='2026-12-20T02:05:00Z')`
+
+### [critical] Plugin plugin-horey-panel is missing
+
+- id: `f-f80bccf53d18`, category `plugin_removed`, regression
+- location: plugin_id=plugin-horey-panel
+- before: `1.2.0`
+- likely causes: reinstall the plugin or migrate the panels
+
+### [critical] Dashboard Dashboard Horey SQL is missing
+
+- id: `f-09720e4e636b`, category `dashboard_missing`, regression
+- location: dashboard_uid=dashboard-horey-sql, dashboard_title=Dashboard Horey SQL, folder_title=Folder Horey Other
+- before: `Dashboard Horey SQL`
+- likely causes: provisioning, permissions, API variant
+- next step: `grafana_api_get_dashboard(uid='dashboard-horey-sql')`
+
+### [critical] Query error after the upgrade: refId A of 'Incidents' (Dashboard Horey Status) (and 1 more)
+
+- id: `f-675c8e3ebf4f`, category `query_error_new`, regression
+- location: dashboard_uid=dashboard-horey-status, dashboard_title=Dashboard Horey Status, folder_title=Folder Horey, datasource_uid=ds-horey-pg, datasource_type=grafana-postgresql-datasource, datasource_name=postgres-horey
+- before: `ok: 1 frames, 20 rows`
+- after: `error: pq: password authentication failed for user grafana-horey`
+- link: [open in Grafana](https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10)
+- likely causes: reproduce it with grafana_api_get_panel_data over the window; check the data source health and plugin version
+- next step: `grafana_api_get_panel_data(dashboard_uid='dashboard-horey-status', panel_id=4, time_from='1797710700000', time_to='1797732300000', variables={'host': ['host-horey-1', 'host-horey-2'], 'limit': '10'}, max_data_points=500, interval_ms=60000)`
+- next step: `grafana_api_check_datasource_health(uid='ds-horey-pg')`
+- next step: `grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-status/data/4.json of the after snapshot>, time_from='1797710700000', time_to='1797732300000')`
+- occurrences: 2
+  - dashboard_title=Dashboard Horey Status, panel_id=4, panel_title=Incidents, ref_id=A ([link](https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10))
+  - dashboard_title=Dashboard Horey Status, panel_id=5, panel_title=Mixed, ref_id=B ([link](https://grafana.horey.com/d/dashboard-horey-status?viewPanel=5&from=1797710700000&to=1797732300000))
+
+### [critical] Panel 'Plugin' (Dashboard Horey Status) uses the missing panel plugin plugin-horey-panel
+
+- id: `f-3abd490bbc63`, category `panel_plugin_missing`, regression
+- location: dashboard_uid=dashboard-horey-status, dashboard_title=Dashboard Horey Status, folder_title=Folder Horey, panel_id=11, panel_title=Plugin, plugin_id=plugin-horey-panel
+- before: `1.2.0`
+- likely causes: install the plugin or migrate the panel
+- next step: `grafana_api_get_dashboard(uid='dashboard-horey-status', panel_id=11)`
+
+### [major] Live data stopped: refId A of 'Incidents' (Dashboard Horey Status) (and 1 more)
+
+- id: `f-3aba427da444`, category `live_data_stopped`, regression
+- location: dashboard_uid=dashboard-horey-status, dashboard_title=Dashboard Horey Status, folder_title=Folder Horey, datasource_uid=ds-horey-pg, datasource_type=grafana-postgresql-datasource, datasource_name=postgres-horey
+- before: `13 rows`
+- after: `error: pq: password authentication failed for user grafana-horey`
+- link: [open in Grafana](https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10)
+- likely causes: is data flowing after the upgrade?
+- next step: `grafana_api_get_panel_data(dashboard_uid='dashboard-horey-status', panel_id=4, time_from='1797710700000', time_to='1797732300000', variables={'host': ['host-horey-1', 'host-horey-2'], 'limit': '10'}, max_data_points=500, interval_ms=60000)`
+- next step: `grafana_api_check_datasource_health(uid='ds-horey-pg')`
+- next step: `grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-status/data/4.json of the after snapshot>, time_from='1797710700000', time_to='1797732300000')`
+- occurrences: 2
+  - dashboard_title=Dashboard Horey Status, panel_id=4, panel_title=Incidents, ref_id=A ([link](https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10))
+  - dashboard_title=Dashboard Horey Status, panel_id=5, panel_title=Mixed, ref_id=B ([link](https://grafana.horey.com/d/dashboard-horey-status?viewPanel=5&from=1797710700000&to=1797732300000))
+
+## Expected upgrade changes
+
+### [info] Grafana changed from 12.2.1 to 13.4.0
+
+- id: `f-c64dc576d7da`, category `server_version_changed`, expected_upgrade_change
+- location: item=server
+- before: `12.2.1`
+- after: `13.4.0`
+- next step: `grafana_api_get_server_info()`
+
+## Pre-existing problems (the same before and after)
+
+### [critical] Data source cloudwatch-horey is unhealthy: AccessDenied: RequestID: 4f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c
+
+- id: `f-9b23c4e6de96`, category `datasource_health_degraded`, pre_existing
+- location: datasource_uid=ds-horey-cw, datasource_name=cloudwatch-horey, datasource_type=cloudwatch
+- before: `AccessDenied: RequestID: 4f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c`
+- after: `AccessDenied: RequestID: 4f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c`
+- likely causes: network, credentials, plugin version
+- next step: `grafana_api_check_datasource_health(uid='ds-horey-cw')`
+
+### [major] Variable index of Dashboard Horey CloudWatch can not be resolved: Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [....[truncated]
+
+- id: `f-ccd22b4e64c3`, category `variable_resolution_error_persists`, pre_existing
+- location: dashboard_uid=dashboard-horey-cw, dashboard_title=Dashboard Horey CloudWatch, folder_title=Folder Horey Child, variable=index
+- before: `Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [...]}): pass variables={'index': [...]}, see get_variable_options`
+- next step: `grafana_api_get_variable_options(dashboard_uid='dashboard-horey-cw', name='index')`
+
+### [major] Panel 'Indexes' (Dashboard Horey CloudWatch) could not be captured before and after: Variable index is $__all and its values could not be resolved (Variable index: query variables of data source type 'elasticsearch' are not supported, pass the values explicitly, variables={'index': [....[truncated]
+
+- id: `f-9ea9c636042b`, category `capture_error_persists`, pre_existing
+- location: dashboard_uid=dashboard-horey-cw, dashboard_title=Dashboard Horey CloudWatch, folder_title=Folder Horey Child, panel_id=3, panel_title=Indexes
+- link: [open in Grafana](https://grafana.horey.com/d/dashboard-horey-cw?viewPanel=3&from=1797638400000&to=1797724799999)
+- next step: `grafana_api_get_panel_data(dashboard_uid='dashboard-horey-cw', panel_id=3, time_from='1797638400000', time_to='1797724799999', variables={}, max_data_points=1000, interval_ms=60000)`
+- next step: `grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-cw/data/3.json of the after snapshot>, time_from='1797638400000', time_to='1797724799999')`
+
+### [minor] Variable service of Dashboard Horey CloudWatch: the saved value is invalid
+
+- id: `f-d5eaa2e986e3`, category `variable_invalid_persists`, pre_existing
+- location: dashboard_uid=dashboard-horey-cw, dashboard_title=Dashboard Horey CloudWatch, folder_title=Folder Horey Child, variable=service
+- after: `["service-horey-1"]`
+- next step: `grafana_api_get_variable_options(dashboard_uid='dashboard-horey-cw', name='service')`
+
+### [minor] Variable region of Dashboard Horey Status: the saved value is invalid
+
+- id: `f-52165498bdcc`, category `variable_invalid_persists`, pre_existing
+- location: dashboard_uid=dashboard-horey-status, dashboard_title=Dashboard Horey Status, folder_title=Folder Horey, variable=region
+- after: `region-horey-1`
+- next step: `grafana_api_get_variable_options(dashboard_uid='dashboard-horey-status', name='region')`
+
+## Appendix: comparison parameters
+
+```json
+{
+ "duration_factor": 3,
+ "duration_min_ms": 2000,
+ "ignore_paths": [],
+ "intended_edition_change": false,
+ "late_data_minutes": 30,
+ "mask": true,
+ "mask_patterns": [],
+ "severity_overrides": {},
+ "suppressions": [],
+ "tolerance_absolute": 1e-09,
+ "tolerance_relative": 1e-09
+}
+```
+
+Windows: {
+ "after_anchor": "2026-12-20T02:05:00Z",
+ "before_anchor": "2026-12-20T02:05:00Z",
+ "replayed": true
+}
+
+=== summary.json
+{
+ "comparison_id": "20261220T030700Z-before-upgrade-000001__20261220T050700Z-after-upgrade-000002",
+ "counts": {
+  "by_classification": {
+   "expected_upgrade_change": 1,
+   "pre_existing": 5,
+   "regression": 6
+  },
+  "by_classification_and_severity": {
+   "expected_upgrade_change": {
+    "info": 1
+   },
+   "pre_existing": {
+    "critical": 1,
+    "major": 2,
+    "minor": 2
+   },
+   "regression": {
+    "critical": 5,
+    "major": 1
+   }
+  },
+  "by_severity": {
+   "critical": 6,
+   "info": 1,
+   "major": 3,
+   "minor": 2
+  },
+  "total": 12
+ },
+ "headlines": [
+  "Alert rule SQL rows evaluates differently: pq: password authentication failed for user grafana-horey",
+  "Plugin plugin-horey-panel is missing",
+  "1 dashboard missing after the upgrade: Dashboard Horey SQL",
+  "2 panels on 'Dashboard Horey Status' fail with a new query error (grafana-postgresql-datasource, ds-horey-pg): pq: password authentication failed for user grafana-horey",
+  "1 panel on 'Dashboard Horey Status' use the missing plugin plugin-horey-panel",
+  "Live data stopped on 2 panels on 'Dashboard Horey Status' (grafana-postgresql-datasource, ds-horey-pg)",
+  "Grafana changed from 12.2.1 to 13.4.0"
+ ],
+ "inputs": {
+  "after": {
+   "anchor": "2026-12-20T02:05:00Z",
+   "baseline_snapshot_id": "20261220T030700Z-before-upgrade-000001",
+   "context": {},
+   "counts": {
+    "alert_rules": 2,
+    "dashboards": 2,
+    "dashboards_missing": 1,
+    "datasources": 4,
+    "folders": 3,
+    "library_panels": 1,
+    "panels": 14,
+    "panels_with_queries": 11,
+    "plugins": 10,
+    "targets": 13,
+    "variables": 11
+   },
+   "created": "2026-12-20T05:07:00Z",
+   "edition": "Open Source",
+   "grafana_version": "13.4.0",
+   "horey_grafana_api_version": "<volatile>",
+   "label": "after-upgrade",
+   "server_key": "https://grafana.horey.com:443|default",
+   "snapshot_id": "20261220T050700Z-after-upgrade-000002",
+   "status": "complete"
+  },
+  "before": {
+   "anchor": "2026-12-20T02:05:00Z",
+   "baseline_snapshot_id": null,
+   "context": {},
+   "counts": {
+    "alert_rules": 2,
+    "dashboards": 3,
+    "dashboards_missing": 0,
+    "datasources": 4,
+    "folders": 3,
+    "library_panels": 1,
+    "panels": 17,
+    "panels_with_queries": 14,
+    "plugins": 11,
+    "targets": 19,
+    "variables": 11
+   },
+   "created": "2026-12-20T03:07:00Z",
+   "edition": "Open Source",
+   "grafana_version": "12.2.1",
+   "horey_grafana_api_version": "<volatile>",
+   "label": "before-upgrade",
+   "server_key": "https://grafana.horey.com:443|default",
+   "snapshot_id": "20261220T030700Z-before-upgrade-000001",
+   "status": "complete"
+  },
+  "windows": {
+   "after_anchor": "2026-12-20T02:05:00Z",
+   "before_anchor": "2026-12-20T02:05:00Z",
+   "replayed": true
+  }
+ },
+ "parameters": {
+  "duration_factor": 3,
+  "duration_min_ms": 2000,
+  "ignore_paths": [],
+  "intended_edition_change": false,
+  "late_data_minutes": 30,
+  "mask": true,
+  "mask_patterns": [],
+  "severity_overrides": {},
+  "suppressions": [],
+  "tolerance_absolute": 1e-09,
+  "tolerance_relative": 1e-09
+ },
+ "partial": false,
+ "suppressed": [],
+ "top_findings": [
+  {
+   "after": "pq: password authentication failed for user grafana-horey",
+   "before": "ok",
+   "category": "alert_rule_evaluation_changed",
+   "classification": "regression",
+   "id": "f-83630fdb4725",
+   "location": {
+    "alert_rule_title": "SQL rows",
+    "alert_rule_uid": "rule-horey-sql"
+   },
+   "next_steps": [
+    "grafana_api_evaluate_alert_rule(uid='rule-horey-sql', now='2026-12-20T02:05:00Z')"
+   ],
+   "severity": "critical",
+   "title": "Alert rule SQL rows evaluates differently: pq: password authentication failed for user grafana-horey"
+  },
+  {
+   "before": "1.2.0",
+   "category": "plugin_removed",
+   "classification": "regression",
+   "id": "f-f80bccf53d18",
+   "location": {
+    "plugin_id": "plugin-horey-panel"
+   },
+   "severity": "critical",
+   "title": "Plugin plugin-horey-panel is missing"
+  },
+  {
+   "before": "Dashboard Horey SQL",
+   "category": "dashboard_missing",
+   "classification": "regression",
+   "id": "f-09720e4e636b",
+   "location": {
+    "dashboard_title": "Dashboard Horey SQL",
+    "dashboard_uid": "dashboard-horey-sql",
+    "folder_title": "Folder Horey Other"
+   },
+   "next_steps": [
+    "grafana_api_get_dashboard(uid='dashboard-horey-sql')"
+   ],
+   "severity": "critical",
+   "title": "Dashboard Dashboard Horey SQL is missing"
+  },
+  {
+   "after": "error: pq: password authentication failed for user grafana-horey",
+   "before": "ok: 1 frames, 20 rows",
+   "category": "query_error_new",
+   "classification": "regression",
+   "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+   "id": "f-675c8e3ebf4f",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "datasource_name": "postgres-horey",
+    "datasource_type": "grafana-postgresql-datasource",
+    "datasource_uid": "ds-horey-pg",
+    "folder_title": "Folder Horey"
+   },
+   "next_steps": [
+    "grafana_api_get_panel_data(dashboard_uid='dashboard-horey-status', panel_id=4, time_from='1797710700000', time_to='1797732300000', variables={'host': ['host-horey-1', 'host-horey-2'], 'limit': '10'}, max_data_points=500, interval_ms=60000)",
+    "grafana_api_check_datasource_health(uid='ds-horey-pg')",
+    "grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-status/data/4.json of the after snapshot>, time_from='1797710700000', time_to='1797732300000')"
+   ],
+   "occurrences": {
+    "count": 2,
+    "locations": [
+     {
+      "dashboard_title": "Dashboard Horey Status",
+      "dashboard_uid": "dashboard-horey-status",
+      "datasource_name": "postgres-horey",
+      "datasource_type": "grafana-postgresql-datasource",
+      "datasource_uid": "ds-horey-pg",
+      "folder_title": "Folder Horey",
+      "panel_id": 4,
+      "panel_title": "Incidents",
+      "ref_id": "A"
+     },
+     {
+      "dashboard_title": "Dashboard Horey Status",
+      "dashboard_uid": "dashboard-horey-status",
+      "datasource_name": "postgres-horey",
+      "datasource_type": "grafana-postgresql-datasource",
+      "datasource_uid": "ds-horey-pg",
+      "folder_title": "Folder Horey",
+      "panel_id": 5,
+      "panel_title": "Mixed",
+      "ref_id": "B"
+     }
+    ],
+    "truncated": false
+   },
+   "severity": "critical",
+   "title": "Query error after the upgrade: refId A of 'Incidents' (Dashboard Horey Status) (and 1 more)"
+  },
+  {
+   "before": "1.2.0",
+   "category": "panel_plugin_missing",
+   "classification": "regression",
+   "id": "f-3abd490bbc63",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "folder_title": "Folder Horey",
+    "panel_id": 11,
+    "panel_title": "Plugin",
+    "plugin_id": "plugin-horey-panel"
+   },
+   "next_steps": [
+    "grafana_api_get_dashboard(uid='dashboard-horey-status', panel_id=11)"
+   ],
+   "severity": "critical",
+   "title": "Panel 'Plugin' (Dashboard Horey Status) uses the missing panel plugin plugin-horey-panel"
+  },
+  {
+   "after": "error: pq: password authentication failed for user grafana-horey",
+   "before": "13 rows",
+   "category": "live_data_stopped",
+   "classification": "regression",
+   "grafana_url": "https://grafana.horey.com/d/dashboard-horey-status?viewPanel=4&from=1797710700000&to=1797732300000&var-host=host-horey-1&var-host=host-horey-2&var-limit=10",
+   "id": "f-3aba427da444",
+   "location": {
+    "dashboard_title": "Dashboard Horey Status",
+    "dashboard_uid": "dashboard-horey-status",
+    "datasource_name": "postgres-horey",
+    "datasource_type": "grafana-postgresql-datasource",
+    "datasource_uid": "ds-horey-pg",
+    "folder_title": "Folder Horey"
+   },
+   "next_steps": [
+    "grafana_api_get_panel_data(dashboard_uid='dashboard-horey-status', panel_id=4, time_from='1797710700000', time_to='1797732300000', variables={'host': ['host-horey-1', 'host-horey-2'], 'limit': '10'}, max_data_points=500, interval_ms=60000)",
+    "grafana_api_check_datasource_health(uid='ds-horey-pg')",
+    "grafana_api_query_datasources(queries=<the queries in dashboards/dashboard-horey-status/data/4.json of the after snapshot>, time_from='1797710700000', time_to='1797732300000')"
+   ],
+   "occurrences": {
+    "count": 2,
+    "locations": [
+     {
+      "dashboard_title": "Dashboard Horey Status",
+      "dashboard_uid": "dashboard-horey-status",
+      "datasource_name": "postgres-horey",
+      "datasource_type": "grafana-postgresql-datasource",
+      "datasource_uid": "ds-horey-pg",
+      "folder_title": "Folder Horey",
+      "panel_id": 4,
+      "panel_title": "Incidents",
+      "ref_id": "A"
+     },
+     {
+      "dashboard_title": "Dashboard Horey Status",
+      "dashboard_uid": "dashboard-horey-status",
+      "datasource_name": "postgres-horey",
+      "datasource_type": "grafana-postgresql-datasource",
+      "datasource_uid": "ds-horey-pg",
+      "folder_title": "Folder Horey",
+      "panel_id": 5,
+      "panel_title": "Mixed",
+      "ref_id": "B"
+     }
+    ],
+    "truncated": false
+   },
+   "severity": "major",
+   "title": "Live data stopped: refId A of 'Incidents' (Dashboard Horey Status) (and 1 more)"
+  },
+  {
+   "after": "13.4.0",
+   "before": "12.2.1",
+   "category": "server_version_changed",
+   "classification": "expected_upgrade_change",
+   "id": "f-c64dc576d7da",
+   "location": {
+    "item": "server"
+   },
+   "next_steps": [
+    "grafana_api_get_server_info()"
+   ],
+   "severity": "info",
+   "title": "Grafana changed from 12.2.1 to 13.4.0"
+  }
+ ],
+ "verdict": "FAIL",
+ "warnings": []
+}

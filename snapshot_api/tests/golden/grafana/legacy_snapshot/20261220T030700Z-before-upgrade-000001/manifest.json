@@ -1,0 +1,607 @@
+{
+ "active_seconds": 0.0,
+ "anchor": "2026-12-20T02:05:00Z",
+ "anchor_ms": 1797732300000,
+ "anchor_source": "computed",
+ "api_variants": {
+  "alert_rules": "provisioning",
+  "contact_points": "provisioning",
+  "dashboards": "dashboard.grafana.app/v1beta1",
+  "datasources": "api",
+  "folders": "folder.grafana.app/v1beta1",
+  "policies": "provisioning",
+  "templates": "provisioning",
+  "time_intervals": "provisioning"
+ },
+ "baseline_snapshot_id": null,
+ "calls": 1,
+ "configuration_name": "grafana_api_configuration.json",
+ "context": {},
+ "counts": {
+  "alert_rules": 2,
+  "dashboards": 2,
+  "dashboards_missing": 0,
+  "datasources": 4,
+  "folders": 3,
+  "library_panels": 1,
+  "panels": 14,
+  "panels_with_queries": 11,
+  "plugins": 11,
+  "targets": 16,
+  "variables": 7
+ },
+ "created": "2026-12-20T03:07:00Z",
+ "error_list": [
+  {
+   "item": "dashboards/dashboard-horey-sql/data/1.json#A",
+   "message": "pq: column \"missing_column\" does not exist (SQLSTATE 42703)",
+   "type": "query_error"
+  },
+  {
+   "item": "dashboards/dashboard-horey-sql/data/2.json#A",
+   "message": "pq: column \"missing_column\" does not exist (SQLSTATE 42703)",
+   "type": "query_error"
+  },
+  {
+   "item": "dashboards/dashboard-horey-sql/data/3.json#A",
+   "message": "pq: column \"missing_column\" does not exist (SQLSTATE 42703)",
+   "type": "query_error"
+  },
+  {
+   "item": "datasources/ds-horey-cw",
+   "message": "AccessDenied: RequestID: <masked>",
+   "type": "datasource_unhealthy"
+  }
+ ],
+ "errors": {
+  "datasource_unhealthy": 1,
+  "query_error": 3
+ },
+ "files": {
+  "alerting/contact_points.json": {
+   "bytes": 839,
+   "sha256": "ce74a56980286f672df87355a5f863b0166ab1fb698bb36fe293642e978fd32c"
+  },
+  "alerting/evaluations/rule-horey-cpu.json": {
+   "bytes": 2550,
+   "sha256": "138d6e50bf71c25536a3b1e3f0e27ec97eb608e1e5e231f386223df60275ae4d"
+  },
+  "alerting/evaluations/rule-horey-sql.json": {
+   "bytes": 1297,
+   "sha256": "b96bcba3dbde3e81fb40f7c64c1b67170b0186e280def72eebf19dba8bdec114"
+  },
+  "alerting/policies.json": {
+   "bytes": 1149,
+   "sha256": "a4f042034473673bfadc2e8292fdf8e3ffa2ac4c6c3e2a1c49309f7fb740a715"
+  },
+  "alerting/rules/rule-horey-cpu.json": {
+   "bytes": 2982,
+   "sha256": "82822a08561bc1ea9e0958461180b34894878ab48ce594ee1c468b92cd867ccc"
+  },
+  "alerting/rules/rule-horey-sql.json": {
+   "bytes": 1328,
+   "sha256": "def436dbb9cff8cd6b2c7d328d2cfacee606eed4a167bb6fab5861d8e8d61571"
+  },
+  "alerting/states.json": {
+   "bytes": 431,
+   "sha256": "a338571d9f47542eeea645ffcf796398c55df26978c771ce040c7df9247bec86"
+  },
+  "alerting/templates.json": {
+   "bytes": 180,
+   "sha256": "7cf875b352b236118fbff7d8ab5c8be7a13dc2a4252717324c6ae93dc18c10b4"
+  },
+  "alerting/time_intervals.json": {
+   "bytes": 176,
+   "sha256": "12712ad24c0f355814bfffd009cdde3f91d347a1e7ba156adf6e31947dd38189"
+  },
+  "dashboards/dashboard-horey-sql/data/1.json": {
+   "bytes": 2725,
+   "sha256": "517cd6af243e906ce320a5e5202dab719ed93a8db7b9173954ea410fc21b9a8d"
+  },
+  "dashboards/dashboard-horey-sql/data/1.rows.json.gz": {
+   "bytes": 354,
+   "sha256": "ce8f9605e0f656337b1848da097da6d3c1aca3600317a474b2d432f9cc98038f"
+  },
+  "dashboards/dashboard-horey-sql/data/2.json": {
+   "bytes": 2725,
+   "sha256": "3a428ce72ac1755f524180e32ef911b5b8c4974604faf539433b6b87eb625c69"
+  },
+  "dashboards/dashboard-horey-sql/data/2.rows.json.gz": {
+   "bytes": 353,
+   "sha256": "3e865ddefd4104152d8a7b78ce06ca8819e51e30d9dae4b680867e4c5e8b9978"
+  },
+  "dashboards/dashboard-horey-sql/data/3.json": {
+   "bytes": 2725,
+   "sha256": "8de5253ee6ad14c41d5c7403b19fe7cd0e6ec8d03fd5250ad8c6e95b7c087ba4"
+  },
+  "dashboards/dashboard-horey-sql/data/3.rows.json.gz": {
+   "bytes": 356,
+   "sha256": "1715ee0040107f95b2a920a3128d337e59e3b3ead8297a0779728c14f7b2464d"
+  },
+  "dashboards/dashboard-horey-sql/live/1.json": {
+   "bytes": 632,
+   "sha256": "f968fab9d8daa9a9125d7b80245c109f7d4c789315518af362115e211d2c7362"
+  },
+  "dashboards/dashboard-horey-sql/live/2.json": {
+   "bytes": 632,
+   "sha256": "e5e500b5eb49347992d8d12bee0bf72e8a877a73a859e0d58e4a6d316b81e7ab"
+  },
+  "dashboards/dashboard-horey-sql/live/3.json": {
+   "bytes": 632,
+   "sha256": "bc905552aed5e9a7ae4d56b534db4cea948de08b0a45068d304b1530a079a750"
+  },
+  "dashboards/dashboard-horey-sql/meta.json": {
+   "bytes": 642,
+   "sha256": "0801d007773c765460aefb431a7517d08029320baba1c40d361f69dfe55bc1ba"
+  },
+  "dashboards/dashboard-horey-sql/model.json": {
+   "bytes": 1578,
+   "sha256": "3c3173104e984dc287409ded689c3018811e2da8116661ec1a280957dfdb4f62"
+  },
+  "dashboards/dashboard-horey-sql/panels/1.json": {
+   "bytes": 616,
+   "sha256": "ed4309778c3324046564af620b1ddd6ce8ead6796e9757158573063b3f867218"
+  },
+  "dashboards/dashboard-horey-sql/panels/2.json": {
+   "bytes": 616,
+   "sha256": "86837c3676d64edb256357d29780df2820d5de3675eff31a82f9c36a13a1e4c0"
+  },
+  "dashboards/dashboard-horey-sql/panels/3.json": {
+   "bytes": 616,
+   "sha256": "1f7417783356fa1912c80cfbb7df84bfd073c9e174290bbdae4ce14b6a996c12"
+  },
+  "dashboards/dashboard-horey-sql/summary.json": {
+   "bytes": 1879,
+   "sha256": "e3e8705dfa84ac53310ea99392827890d6051bb7045e5836050f1d46269973be"
+  },
+  "dashboards/dashboard-horey-status/data/11.json": {
+   "bytes": 2023,
+   "sha256": "c68b0dec3f171dd26aa0f5bb4b03c985d8986fbd15047ad47c506fd49048126d"
+  },
+  "dashboards/dashboard-horey-status/data/11.rows.json.gz": {
+   "bytes": 333,
+   "sha256": "f6dd807e922e1c8a871b52da6ccd707aa72f3edeeb5c485c1d81b3568c02367a"
+  },
+  "dashboards/dashboard-horey-status/data/2.json": {
+   "bytes": 2154,
+   "sha256": "0d1469891e10f0f15cae1a11fa2a5c686438e6f0534bc8b6c25e855451fef883"
+  },
+  "dashboards/dashboard-horey-status/data/2.rows.json.gz": {
+   "bytes": 334,
+   "sha256": "ed1a86ef50d6fe6c1e19aa58540b9c0120f44d93841154fa8e0c5fa7026f80b8"
+  },
+  "dashboards/dashboard-horey-status/data/3.json": {
+   "bytes": 2068,
+   "sha256": "8a3cfaa39ebb05787b9266015490bc3a39b83ce2526a53278348fd5239fcc039"
+  },
+  "dashboards/dashboard-horey-status/data/3.rows.json.gz": {
+   "bytes": 323,
+   "sha256": "bfe76b0933bfa2dc6b50e0b800baff158bb7dc6578a1712728844f3bdd1a26f6"
+  },
+  "dashboards/dashboard-horey-status/data/4.json": {
+   "bytes": 2361,
+   "sha256": "aa30250fd079ad73b06b90a0a98be07e9e9392a0a55848a2cb24dcc6455da647"
+  },
+  "dashboards/dashboard-horey-status/data/4.rows.json.gz": {
+   "bytes": 358,
+   "sha256": "f5a02ffca44c3e7735e5aeab50e93ff7508bf79cbcbd2b1f404c51573648c089"
+  },
+  "dashboards/dashboard-horey-status/data/5.json": {
+   "bytes": 4197,
+   "sha256": "def72a5b1afc981148cb73d853448dfec15e93023794c8c20f44a28356f9bf02"
+  },
+  "dashboards/dashboard-horey-status/data/5.rows.json.gz": {
+   "bytes": 437,
+   "sha256": "5b5fead948f0141db51c7fc35a618f1bff4f4a7592768f4f9ab456c60d6ca9df"
+  },
+  "dashboards/dashboard-horey-status/data/6.json": {
+   "bytes": 790,
+   "sha256": "23863a076bf22421c69eb8795221448c4bdd29b59c63a14b21eddddee47315d8"
+  },
+  "dashboards/dashboard-horey-status/data/8.json": {
+   "bytes": 1950,
+   "sha256": "56b8e1d458ebdcbd0af37ac83f6b959e6bc579b2a5caa698de0259ba8e196df0"
+  },
+  "dashboards/dashboard-horey-status/data/8.rows.json.gz": {
+   "bytes": 335,
+   "sha256": "bb21d489469324888d13c1ff660dc7f49459c3783b819a67181b91b67ec49514"
+  },
+  "dashboards/dashboard-horey-status/data/9.json": {
+   "bytes": 2106,
+   "sha256": "fdd2ff08607cd76de685fda0a56f70818fe3addcd9d84a2706eaabc4e0ab6282"
+  },
+  "dashboards/dashboard-horey-status/data/9.rows.json.gz": {
+   "bytes": 332,
+   "sha256": "3d0a6eeb7c97171ce0da6c7bdd1e9f59863e2d872f1d7ef727de2ba2a77d55f9"
+  },
+  "dashboards/dashboard-horey-status/live/11.json": {
+   "bytes": 380,
+   "sha256": "27333a9481d21c1a42e02649a9bcf87b5969cfe301e96484e7c0c53530b32cc6"
+  },
+  "dashboards/dashboard-horey-status/live/2.json": {
+   "bytes": 379,
+   "sha256": "8a5a0a4219202f8b83252e4b09cd5326b6821c00143792a2fbf5d531cddf8517"
+  },
+  "dashboards/dashboard-horey-status/live/3.json": {
+   "bytes": 377,
+   "sha256": "5ca21bc1cacd40cd7b3fbdff7a81e2ad86435b5261171e4c20d5f8c1eb8365f1"
+  },
+  "dashboards/dashboard-horey-status/live/4.json": {
+   "bytes": 378,
+   "sha256": "437b633f74a8bb4b44a54a7ca007c572bd8e743753c47375ca63ef34b66b2f1e"
+  },
+  "dashboards/dashboard-horey-status/live/5.json": {
+   "bytes": 564,
+   "sha256": "d7442b3305d5fd836adc7347cef7b3bc632c08271d2272de2ed29e50676aa2e4"
+  },
+  "dashboards/dashboard-horey-status/live/6.json": {
+   "bytes": 282,
+   "sha256": "67a644d18622c3f16e26969872959abcdc95423b42bcb01fc898d12f6eaa6bdb"
+  },
+  "dashboards/dashboard-horey-status/live/8.json": {
+   "bytes": 379,
+   "sha256": "d57264d96cf907df78eb99cd4d4721c3be8db94c8cebece35d3a103d08996208"
+  },
+  "dashboards/dashboard-horey-status/live/9.json": {
+   "bytes": 379,
+   "sha256": "e7124c55eda0038e41aa2545cb42c9817ed24fdfd486f9bd1346e0f80dcb493c"
+  },
+  "dashboards/dashboard-horey-status/meta.json": {
+   "bytes": 810,
+   "sha256": "0384ccb1e7d1d1b131fb0bfaf7238ad64887580bd8262b431104ae82bf68372f"
+  },
+  "dashboards/dashboard-horey-status/model.json": {
+   "bytes": 5448,
+   "sha256": "1f7f260b01b2d6c776d041fdc40e0fec4fcc70ab5a2ea55f8d253f3c78ec8c89"
+  },
+  "dashboards/dashboard-horey-status/panels/1.json": {
+   "bytes": 341,
+   "sha256": "d349f563da0d904de4d3810f0ea8636817c87f47daa7689f9a93d45a8b2cebc9"
+  },
+  "dashboards/dashboard-horey-status/panels/10.json": {
+   "bytes": 286,
+   "sha256": "70ae4a7bd05e497eba77ecd418a0ebcce9a1418ab7b76763641856e7b98b3a48"
+  },
+  "dashboards/dashboard-horey-status/panels/11.json": {
+   "bytes": 475,
+   "sha256": "46ac1f8bebafd5d1fd8c0f35ddddb85a39e0f619d9b2eace56a9822762fbd8e0"
+  },
+  "dashboards/dashboard-horey-status/panels/2.json": {
+   "bytes": 782,
+   "sha256": "89a150ed5159841b498626e7df2bea7edaade9944d507bab03cd3299f06c7ed7"
+  },
+  "dashboards/dashboard-horey-status/panels/3.json": {
+   "bytes": 564,
+   "sha256": "39c4d3f651bc79be3dec5e8e060c7ef0b319adaa3d4c9e4c26fc142b18cd471b"
+  },
+  "dashboards/dashboard-horey-status/panels/4.json": {
+   "bytes": 623,
+   "sha256": "af903b5953234094d170f1f18fd17cdb9f4142f9f799f6d6cd2669a8b991576e"
+  },
+  "dashboards/dashboard-horey-status/panels/5.json": {
+   "bytes": 913,
+   "sha256": "d3700ddce2df83c1573b9cf96278ca2007c490ce30c2d66f7cb83f354150c09d"
+  },
+  "dashboards/dashboard-horey-status/panels/6.json": {
+   "bytes": 465,
+   "sha256": "20367f2b8e4109155af16645fca015f9e6b8f22286fbe9134c9cba760e4f753d"
+  },
+  "dashboards/dashboard-horey-status/panels/7.json": {
+   "bytes": 295,
+   "sha256": "24fcd77bc186c79545f7b224a41b618705c4e46fe38a914a843d472d7bd2dcad"
+  },
+  "dashboards/dashboard-horey-status/panels/8.json": {
+   "bytes": 612,
+   "sha256": "8328d3377a98a94aa232ad7392efc8b8b339dbb7bf94d157af54cbb8763cd0dd"
+  },
+  "dashboards/dashboard-horey-status/panels/9.json": {
+   "bytes": 501,
+   "sha256": "e1fd69ab1d3f734bcaa1524177bb589e77c280f90b98c5c930c90f6d3df66c7c"
+  },
+  "dashboards/dashboard-horey-status/summary.json": {
+   "bytes": 5102,
+   "sha256": "9c9dd3c78ce9a67bb091dc3122460e99f168878797ddfb53f32cf01e63a7b209"
+  },
+  "dashboards/dashboard-horey-status/variables/ds.json": {
+   "bytes": 669,
+   "sha256": "a098e724b191062816d18af332f5c503532f03b9b21d6f90936c46a6bd86829a"
+  },
+  "dashboards/dashboard-horey-status/variables/env.json": {
+   "bytes": 656,
+   "sha256": "06e215152775831cef5a29715d19ab6a2ec7bff0c9740b0f8e0551e66406841f"
+  },
+  "dashboards/dashboard-horey-status/variables/filter.json": {
+   "bytes": 648,
+   "sha256": "3467896c96269be245d19dc4c54b316d7aa6bd66a0fd6ff9f757ebf32c4cf825"
+  },
+  "dashboards/dashboard-horey-status/variables/host.json": {
+   "bytes": 939,
+   "sha256": "eb5607258b8df884d129c7ad96732118cd0c88abae5858172ac345c7212676ee"
+  },
+  "dashboards/dashboard-horey-status/variables/interval.json": {
+   "bytes": 688,
+   "sha256": "c419c6b451dcfca71f31e62f94c9dc0bf8e7b0ac24ea2a5b7566b97c6bd30e54"
+  },
+  "dashboards/dashboard-horey-status/variables/limit.json": {
+   "bytes": 579,
+   "sha256": "22f32697b596fad0229a1b894096c2a7e17f36e1424eba09bb2f39807d8b84ff"
+  },
+  "dashboards/dashboard-horey-status/variables/region.json": {
+   "bytes": 982,
+   "sha256": "112d9f6f5d9d94b83a494d482b864779c95465cbff3adcd13416db442dae8514"
+  },
+  "dashboards/list.json": {
+   "bytes": 903,
+   "sha256": "b0a6d9d1e9a2cedc28146737d982255996f0fbc7058b2ba20990e0e2bc4dbc7c"
+  },
+  "datasources/ds-horey-cw/health.json": {
+   "bytes": 179,
+   "sha256": "f91f86e8e9ce80e95b5f45d4276f5e3a11d482e72b58335677e6c62a6bfd67da"
+  },
+  "datasources/ds-horey-es/health.json": {
+   "bytes": 98,
+   "sha256": "2defc12ad72794b9fe5041918254e85904c6c876e548dc5ab6830f3b6abf210c"
+  },
+  "datasources/ds-horey-influx/health.json": {
+   "bytes": 130,
+   "sha256": "89c35d7f56fdf164f08ce551233b93217f196e2cbe39919af480d0b6aa86acf3"
+  },
+  "datasources/ds-horey-pg/health.json": {
+   "bytes": 126,
+   "sha256": "aa0f849a1a0a5887bba50243bc9759ecec2673c024f794cbc0b3b5dcb7eaed20"
+  },
+  "datasources/list.json": {
+   "bytes": 1427,
+   "sha256": "a50e147ebb56053d6b170b060c4f4bb403eb6e99060d32c4c4d3a200c4d4c181"
+  },
+  "folders.json": {
+   "bytes": 501,
+   "sha256": "bfbc50329d9e67c57475d2f9d58338989ee5e5c1e53ba43bdf9e51d2a96c11ce"
+  },
+  "health/findings.json": {
+   "bytes": 8493,
+   "sha256": "4931fe0f204fac22e46fb078ba719dd7aca78ffed5282a60dffcaf30027149ac"
+  },
+  "health/report.md": {
+   "bytes": 4014,
+   "sha256": "63661f144eccf0b722465d9ea3bceae3e333227f4502c5016af5f3e6c4347945"
+  },
+  "library_panels/library-horey.json": {
+   "bytes": 588,
+   "sha256": "44fa28eaba432b772b521754f36af43103c85fb004310819413346f966249b20"
+  },
+  "server/build_info.json": {
+   "bytes": 103,
+   "sha256": "158da66f744185008f1297206327ccbb55d7caed6fd982f8122e6683ab4d3976"
+  },
+  "server/feature_toggles.json": {
+   "bytes": 97,
+   "sha256": "392a39f4db0b30f1cb2de1cd3af0d0a937607b81b75fca5761cc900e6c8db929"
+  },
+  "server/health.json": {
+   "bytes": 73,
+   "sha256": "442175b9bf9338848f414fdd674903b13971f3f962d6feb3b39ca96a078c82cb"
+  },
+  "server/plugins.json": {
+   "bytes": 3246,
+   "sha256": "8ce1905d92e7c88d5db961b6a2096011dc2d996f1479ba4a82f0396288791bc5"
+  },
+  "server/settings.json": {
+   "bytes": 136,
+   "sha256": "b882a7d8366bee1b2ebc0d418f608f1e24267a20fe1e2f05bee4245f9c22b078"
+  }
+ },
+ "finished": "2026-12-21T23:40:27Z",
+ "format_version": "1.0.0",
+ "grafana": {
+  "commit": "commit-horey-1",
+  "database": "ok",
+  "edition": "Open Source",
+  "version": "12.2.1"
+ },
+ "health_summary": {
+  "critical": 1,
+  "info": 0,
+  "major": 3,
+  "minor": 3
+ },
+ "horey_grafana_api_version": "1.1.0",
+ "label": "before-upgrade",
+ "namespace": "default",
+ "options": {
+  "allow_unsupported_version": false,
+  "anchor": null,
+  "anchor_granularity_minutes": 5,
+  "anchor_lag_minutes": 60,
+  "concurrency": 4,
+  "concurrency_per_datasource": 2,
+  "context": {},
+  "dashboard_uids": [
+   "dashboard-horey-status",
+   "dashboard-horey-sql"
+  ],
+  "folder_uids": null,
+  "include_alerting": true,
+  "include_data": true,
+  "include_live_check": true,
+  "live_lag_minutes": 2,
+  "live_window_minutes": 15,
+  "max_bytes_per_panel": 5242880,
+  "max_data_points": 1000,
+  "max_panels": 2000,
+  "max_rows_per_frame": 10000,
+  "max_runtime_seconds": null,
+  "max_total_seconds": null,
+  "max_variable_options": 500,
+  "max_window_days": 7,
+  "request_delay_seconds": 0,
+  "request_timeout_seconds": 60,
+  "retry_attempts": 2,
+  "retry_max_seconds": 60,
+  "store_log_rows": false,
+  "store_rows": true,
+  "tags": null,
+  "window_from": null,
+  "window_to": null
+ },
+ "pending_attempts": {},
+ "plan": {
+  "alert_rules": [
+   "rule-horey-cpu",
+   "rule-horey-sql"
+  ],
+  "dashboards": [
+   {
+    "folder_uid": "folder-horey-other",
+    "new": false,
+    "panels": 3,
+    "panels_with_queries": 3,
+    "state": "complete",
+    "tags": [
+     "sql"
+    ],
+    "targets": 6,
+    "title": "Dashboard Horey SQL",
+    "uid": "dashboard-horey-sql",
+    "variables": 0,
+    "window": {
+     "from": 1797721500000,
+     "to": 1797732300000
+    }
+   },
+   {
+    "folder_uid": "folder-horey",
+    "new": false,
+    "panels": 11,
+    "panels_with_queries": 8,
+    "state": "complete",
+    "tags": [
+     "status"
+    ],
+    "targets": 10,
+    "title": "Dashboard Horey Status",
+    "uid": "dashboard-horey-status",
+    "variables": 7,
+    "window": {
+     "from": 1797710700000,
+     "to": 1797732300000
+    }
+   }
+  ]
+ },
+ "preflight": {
+  "checked": "2026-12-21T23:40:27Z",
+  "commit": "commit-horey-1",
+  "database": "ok",
+  "identity": "user:5c363760d6",
+  "permissions": {
+   "alert.rules:read": true,
+   "dashboards:read": true,
+   "datasources:query": true,
+   "source": "access-control"
+  },
+  "version": "12.2.1",
+  "warnings": []
+ },
+ "progress": {
+  "alert_evaluations": {
+   "done": 2,
+   "errors": 0,
+   "total": 2
+  },
+  "alert_rules": {
+   "done": 2,
+   "errors": 0,
+   "total": 2
+  },
+  "alerting": {
+   "done": 5,
+   "errors": 0,
+   "total": 5
+  },
+  "dashboards": {
+   "done": 2,
+   "errors": 0,
+   "total": 2
+  },
+  "datasources": {
+   "done": 5,
+   "errors": 1,
+   "total": 5
+  },
+  "folders": {
+   "done": 1,
+   "errors": 0,
+   "total": 1
+  },
+  "library_panels": {
+   "done": 1,
+   "errors": 0,
+   "total": 1
+  },
+  "live": {
+   "done": 11,
+   "errors": 0,
+   "total": 11
+  },
+  "panels": {
+   "done": 11,
+   "errors": 3,
+   "total": 11
+  },
+  "server": {
+   "done": 5,
+   "errors": 0,
+   "total": 5
+  },
+  "variables": {
+   "done": 7,
+   "errors": 0,
+   "total": 7
+  }
+ },
+ "query_counts": {
+  "__expr__": {
+   "costly": {},
+   "live_queries": 1,
+   "queries": 1
+  },
+  "grafana-postgresql-datasource": {
+   "costly": {},
+   "live_queries": 8,
+   "queries": 8
+  },
+  "influxdb": {
+   "costly": {},
+   "live_queries": 6,
+   "queries": 6
+  }
+ },
+ "retention_deleted": [],
+ "scope": {
+  "dashboard_uids": [
+   "dashboard-horey-status",
+   "dashboard-horey-sql"
+  ],
+  "folder_uids": null,
+  "tags": null
+ },
+ "sequence": 1797896427526342000,
+ "server_host": "grafana.horey.com",
+ "server_key": "https://grafana.horey.com:443|default",
+ "server_url": "https://grafana.horey.com",
+ "snapshot_id": "20261220T030700Z-before-upgrade-000001",
+ "started": "2026-12-21T23:40:27Z",
+ "status": "complete",
+ "timings": {
+  "alerting": 0.0,
+  "dashboard_data": 0.0,
+  "dashboard_list": 0.0,
+  "dashboard_models": 0.0,
+  "datasources": 0.0,
+  "folders": 0.0,
+  "server": 0.0
+ },
+ "updated": "2026-12-21T23:40:27Z",
+ "warnings": []
+}

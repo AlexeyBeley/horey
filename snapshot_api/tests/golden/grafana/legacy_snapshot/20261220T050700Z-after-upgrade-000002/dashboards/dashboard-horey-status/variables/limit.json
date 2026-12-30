@@ -1,0 +1,44 @@
+{
+ "current_is_valid": true,
+ "definition": {
+  "current": {
+   "text": null,
+   "value": null
+  },
+  "name": "limit",
+  "query": "10",
+  "type": "constant"
+ },
+ "fallback_value": null,
+ "name": "limit",
+ "options": {
+  "count": 1,
+  "hash": "d678c043581a46e5b5bf40fec8e53404",
+  "truncated": false,
+  "values": [
+   {
+    "text": "10",
+    "value": "10"
+   }
+  ]
+ },
+ "pinned": {
+  "all_value": null,
+  "multi": false,
+  "text": "10",
+  "value": "10"
+ },
+ "resolved": {
+  "all_value": null,
+  "multi": false,
+  "text": "10",
+  "value": "10"
+ },
+ "used": {
+  "all_value": null,
+  "multi": false,
+  "text": "10",
+  "value": "10"
+ },
+ "warnings": []
+}

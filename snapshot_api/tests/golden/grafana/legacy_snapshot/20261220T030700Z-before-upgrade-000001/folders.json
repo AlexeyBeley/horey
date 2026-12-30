@@ -1,0 +1,30 @@
+{
+ "api_variant": "folder.grafana.app/v1beta1",
+ "folders": [
+  {
+   "parent_uid": null,
+   "path": [
+    "Folder Horey"
+   ],
+   "title": "Folder Horey",
+   "uid": "folder-horey"
+  },
+  {
+   "parent_uid": "folder-horey",
+   "path": [
+    "Folder Horey",
+    "Folder Horey Child"
+   ],
+   "title": "Folder Horey Child",
+   "uid": "folder-horey-child"
+  },
+  {
+   "parent_uid": null,
+   "path": [
+    "Folder Horey Other"
+   ],
+   "title": "Folder Horey Other",
+   "uid": "folder-horey-other"
+  }
+ ]
+}

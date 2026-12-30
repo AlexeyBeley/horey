@@ -1,0 +1,48 @@
+{
+ "api_variant": "receivers",
+ "contact_points": [
+  {
+   "in_use": {
+    "routes": 0,
+    "rules": 0
+   },
+   "integrations": [
+    {
+     "disable_resolve_message": false,
+     "secure_fields": [
+      "url"
+     ],
+     "settings": {
+      "recipient": "#alerts-horey",
+      "username": "grafana-horey"
+     },
+     "type": "slack",
+     "uid": "integration-horey-1",
+     "version": null
+    }
+   ],
+   "provenance": "none",
+   "title": "contact-point-horey",
+   "uid": "uid-contact-point-horey"
+  },
+  {
+   "in_use": {
+    "routes": 0,
+    "rules": 0
+   },
+   "integrations": [
+    {
+     "disable_resolve_message": false,
+     "secure_fields": [],
+     "settings": {},
+     "type": "email",
+     "uid": "integration-horey-2",
+     "version": null
+    }
+   ],
+   "provenance": "none",
+   "title": "contact-point-horey-email",
+   "uid": "uid-contact-point-horey-email"
+  }
+ ]
+}

@@ -308,3 +308,45 @@ class ApplicationAutoScalingClient(Boto3Client):
             return False
         scalable_target.update_from_raw_response(dict_src)
         return True
+
+    def yield_describe_scalable_targets_raw(self, region, filters_req=None):
+        """
+        DescribeScalableTargets "ScalableTargets" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeScalableTargets request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_scalable_targets, "ScalableTargets",
+            filters_req=filters_req)
+
+    def yield_describe_scaling_policies_raw(self, region, filters_req=None):
+        """
+        DescribeScalingPolicies "ScalingPolicies" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeScalingPolicies request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_scaling_policies, "ScalingPolicies",
+            filters_req=filters_req)
+
+    def yield_describe_scaling_activities_raw(self, region, filters_req=None):
+        """
+        DescribeScalingActivities "ScalingActivities" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeScalingActivities request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).describe_scaling_activities, "ScalingActivities",
+            filters_req=filters_req)

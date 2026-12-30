@@ -222,6 +222,7 @@ class CICDAPI:
 
         :return:
         """
+
         self.provision_jenkins_master_infrastructure(public_dns_prefix=public_dns_prefix,
                                                      private_dns_prefix=private_dns_prefix)
         self.update_jenkins_master(public_dns_prefix=public_dns_prefix, private_dns_prefix=private_dns_prefix)
@@ -445,7 +446,7 @@ class CICDAPI:
 
         policy_ssm.name = "inline_ssm_messages"
         policy_ssm.description = "Allow task to access SSM service for remote connections"
-        policy_ssm.tags = self.environment_api.configuration.tags
+        policy_ssm.tags = [dict(tag) for tag in self.environment_api.configuration.tags]
         policy_ssm.tags.append({
             "Key": "Name",
             "Value": policy_ssm.name
@@ -519,7 +520,7 @@ class CICDAPI:
         }
         policy_ec2.name = "inline_ec2"
         policy_ec2.description = "Allow Jenkins master to control EC2 autoscaling"
-        policy_ec2.tags = self.environment_api.configuration.tags
+        policy_ec2.tags = [dict(tag) for tag in self.environment_api.configuration.tags]
         policy_ec2.tags.append({
             "Key": "Name",
             "Value": policy_ec2.name
@@ -593,11 +594,15 @@ class CICDAPI:
 
         return volumes, mount_points
 
-    def provision_master_efs_access_point(self, efs_id, access_point_name):
+    def provision_master_efs_access_point(self, efs_id, access_point_name, root_directory_path="/"):
         """
         Provisions an EFS access point.
 
         :param efs_id: File system ID
+        :param access_point_name:
+        :param root_directory_path: file system directory exposed as the access point root, e.g. "/configurations".
+            Created owned by 1000:1000 when missing. An access point root can not be changed: an existing
+            access point with another root raises, dispose it to recreate.
         :return:
 
         """
@@ -607,7 +612,7 @@ class CICDAPI:
         efs_access_point.file_system_id = efs_id
         efs_access_point.posix_user = {"Uid": 1000, "Gid": 1000}
         efs_access_point.root_directory = {
-            "Path": "/",
+            "Path": root_directory_path,
             "CreationInfo": {
                 "OwnerUid": 1000,
                 "OwnerGid": 1000,
@@ -617,6 +622,12 @@ class CICDAPI:
         efs_access_point.tags = self.environment_api.configuration.tags
         efs_access_point.tags = [{"Key": "Name", "Value": access_point_name}]
         self.environment_api.aws_api.efs_client.provision_access_point(efs_access_point)
+        current_root_directory_path = (efs_access_point.root_directory or {}).get("Path")
+        if current_root_directory_path != root_directory_path:
+            raise ValueError(f"EFS access point '{access_point_name}' root directory is "
+                             f"'{current_root_directory_path}', expected '{root_directory_path}': "
+                             f"an access point root can not be changed, "
+                             f"dispose the access point to recreate it")
         return efs_access_point
 
     def provision_master_efs_file_system(self, file_system_name):

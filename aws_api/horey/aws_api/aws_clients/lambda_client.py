@@ -606,3 +606,42 @@ class LambdaClient(Boto3Client):
             self.clear_cache(AWSLambda)
             self.clear_cache(LambdaEventSourceMapping)
             return response
+
+    def get_function_raw(self, region, filters_req=None):
+        """
+        GetFunction response without ResponseMetadata: Configuration, Code (Location is a pre-signed URL of the code
+        zip, valid 10 minutes: a credential, never log or return it), Tags, Concurrency.
+        Errors raised at once as AWSAPIError.
+
+        :param region: the function region (Lambda@Edge: us-east-1)
+        :param filters_req: the GetFunction request ({"FunctionName": name, ARN or partial ARN, "Qualifier": ...})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_function, filters_req=filters_req)
+
+    def get_function_configuration_raw(self, region, filters_req=None):
+        """
+        GetFunctionConfiguration response without ResponseMetadata (no code location).
+        Errors raised at once as AWSAPIError.
+
+        :param region: the function region (Lambda@Edge: us-east-1)
+        :param filters_req: the GetFunctionConfiguration request ({"FunctionName": ..., "Qualifier": ...})
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_function_configuration,
+                             filters_req=filters_req)
+
+    def yield_list_versions_by_function_raw(self, region, filters_req=None):
+        """
+        ListVersionsByFunction "Versions" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region: the function region (Lambda@Edge: us-east-1)
+        :param filters_req: the ListVersionsByFunction request ({"FunctionName": ...})
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_versions_by_function, "Versions",
+                                        filters_req=filters_req)

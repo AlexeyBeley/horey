@@ -2,7 +2,7 @@
 Init and cache AWS objects.
 
 """
-import os.path
+from pathlib import Path
 
 import pytest
 from horey.aws_api.aws_api import AWSAPI
@@ -10,7 +10,6 @@ from horey.h_logger import get_logger
 from horey.infrastructure_api.infrastructure_api import InfrastructureAPI
 from horey.infrastructure_api.environment_api_configuration_policy import EnvironmentAPIConfigurationPolicy
 from horey.infrastructure_api.ecs_api_configuration_policy import ECSAPIConfigurationPolicy
-from pathlib import Path
 # Uncomment next line to save error lines to /tmp/error.log
 logger = get_logger()
 
@@ -39,7 +38,7 @@ def fixture_ecs_api():
     yield service_api
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_ecs_task_definition(service_api):
     # use existing image
     ecr_image_tag = service_api.get_build_tag()

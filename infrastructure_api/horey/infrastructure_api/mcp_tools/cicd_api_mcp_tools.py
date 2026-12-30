@@ -1,6 +1,8 @@
 """
 MCP tools of horey.infrastructure_api CICDAPI: provision_constructor system functions run on the environment
 EC2 instances over SSH (horey.deployer). The SSH keys are the Secrets Manager secrets named as the instances' key pairs.
+Jenkins job and GitHub Actions workflow run parameters are tools of horey.jenkins_api / horey.github_api, served with
+their own configurations.
 """
 
 import contextlib

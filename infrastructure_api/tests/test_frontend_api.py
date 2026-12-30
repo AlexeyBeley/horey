@@ -2,7 +2,6 @@
 Init and cache AWS objects.
 
 """
-import json
 import shutil
 import sys
 from pathlib import Path
@@ -100,12 +99,12 @@ def fixture_frontend_api(env_api_integration):
     frontend_api_configuration = FrontendAPIConfigurationPolicy()
     yield infrastructure_api.get_frontend_api(frontend_api_configuration, env_api_integration)
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_cloudfront(frontend_api):
     assert frontend_api.provision_cloudfront(Configuration.TEST_CONFIG.s3_bucket_name,
                                              Configuration.TEST_CONFIG.s3_bucket_path,
                                              Configuration.TEST_CONFIG.dns_address)
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_update_cloudfront(frontend_api):
     assert frontend_api.update_cloudfront(Configuration.TEST_CONFIG.dns_address, [Path(__file__)])

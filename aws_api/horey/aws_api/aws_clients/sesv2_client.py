@@ -641,3 +641,120 @@ class SESV2Client(Boto3Client):
             return response
 
         return False
+
+    def get_account_raw(self, region, filters_req=None):
+        """
+        GetAccount response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetAccount request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_account, filters_req=filters_req)
+
+    def yield_list_email_identities_raw(self, region, filters_req=None):
+        """
+        ListEmailIdentities "EmailIdentities" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListEmailIdentities request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_email_identities, "EmailIdentities",
+                                        filters_req=filters_req)
+
+    def get_email_identity_raw(self, region, filters_req=None):
+        """
+        GetEmailIdentity response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetEmailIdentity request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_email_identity, filters_req=filters_req)
+
+    def yield_list_configuration_sets_raw(self, region, filters_req=None):
+        """
+        ListConfigurationSets "ConfigurationSets" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListConfigurationSets request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_configuration_sets, "ConfigurationSets",
+            filters_req=filters_req)
+
+    def get_configuration_set_raw(self, region, filters_req=None):
+        """
+        GetConfigurationSet response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetConfigurationSet request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_configuration_set, filters_req=filters_req)
+
+    def get_configuration_set_event_destinations_raw(self, region, filters_req=None):
+        """
+        GetConfigurationSetEventDestinations response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetConfigurationSetEventDestinations request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).get_configuration_set_event_destinations,
+                             filters_req=filters_req)
+
+    def yield_list_dedicated_ip_pools_raw(self, region, filters_req=None):
+        """
+        ListDedicatedIpPools "DedicatedIpPools" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListDedicatedIpPools request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_dedicated_ip_pools, "DedicatedIpPools",
+            filters_req=filters_req)
+
+    def yield_get_dedicated_ips_raw(self, region, filters_req=None):
+        """
+        GetDedicatedIps "DedicatedIps" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the GetDedicatedIps request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).get_dedicated_ips, "DedicatedIps",
+                                        filters_req=filters_req)
+
+    def yield_list_suppressed_destinations_raw(self, region, filters_req=None):
+        """
+        ListSuppressedDestinations "SuppressedDestinationSummaries" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListSuppressedDestinations request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_suppressed_destinations, "SuppressedDestinationSummaries",
+            filters_req=filters_req)

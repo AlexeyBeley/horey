@@ -1,0 +1,70 @@
+{
+ "condition": "A",
+ "condition_instances": [
+  {
+   "labels": {},
+   "state": "firing",
+   "value": 520.0
+  }
+ ],
+ "endpoint": "/api/v1/eval",
+ "evaluated_at": "2026-12-20T02:05:00Z",
+ "results": {
+  "A": {
+   "frame_count": 1,
+   "frames": [
+    {
+     "fields": [
+      {
+       "labels": {},
+       "name": "Time",
+       "stats": {
+        "count": 5,
+        "first": 1797732000000,
+        "last": 1797732240000,
+        "null_count": 0
+       },
+       "type": "time"
+      },
+      {
+       "labels": {},
+       "name": "Value",
+       "stats": {
+        "avg": 517.0,
+        "count": 5,
+        "first": 514.0,
+        "last": 520.0,
+        "max": 520.0,
+        "min": 514.0,
+        "null_count": 0,
+        "sum": 2585.0
+       },
+       "type": "number"
+      }
+     ],
+     "meta": {
+      "executedQueryString": "SELECT now() AS time, count(*) AS value FROM incidents"
+     },
+     "name": "SELECT now() AS time, count(*)",
+     "ref_id": "A",
+     "row_count": 5,
+     "schema_hash": "fb4795760013b78f",
+     "values_hash": "f2e95b3c777a0d3fa7535ea5c8ba693f"
+    }
+   ],
+   "row_count": 5,
+   "status": "ok"
+  }
+ },
+ "status": "ok",
+ "summary": {
+  "firing": 1,
+  "no value": 0,
+  "normal": 0
+ },
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "uid": "rule-horey-sql"
+}

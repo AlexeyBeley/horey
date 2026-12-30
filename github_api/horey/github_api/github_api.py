@@ -4,7 +4,9 @@ https://github.com/lukecyca/pyslack
 """
 
 import json
+import os
 import re
+import tempfile
 import time
 import shutil
 from pathlib import Path
@@ -27,6 +29,10 @@ class GithubAPI:
     """
     Main Class.
     """
+
+    # Log line: "2026-01-01T00:00:00.0000000Z text", the text can be colored with ANSI escape sequences.
+    LOG_TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
+    LOG_ANSI_PATTERN = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
     def __init__(self, configuration: GithubAPIConfigurationPolicy = None):
         self.configuration = configuration
@@ -70,6 +76,42 @@ class GithubAPI:
             return response.json()
         except Exception:
             return response.text
+
+    def get_conditional(self, request_path: str, params: dict = None, etag: str = None,
+                        timeout: int = 60) -> tuple[int, str | None, dict | str | None, dict]:
+        """
+        Compose and send a conditional GET request (If-None-Match).
+
+        :param request_path:
+        :param params: query parameters.
+        :param etag: ETag of the previous response. None - unconditional request.
+        :param timeout: seconds.
+        :return: (status_code, etag, body, headers). 304 -> body None. Raises on other non-2xx.
+        """
+
+        request = self.create_request(request_path)
+
+        headers = {"Authorization": f"Bearer {self.configuration.pat}"}
+        if etag:
+            headers["If-None-Match"] = etag
+        response = requests.get(request, headers=headers, timeout=timeout, params=params)
+        response_headers = dict(response.headers)
+        response_etag = response.headers.get("ETag") or etag
+
+        if response.status_code == 304:
+            return response.status_code, response_etag, None, response_headers
+
+        try:
+            response.raise_for_status()
+        except Exception:
+            logger.error(f"{response.status_code}: {response.text[:500]}")
+            raise
+
+        try:
+            body = response.json()
+        except Exception:
+            body = response.text
+        return response.status_code, response_etag, body, response_headers
 
 
     def post(self, request_path, data):
@@ -762,6 +804,17 @@ class GithubAPI:
         else:
             raise ValueError(f"Was not able to find step with name {step_name}")
 
+        return self.extract_step_input_parameters(job, step)
+
+    def extract_step_input_parameters(self, job:Job, step:Job.Step):
+        """
+        Extract the step inputs (the 'with:' block) from the step log.
+
+        :param job: the step's job
+        :param step:
+        :return: {input name: value}
+        """
+
         req_url = f"{job.url}/steps/{step.number}/logs"
         str_log = self.get(req_url)
         log_lines = str_log.split("\n")
@@ -771,11 +824,260 @@ class GithubAPI:
         date_free_lines = [x.split(" ", 1)[1].strip(" ") for x in with_lines[1:-1]]
         dict_ret = {}
         for line in date_free_lines:
-             key, value = line.split(":", 1)
-             key = key.strip(" ")
-             value = value.strip(" ")
-             dict_ret[key] = value
+            key, value = line.split(":", 1)
+            key = key.strip(" ")
+            value = value.strip(" ")
+            dict_ret[key] = value
         return dict_ret
+
+    def get_workflow_run(self, repo_name:str, run_id:int) -> WorkflowRun:
+        """
+        Get a workflow run by id.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :return:
+        """
+
+        wf_run = WorkflowRun()
+        wf_run.init_from_api(self.get(f"repos/{self.configuration.owner}/{repo_name}/actions/runs/{run_id}"))
+        return wf_run
+
+    def get_workflow_run_step_input_parameters(self, repo_name:str, run_id:int, job_name:str=None,
+                                               step_name:str=None) -> list[dict]:
+        """
+        The input values ('with:') the steps of a workflow run were executed with, parsed from the step logs.
+        One log request per step: narrow with job_name / step_name.
+        Skipped steps and steps without inputs are not returned.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :param job_name: None - all the jobs.
+        :param step_name: None - all the steps.
+        :return: [{"job_name", "job_id", "step_name", "step_number", "parameters": {input: value}}]
+        """
+
+        wf_run = self.get_workflow_run(repo_name, run_id)
+        ret = []
+        for job in self.get_workflow_run_jobs(wf_run):
+            if job_name and job.name != job_name:
+                continue
+            for step in job.steps:
+                if step_name and step.name != step_name:
+                    continue
+                if step.conclusion == "skipped":
+                    continue
+                try:
+                    parameters = self.extract_step_input_parameters(job, step)
+                except ValueError as inst_error:
+                    logger.info(f"No inputs parsed for job '{job.name}' step '{step.name}': {inst_error}")
+                    continue
+                ret.append({"job_name": job.name, "job_id": job.id, "step_name": step.name,
+                            "step_number": step.number, "parameters": parameters})
+        return ret
+
+    def get_jobs_of_workflow_run(self, repo_name: str, run_id: int, run_attempt: int = None) -> list[Job]:
+        """
+        Get all the jobs of a workflow run, all the pages.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :param run_attempt: None - the latest attempt.
+        :return:
+        """
+
+        path = f"repos/{self.configuration.owner}/{repo_name}/actions/runs/{run_id}"
+        if run_attempt is not None:
+            path += f"/attempts/{run_attempt}"
+
+        ret = []
+        page = 1
+        while True:
+            response = self.get(f"{path}/jobs", params={"per_page": 100, "page": page})
+            for dict_src in response["jobs"]:
+                job = Job(dict_src["name"])
+                job.init_from_dict(dict_src)
+                ret.append(job)
+            if not response["jobs"] or len(ret) >= response["total_count"]:
+                return ret
+            page += 1
+
+    def get_job_log(self, repo_name: str, job_id: int) -> str:
+        """
+        Get the raw log of a workflow job. GitHub has the log only after the job is completed.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param job_id:
+        :return:
+        """
+
+        with self.get_stream(f"repos/{self.configuration.owner}/{repo_name}/actions/jobs/{job_id}/logs") as response:
+            # The response has no charset, requests would decode it as ISO-8859-1.
+            return response.content.decode("utf-8-sig", errors="replace")
+
+    def get_jobs_logs(self, repo_name: str, jobs: list[Job]):
+        """
+        Yield the jobs with their logs.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param jobs:
+        :return: yields (job, log), log is None if GitHub has no log: the job was skipped, is still running or
+            the log has expired.
+        """
+
+        for job in jobs:
+            if job.conclusion == "skipped":
+                yield job, None
+                continue
+            try:
+                yield job, self.get_job_log(repo_name, job.id)
+            except requests.exceptions.HTTPError as inst_error:
+                if inst_error.response.status_code not in [404, 410]:
+                    raise
+                yield job, None
+
+    def download_job_log(self, repo_name: str, job_id: int, file_path: Path, overwrite: bool = False) -> Path:
+        """
+        Download the raw log of a workflow job to a text file.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param job_id:
+        :param file_path: missing directories are created.
+        :param overwrite: replace an existing file.
+        :return: file_path
+        """
+
+        return self.download_file(f"repos/{self.configuration.owner}/{repo_name}/actions/jobs/{job_id}/logs",
+                                  file_path, overwrite=overwrite)
+
+    def download_workflow_run_logs(self, repo_name: str, run_id: int, file_path: Path, run_attempt: int = None,
+                                   overwrite: bool = False) -> Path:
+        """
+        Download the logs of all the jobs of a workflow run to a zip file.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :param file_path: the zip file, missing directories are created.
+        :param run_attempt: None - the latest attempt.
+        :param overwrite: replace an existing file.
+        :return: file_path
+        """
+
+        path = f"repos/{self.configuration.owner}/{repo_name}/actions/runs/{run_id}"
+        if run_attempt is not None:
+            path += f"/attempts/{run_attempt}"
+        return self.download_file(f"{path}/logs", file_path, overwrite=overwrite)
+
+    def get_stream(self, request_path: str) -> requests.Response:
+        """
+        Send GET request without reading the response body. Close the response after use.
+        The logs are redirected to a storage host, requests does not send it the Authorization header.
+
+        :param request_path:
+        :return:
+        """
+
+        response = requests.get(self.create_request(request_path),
+                                headers={"Authorization": f"Bearer {self.configuration.pat}"},
+                                timeout=60, stream=True)
+        try:
+            response.raise_for_status()
+        except Exception:
+            logger.error(f"{response.status_code}: {response.text}")
+            response.close()
+            raise
+        return response
+
+    def download_file(self, request_path: str, file_path: Path, overwrite: bool = False) -> Path:
+        """
+        Download to a file readable by its owner only (0600).
+        The file appears only when the download is completed: a failed one leaves nothing behind.
+
+        :param request_path:
+        :param file_path: missing directories are created.
+        :param overwrite: replace an existing file.
+        :return: file_path
+        """
+
+        if file_path.is_dir():
+            raise IsADirectoryError(f"{file_path} is a directory")
+        if file_path.exists() and not overwrite:
+            raise FileExistsError(f"{file_path} exists, pass overwrite=True to replace it")
+
+        with self.get_stream(request_path) as response:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_descriptor, tmp_file_path = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.")
+            try:
+                with os.fdopen(file_descriptor, "wb") as file_handler:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        file_handler.write(chunk)
+                os.replace(tmp_file_path, file_path)
+            except BaseException:
+                os.unlink(tmp_file_path)
+                raise
+        return file_path
+
+    @classmethod
+    def split_log_lines(cls, log: str) -> list[str]:
+        """
+        Split a raw job log to lines, without the timestamps and the colors.
+        The line numbers are the same as in the downloaded file.
+
+        :param log:
+        :return:
+        """
+
+        lines = log.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        return [cls.LOG_ANSI_PATTERN.sub("", cls.LOG_TIMESTAMP_PATTERN.sub("", line)).rstrip("\r") for line in lines]
+
+    @staticmethod
+    def search_log_lines(lines: list[str], pattern: str, context_lines: int = 0, ignore_case: bool = True) -> list[dict]:
+        """
+        Find the lines matching a regular expression.
+
+        :param lines: see split_log_lines
+        :param pattern: regular expression
+        :param context_lines: number of lines to add before and after the match.
+        :param ignore_case:
+        :return: [{"line_number": from 1, "line", "before": [lines], "after": [lines]}]
+        """
+
+        regex = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
+        return [{"line_number": index + 1, "line": line,
+                 "before": lines[max(0, index - context_lines):index],
+                 "after": lines[index + 1:index + 1 + context_lines]}
+                for index, line in enumerate(lines) if regex.search(line)]
+
+    def analyze_workflow_run_failures(self, repo_name: str, run_id: int, run_attempt: int = None,
+                                      context_lines: int = 10) -> list[dict]:
+        """
+        Find why the jobs of a workflow run failed: the failed steps and the error annotations in the job logs.
+
+        :param repo_name: repository in the configuration owner organisation.
+        :param run_id:
+        :param run_attempt: None - the latest attempt.
+        :param context_lines: number of log lines to add before and after each error.
+        :return: The jobs completed with a conclusion other than success, skipped or neutral. [{"job_id", "job_name",
+            "conclusion", "html_url", "failed_steps": [{"number", "name", "conclusion"}], "log_available",
+            "total_lines", "errors": see search_log_lines, "tail": last lines, only if no errors were found}]
+        """
+
+        passed = ["success", "skipped", "neutral"]
+        jobs = [job for job in self.get_jobs_of_workflow_run(repo_name, run_id, run_attempt=run_attempt)
+                if job.status == "completed" and job.conclusion not in passed]
+        ret = []
+        for job, log in self.get_jobs_logs(repo_name, jobs):
+            lines = self.split_log_lines(log) if log is not None else []
+            errors = self.search_log_lines(lines, r"^##\[error\]", context_lines=context_lines)
+            ret.append({"job_id": job.id, "job_name": job.name, "conclusion": job.conclusion, "html_url": job.html_url,
+                        "failed_steps": [{"number": step.number, "name": step.name, "conclusion": step.conclusion}
+                                         for step in job.steps
+                                         if step.status == "completed" and step.conclusion not in passed],
+                        "log_available": log is not None, "total_lines": len(lines), "errors": errors,
+                        "tail": [] if errors else lines[-50:]})
+        return ret
 
     @staticmethod
     def get_block(log_lines, start_block, end_block):

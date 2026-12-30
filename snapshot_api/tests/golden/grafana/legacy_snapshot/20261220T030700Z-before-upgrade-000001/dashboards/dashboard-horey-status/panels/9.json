@@ -1,0 +1,24 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "definition_hash": "b6e77bc323d8ef1855b6c3df84e3dafe",
+ "has_queries": true,
+ "library_panel_uid": null,
+ "model": {
+  "datasource": {
+   "type": "influxdb",
+   "uid": "ds-horey-influx"
+  },
+  "id": 9,
+  "repeat": "host",
+  "targets": [
+   {
+    "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^$host$/ AND $timeFilter",
+    "rawQuery": true,
+    "refId": "A"
+   }
+  ],
+  "title": "Per host",
+  "type": "timeseries"
+ },
+ "panel_id": 9
+}

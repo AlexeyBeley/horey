@@ -1,0 +1,30 @@
+{
+ "folder_uid": "folder-horey",
+ "kind": 1,
+ "meta": {
+  "connectedDashboards": 1,
+  "created": "2026-01-01T00:00:00Z",
+  "createdBy": "user:5c363760d6",
+  "folderName": "Folder Horey",
+  "folderUid": "folder-horey"
+ },
+ "model": {
+  "datasource": {
+   "type": "influxdb",
+   "uid": "ds-horey-influx"
+  },
+  "targets": [
+   {
+    "query": "SELECT mean(\"rx\") FROM \"net\" WHERE $timeFilter",
+    "rawQuery": true,
+    "refId": "A"
+   }
+  ],
+  "title": "Library Horey",
+  "type": "timeseries"
+ },
+ "name": "Library Horey",
+ "type": "timeseries",
+ "uid": "library-horey",
+ "version": 2
+}

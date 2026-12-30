@@ -465,5 +465,128 @@ class EKSClient(Boto3Client):
             return response
         raise RuntimeError(f"Empty response while creating access entry: {request}")
 
+    def yield_list_clusters_raw(self, region, filters_req=None):
+        """
+        ListClusters "clusters" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
 
+        :param region:
+        :param filters_req: the ListClusters request
+        :return:
+        """
 
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_clusters, "clusters",
+                                        filters_req=filters_req)
+
+    def describe_cluster_raw(self, region, filters_req=None):
+        """
+        DescribeCluster response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeCluster request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_cluster, filters_req=filters_req)
+
+    def yield_list_nodegroups_raw(self, region, filters_req=None):
+        """
+        ListNodegroups "nodegroups" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListNodegroups request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_nodegroups, "nodegroups",
+                                        filters_req=filters_req)
+
+    def describe_nodegroup_raw(self, region, filters_req=None):
+        """
+        DescribeNodegroup response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeNodegroup request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_nodegroup, filters_req=filters_req)
+
+    def yield_list_fargate_profiles_raw(self, region, filters_req=None):
+        """
+        ListFargateProfiles "fargateProfileNames" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListFargateProfiles request
+        :return:
+        """
+
+        yield from self.yield_items_raw(
+            self.get_session_client(region=region).list_fargate_profiles, "fargateProfileNames",
+            filters_req=filters_req)
+
+    def describe_fargate_profile_raw(self, region, filters_req=None):
+        """
+        DescribeFargateProfile response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeFargateProfile request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_fargate_profile, filters_req=filters_req)
+
+    def yield_list_addons_raw(self, region, filters_req=None):
+        """
+        ListAddons "addons" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListAddons request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_addons, "addons",
+                                        filters_req=filters_req)
+
+    def describe_addon_raw(self, region, filters_req=None):
+        """
+        DescribeAddon response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeAddon request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_addon, filters_req=filters_req)
+
+    def yield_list_access_entries_raw(self, region, filters_req=None):
+        """
+        ListAccessEntries "accessEntries" items, page by page while iterated.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the ListAccessEntries request
+        :return:
+        """
+
+        yield from self.yield_items_raw(self.get_session_client(region=region).list_access_entries, "accessEntries",
+                                        filters_req=filters_req)
+
+    def describe_access_entry_raw(self, region, filters_req=None):
+        """
+        DescribeAccessEntry response without ResponseMetadata.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeAccessEntry request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_access_entry, filters_req=filters_req)

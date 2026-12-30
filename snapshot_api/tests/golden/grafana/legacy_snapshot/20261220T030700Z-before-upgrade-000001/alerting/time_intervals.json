@@ -1,0 +1,15 @@
+{
+ "api_variant": "provisioning",
+ "time_intervals": [
+  {
+   "name": "mute-horey",
+   "time_intervals": [
+    {
+     "weekdays": [
+      "saturday"
+     ]
+    }
+   ]
+  }
+ ]
+}

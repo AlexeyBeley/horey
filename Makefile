@@ -42,7 +42,7 @@ install_wheel-%: init_venv_dir raw_install_wheel-%
 	echo "done installing $(subst install_wheel-,,$@)"
 
 raw_install_wheel-%: package_source-%
-	python -m pip install --force-reinstall ${BUILD_TMP_DIR}/$(subst raw_install_wheel-,,$@)/dist/*.whl
+	python -m pip install --force-reinstall --no-deps ${BUILD_TMP_DIR}/$(subst raw_install_wheel-,,$@)/dist/*.whl
 
 recursive_install_from_source_local_venv-%: init_venv_dir
 	source ${VENV_DIR}/bin/activate &&\
@@ -57,7 +57,7 @@ install_from_source-%: init_venv_dir raw_install_from_source-%
 
 raw_install_from_source-%: package_source-%
 	source ${VENV_DIR}/bin/activate &&\
-	python -m pip install --force-reinstall ${BUILD_TMP_DIR}/$(subst raw_install_from_source-,,$@)/dist/*.whl
+	python -m pip install --force-reinstall --no-deps ${BUILD_TMP_DIR}/$(subst raw_install_from_source-,,$@)/dist/*.whl
 
 
 recursive_install_from_source-%: create_build_env

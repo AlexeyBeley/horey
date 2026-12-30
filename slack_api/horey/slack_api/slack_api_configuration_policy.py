@@ -18,6 +18,7 @@ class SlackAPIConfigurationPolicy(ConfigurationPolicy):
     def __init__(self):
         self._webhook_url = None
         self._bearer_token = None
+        self._readable_channels = None
 
         super().__init__()
 
@@ -49,6 +50,42 @@ class SlackAPIConfigurationPolicy(ConfigurationPolicy):
             )
 
         self._bearer_token = value
+
+    @property
+    def readable_channels(self) -> list[str] | None:
+        """
+        Channels the read methods and MCP tools may read: names (without "#") or ids, ["*"] for every channel
+        the Slack app is a member of. None (the default) disables reading.
+
+        :return:
+        """
+
+        return self._readable_channels
+
+    @readable_channels.setter
+    def readable_channels(self, value):
+        if value is None:
+            self._readable_channels = None
+            return
+
+        if isinstance(value, str):
+            value = [value]
+
+        if not isinstance(value, (list, tuple)):
+            raise ValueError(
+                f"readable_channels must be a list of channel names or ids, received {value} of type: {type(value)}"
+            )
+
+        channels = []
+        for entry in value:
+            channel = entry.strip().removeprefix("#").strip() if isinstance(entry, str) else ""
+            if not channel:
+                raise ValueError(
+                    f"readable_channels entries must be non empty channel names or ids, received: {entry!r}"
+                )
+            channels.append(channel)
+
+        self._readable_channels = channels
 
     class Types(Enum):
         """

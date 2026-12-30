@@ -37,8 +37,8 @@ def fixture_linux_amd_docker():
 @pytest.fixture(scope="module", name="linux_arm_docker")
 def fixture_linux_arm_docker():
     free_stuff_api = FreeStuffAPI(config)
-    config.chromedriver_path = Path("/opt/chrome-driver/chromedriver")
-    config.chrome_path = Path("/opt/chrome/chrome")
+    config.chromedriver_path = None
+    config.chrome_path = Path("/usr/bin/google-chrome")
     yield free_stuff_api
     free_stuff_api.selenium_api.disconnect()
 
@@ -46,8 +46,8 @@ def fixture_linux_arm_docker():
 @pytest.fixture(scope="module", name="eks_free_stuff_api")
 def fixture_eks_free_stuff_api():
     free_stuff_api = FreeStuffAPI(config)
-    config.chromedriver_path = Path("/opt/chrome-driver/chromedriver")
-    config.chrome_path = Path("/opt/chrome/chrome")
+    config.chromedriver_path = None
+    config.chrome_path = Path("/usr/bin/google-chrome")
     yield free_stuff_api
     free_stuff_api.selenium_api.disconnect()
 
@@ -124,7 +124,7 @@ def test_provision_eks_infra(eks_free_stuff_api):
     assert eks_free_stuff_api.provision_eks_infra()
 
 
-@pytest.mark.wip
+@pytest.mark.unit
 def test_main_free_stuff_mac_raw(free_stuff_mac_raw):
     assert free_stuff_mac_raw.main()
 
@@ -132,3 +132,8 @@ def test_main_free_stuff_mac_raw(free_stuff_mac_raw):
 @pytest.mark.unit
 def test_update_component(eks_free_stuff_api):
     assert eks_free_stuff_api.update_component()
+
+
+@pytest.mark.wip
+def test_run_server(eks_free_stuff_api):
+    assert eks_free_stuff_api.run_server()

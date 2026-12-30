@@ -1,0 +1,7 @@
+{
+ "enabled": [
+  "kubernetesDashboards",
+  "nestedFolders"
+ ],
+ "source": "frontend_settings"
+}

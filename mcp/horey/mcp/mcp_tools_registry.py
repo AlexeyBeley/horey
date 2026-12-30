@@ -31,10 +31,12 @@ import enum
 import functools
 import inspect
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -95,7 +97,7 @@ class MCPToolsRegistry:
                 destructive_hint=False if read_only else destructive,
                 idempotent_hint=True if read_only else idempotent,
             )
-            self.mcp_server.add_tool(self.report_errors(func), name=tool_name, description=tool_description,
+            self.mcp_server.add_tool(self.report_errors(func, tool_name), name=tool_name, description=tool_description,
                                      annotations=annotations)
             self.tool_names.append(tool_name)
             return func
@@ -181,37 +183,71 @@ class MCPToolsRegistry:
         return wrapper
 
     @staticmethod
-    def report_errors(func: ToolFunction) -> ToolFunction:
+    def audit_tool_call(tool_name: str, result: str, start: float) -> None:
         """
-        Re-raise the tool exceptions as ToolError: the MCP SDK returns only "Error executing tool <name>"
-        for other exceptions, the error text is what tells Claude what went wrong.
-        functools.wraps keeps the signature, the input schema is generated from it.
+        Audit log line of a tool call: the user, the tool, the outcome and the duration.
+        Never the arguments (they can hold secrets or personal data) nor the result.
 
-        :param func:
+        The user is the subject of the caller's access token: get_access_token() reads the request context, which
+        the MCP SDK passes to the tool on the streamable HTTP transport, sync tools (worker thread) included.
+        No token (no authentication, stdio, a direct call_tool) - "anonymous".
+
+        :param tool_name: <package_name>_<tool>
+        :param result: "ok" or "error"
+        :param start: time.monotonic() at the call start.
         :return:
         """
 
+        access_token = get_access_token()
+        user = (access_token.subject or access_token.client_id) if access_token else "anonymous"
+        logger.info(f"MCP tool call: user={user} tool={tool_name} result={result} "
+                    f"duration_ms={int((time.monotonic() - start) * 1000)}")
+
+    @classmethod
+    def report_errors(cls, func: ToolFunction, tool_name: str | None = None) -> ToolFunction:
+        """
+        Re-raise the tool exceptions as ToolError: the MCP SDK returns only "Error executing tool <name>"
+        for other exceptions, the error text is what tells Claude what went wrong.
+        Writes the audit log line of every call (audit_tool_call).
+        functools.wraps keeps the signature, the input schema is generated from it.
+
+        :param func:
+        :param tool_name: for the audit log. Default: the function name.
+        :return:
+        """
+
+        audit_name = tool_name or func.__name__
         if inspect.iscoroutinefunction(func):
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                start, result = time.monotonic(), "error"
                 try:
-                    return await func(*args, **kwargs)
+                    ret = await func(*args, **kwargs)
+                    result = "ok"
+                    return ret
                 except ToolError:
                     raise
                 except Exception as error_inst:
                     logger.exception(f"Tool {func.__name__} failed")
                     raise ToolError(f"{type(error_inst).__name__}: {error_inst}") from error_inst
+                finally:
+                    cls.audit_tool_call(audit_name, result, start)
             return async_wrapper  # type: ignore[return-value]
 
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
+            start, result = time.monotonic(), "error"
             try:
-                return func(*args, **kwargs)
+                ret = func(*args, **kwargs)
+                result = "ok"
+                return ret
             except ToolError:
                 raise
             except Exception as error_inst:
                 logger.exception(f"Tool {func.__name__} failed")
                 raise ToolError(f"{type(error_inst).__name__}: {error_inst}") from error_inst
+            finally:
+                cls.audit_tool_call(audit_name, result, start)
         return wrapper  # type: ignore[return-value]
 
     def get_configuration(self, configuration_class: type[ConfigurationType],

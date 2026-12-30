@@ -602,5 +602,5 @@ class DBAPI:
         if not self.environment_api.aws_api.elasticache_client.update_serverless_cache_information(cache):
             self.environment_api.aws_api.elasticache_client.clear_cache(ElasticacheServerlessCache)
             if not self.environment_api.aws_api.elasticache_client.update_serverless_cache_information(cache):
-                raise self.environment_api.ResourceNotFoundError(f"Was not able to find cache '{name}' in region {self.environment_api.configuration.region}")
+                raise self.environment_api.ResourceNotFoundError(f"Was not able to find cache '{cache.name}' in region {self.environment_api.configuration.region}")
         return cache

@@ -10,6 +10,7 @@ from horey.azure_api.azure_clients.compute_client import ComputeClient
 from horey.azure_api.azure_clients.resource_client import ResourceClient
 from horey.azure_api.azure_clients.resource_management_lock_client import ResourceManagementLockClient
 from horey.azure_api.azure_clients.network_client import NetworkClient
+from horey.azure_api.azure_clients.arm_rest_client import ArmRestClient
 
 from horey.common_utils.common_utils import CommonUtils
 from horey.azure_api.base_entities.azure_account import AzureAccount
@@ -38,6 +39,7 @@ class AzureAPI:
         self.resource_client = ResourceClient()
         self.network_client = NetworkClient()
         self.resource_management_lock_client = ResourceManagementLockClient()
+        self.arm_rest_client = ArmRestClient()
 
         self.resource_groups = []
         self.virtual_machines = []

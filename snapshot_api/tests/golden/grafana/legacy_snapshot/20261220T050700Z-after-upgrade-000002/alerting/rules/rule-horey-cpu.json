@@ -1,0 +1,171 @@
+{
+ "api_variant": "rules.alerting.grafana.app/v1beta1",
+ "normalized": {
+  "annotations": {
+   "summary": "CPU high"
+  },
+  "condition": "C",
+  "exec_err_state": "Error",
+  "folder_uid": "folder-horey",
+  "for_seconds": 300,
+  "group": "group-horey",
+  "interval_seconds": 60,
+  "keep_firing_for_seconds": 0,
+  "labels": {
+   "team": "horey"
+  },
+  "no_data_state": "NoData",
+  "notification_settings": {
+   "active_time_intervals": [],
+   "group_by": null,
+   "group_interval": null,
+   "group_wait": null,
+   "mute_time_intervals": [],
+   "receiver": "contact-point-horey",
+   "repeat_interval": null,
+   "routing_tree": null,
+   "type": "SimplifiedRouting"
+  },
+  "paused": false,
+  "queries": [
+   {
+    "datasource_uid": "ds-horey-influx",
+    "model": {
+     "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE $timeFilter",
+     "rawQuery": true
+    },
+    "query_type": "",
+    "ref_id": "A",
+    "relative_time_range": {
+     "from": 600,
+     "to": 0
+    }
+   },
+   {
+    "datasource_uid": "__expr__",
+    "model": {
+     "expression": "A",
+     "reducer": "last",
+     "type": "reduce"
+    },
+    "query_type": "",
+    "ref_id": "B",
+    "relative_time_range": {
+     "from": 0,
+     "to": 0
+    }
+   },
+   {
+    "datasource_uid": "__expr__",
+    "model": {
+     "conditions": [
+      {
+       "evaluator": {
+        "params": [
+         80
+        ],
+        "type": "gt"
+       }
+      }
+     ],
+     "expression": "B",
+     "type": "threshold"
+    },
+    "query_type": "",
+    "ref_id": "C",
+    "relative_time_range": {
+     "from": 0,
+     "to": 0
+    }
+   }
+  ],
+  "title": "CPU high",
+  "uid": "rule-horey-cpu"
+ },
+ "raw": {
+  "apiVersion": "rules.alerting.grafana.app/v1beta1",
+  "kind": "AlertRule",
+  "metadata": {
+   "annotations": {
+    "grafana.app/folder": "folder-horey",
+    "grafana.app/updatedTimestamp": "2026-06-01T00:00:00Z"
+   },
+   "labels": {
+    "grafana.app/folder": "folder-horey",
+    "grafana.com/group": "group-horey",
+    "grafana.com/group-index": "0"
+   },
+   "name": "rule-horey-cpu"
+  },
+  "spec": {
+   "annotations": {
+    "summary": "CPU high"
+   },
+   "execErrState": "Error",
+   "expressions": {
+    "A": {
+     "datasourceUID": "ds-horey-influx",
+     "model": {
+      "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE $timeFilter",
+      "rawQuery": true,
+      "refId": "A"
+     },
+     "relativeTimeRange": {
+      "from": "600s",
+      "to": "0s"
+     }
+    },
+    "B": {
+     "model": {
+      "datasource": {
+       "type": "__expr__",
+       "uid": "__expr__"
+      },
+      "expression": "A",
+      "reducer": "last",
+      "refId": "B",
+      "type": "reduce"
+     }
+    },
+    "C": {
+     "model": {
+      "conditions": [
+       {
+        "evaluator": {
+         "params": [
+          80
+         ],
+         "type": "gt"
+        }
+       }
+      ],
+      "datasource": {
+       "type": "__expr__",
+       "uid": "__expr__"
+      },
+      "expression": "B",
+      "refId": "C",
+      "type": "threshold"
+     },
+     "source": true
+    }
+   },
+   "for": "5m",
+   "labels": {
+    "team": "horey"
+   },
+   "noDataState": "NoData",
+   "notificationSettings": {
+    "receiver": "contact-point-horey",
+    "type": "SimplifiedRouting"
+   },
+   "paused": false,
+   "title": "CPU high",
+   "trigger": {
+    "interval": "60s"
+   }
+  }
+ },
+ "uid": "rule-horey-cpu",
+ "updated": "2026-06-01T00:00:00Z"
+}

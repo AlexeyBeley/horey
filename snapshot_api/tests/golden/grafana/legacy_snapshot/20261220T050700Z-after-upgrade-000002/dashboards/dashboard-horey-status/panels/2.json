@@ -1,0 +1,42 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "definition_hash": "29acc47a78fc6be97674692fd19784f4",
+ "has_queries": true,
+ "library_panel_uid": null,
+ "model": {
+  "datasource": {
+   "type": "influxdb",
+   "uid": "ds-horey-influx"
+  },
+  "fieldConfig": {
+   "defaults": {
+    "unit": "percent"
+   },
+   "overrides": []
+  },
+  "gridPos": {
+   "h": 8,
+   "w": 12,
+   "x": 0,
+   "y": 1
+  },
+  "id": 2,
+  "pluginVersion": "12.2.1",
+  "targets": [
+   {
+    "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE \"host\" =~ /^$host$/ AND $timeFilter GROUP BY time($__interval)",
+    "rawQuery": true,
+    "refId": "A"
+   },
+   {
+    "hide": true,
+    "query": "SELECT hidden",
+    "rawQuery": true,
+    "refId": "B"
+   }
+  ],
+  "title": "CPU",
+  "type": "timeseries"
+ },
+ "panel_id": 2
+}

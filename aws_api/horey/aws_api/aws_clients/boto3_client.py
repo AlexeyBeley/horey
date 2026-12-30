@@ -8,6 +8,7 @@ import json
 import shutil
 import time
 
+from horey.aws_api.aws_clients.aws_api_error import AWSAPIError
 from horey.aws_api.aws_clients.sessions_manager import SessionsManager
 from horey.h_logger import get_logger
 from horey.aws_api.base_entities.aws_account import AWSAccount
@@ -486,6 +487,89 @@ class Boto3Client:
             raise self.ZeroValuesException(str(ret))
 
         raise self.ToManyValuesException(str(ret))
+
+    # Response token key: request token key, for operations boto3 has no paginator for.
+    TOKEN_KEYS = {"NextToken": "NextToken", "nextToken": "nextToken", "NextMarker": "Marker",
+                  "NextPageToken": "PageToken"}
+
+    def yield_items_raw(self, func_command, return_string, filters_req=None):
+        """
+        Items of a read operation across its pages, each page requested only while iterated (stop iterating to stop
+        requesting). Paginated with the boto3 paginator, or by following the response token when boto3 has none.
+        A page without return_string has no items. Errors are raised at once as AWSAPIError, not retried
+        (botocore itself retries throttling).
+
+        :param func_command: bound boto3 client method, e.g. self.get_session_client(region=region).describe_vpcs
+        :param return_string: the response list key, e.g. "Vpcs"
+        :param filters_req: the request
+        :return:
+        """
+
+        operation = func_command.__name__
+        boto3_client = func_command.__self__
+        logger.info(f"Read {self.client_name}.{operation}")
+        try:
+            if boto3_client.can_paginate(operation):
+                pages = boto3_client.get_paginator(operation).paginate(**(filters_req or {}))
+            else:
+                pages = self.yield_token_pages(func_command, filters_req or {})
+            for page in pages:
+                Boto3Client.EXEC_COUNT += 1
+                yield from page.get(return_string) or []
+        except Exception as error_inst:
+            wrapped = AWSAPIError.from_exception(self.client_name, operation, error_inst)
+            if wrapped is error_inst:
+                raise
+            raise wrapped from error_inst
+
+    def yield_token_pages(self, func_command, filters_req):
+        """
+        Pages of an operation boto3 has no paginator for: follow the response token while the request accepts it.
+
+        :param func_command: bound boto3 client method
+        :param filters_req: the request
+        :return:
+        """
+
+        boto3_client = func_command.__self__
+        operation_model = boto3_client.meta.service_model.operation_model(
+            boto3_client.meta.method_to_api_mapping[func_command.__name__])
+        request_members = set(operation_model.input_shape.members) if operation_model.input_shape else set()
+        seen_tokens = set()
+        request = dict(filters_req)
+        while True:
+            page = func_command(**request)
+            yield page
+            for response_key, request_key in self.TOKEN_KEYS.items():
+                token = page.get(response_key)
+                if token and request_key in request_members and token not in seen_tokens:
+                    seen_tokens.add(token)
+                    request[request_key] = token
+                    break
+            else:
+                return
+
+    def call_raw(self, func_command, filters_req=None):
+        """
+        One call of an operation. Errors are raised at once as AWSAPIError, not retried (botocore itself retries
+        throttling).
+
+        :param func_command: bound boto3 client method, e.g. self.get_session_client(region=region).get_role
+        :param filters_req: the request
+        :return: the response without ResponseMetadata
+        """
+
+        operation = func_command.__name__
+        logger.info(f"Call {self.client_name}.{operation}")
+        Boto3Client.EXEC_COUNT += 1
+        try:
+            response = func_command(**(filters_req or {}))
+        except Exception as error_inst:
+            wrapped = AWSAPIError.from_exception(self.client_name, operation, error_inst)
+            if wrapped is error_inst:
+                raise
+            raise wrapped from error_inst
+        return {key: value for key, value in response.items() if key != "ResponseMetadata"}
 
     # pylint: disable= too-many-arguments
     # pylint: disable= too-many-positional-arguments

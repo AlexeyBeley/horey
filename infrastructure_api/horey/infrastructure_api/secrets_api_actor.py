@@ -4,8 +4,6 @@ Secrets api entry point script.
 """
 
 import argparse
-import os
-import tempfile
 from pathlib import Path
 
 from horey.aws_api.aws_api import AWSAPI
@@ -44,18 +42,8 @@ def get_secret_file(arguments) -> Path:
     secrets_api_configuration.region = arguments.region
     secrets_api = SecretsAPI(secrets_api_configuration, environment_api)
 
-    secret_file_path = Path(arguments.secret_file_path)
-    secret_file_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # SecretsAPI.get_secret_file saves to <dir>/<secret_name>: download to a temporary directory
-    # next to the destination and move the file to the requested path.
-    with tempfile.TemporaryDirectory(dir=secret_file_path.parent) as tmp_dir_path:
-        downloaded_file_path = secrets_api.get_secret_file(arguments.secret_name, Path(tmp_dir_path))
-        if downloaded_file_path is None:
-            raise RuntimeError(f"Secret '{arguments.secret_name}' was not found")
-        os.replace(downloaded_file_path, secret_file_path)
-
-    os.chmod(secret_file_path, 0o600)
+    secret_file_path = Path(arguments.secret_file_path).absolute()
+    secrets_api.download_secret_file(arguments.secret_name, secret_file_path, overwrite=True)
     logger.info(f"Secret '{arguments.secret_name}' saved to '{secret_file_path}'")
     return secret_file_path
 

@@ -50,6 +50,7 @@ class EnvironmentAPIConfigurationPolicy(ConfigurationPolicy):
         self._private_hosted_zone_domain_name = None
         self._response_headers_policy_name = None
         self._s3_bucket_policy_statements = []
+        self._http_probe_allowed_hosts = []
         self._build_id = []
         self._private_subnets = []
         self._public_subnets = []
@@ -156,6 +157,18 @@ class EnvironmentAPIConfigurationPolicy(ConfigurationPolicy):
     @s3_bucket_policy_statements.setter
     def s3_bucket_policy_statements(self, value):
         self._s3_bucket_policy_statements = value
+
+    @property
+    def http_probe_allowed_hosts(self):
+        """
+        Host patterns the http_probe MCP tool may reach, e.g. ["*.horey.com", "horey.com"]; empty - any public host.
+        """
+
+        return self._http_probe_allowed_hosts
+
+    @http_probe_allowed_hosts.setter
+    def http_probe_allowed_hosts(self, value):
+        self._http_probe_allowed_hosts = value
 
     @property
     def response_headers_policy_name(self):

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub UI</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --fg: #1d2330; --muted: #5d6675; --border: #dfe3ea;
+  --succeeded: #1f8f4e; --running: #2f6fdb; --queued: #a77a00; --not_started: #8a93a3;
+  --failed: #c93b3b; --cancelled: #7a5cc2; --skipped: #9aa3b2; --action_required: #d9731a; --unknown: #6b7280;
+  --banner-bg: #fff1f1; --banner-fg: #8c1d1d;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --card: #1b2029; --fg: #e5e9f0; --muted: #9aa3b2; --border: #2c3340;
+    --succeeded: #3fbf73; --running: #5b93f0; --queued: #e0b030; --not_started: #8a93a3;
+    --failed: #f06a6a; --cancelled: #a68ae6; --skipped: #6b7280; --action_required: #f09a4a; --unknown: #9aa3b2;
+    --banner-bg: #3a1c1c; --banner-fg: #ffc9c9;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px; }
+#banner { background: var(--banner-bg); color: var(--banner-fg); border: 1px solid var(--failed);
+  border-radius: 8px; padding: 8px 12px; margin-bottom: 16px; }
+[hidden] { display: none !important; }
+.overall { margin: 0 0 4px; font-size: 1.8rem; }
+.overall-running { color: var(--running); }
+.overall-failed { color: var(--failed); }
+.overall-succeeded { color: var(--succeeded); }
+.overall-none { color: var(--muted); }
+.subtitle { margin: 0 0 16px; color: var(--muted); }
+.backoff { color: var(--action_required); font-weight: 600; }
+.progress { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--border);
+  margin-bottom: 16px; }
+.seg { display: block; height: 100%; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-bottom: 20px; }
+.tile { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  border-top: 4px solid var(--c, var(--muted)); }
+.tile .num { font-size: 1.6rem; font-weight: 700; color: var(--c, var(--fg)); }
+.tile .lbl { color: var(--muted); }
+.table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.empty { color: var(--muted); text-align: center; padding: 24px; }
+td.note { color: var(--muted); min-width: 220px; word-break: break-word; }
+td.note .error { color: var(--failed); }
+a { color: var(--running); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+  white-space: nowrap; font-weight: 600; color: var(--c, var(--muted));
+  border: 1px solid var(--c, var(--muted)); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); }
+.p-running .dot { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .3; transform: scale(.7); } }
+@media (prefers-reduced-motion: reduce) { .p-running .dot { animation: none; } }
+.s-succeeded, .t-succeeded, .p-succeeded { --c: var(--succeeded); }
+.s-running, .t-running, .p-running { --c: var(--running); }
+.s-queued, .t-queued, .p-queued { --c: var(--queued); }
+.s-not_started, .t-not_started, .p-not_started { --c: var(--not_started); }
+.s-failed, .t-failed, .p-failed { --c: var(--failed); }
+.s-cancelled, .t-cancelled, .p-cancelled { --c: var(--cancelled); }
+.s-skipped, .t-skipped, .p-skipped { --c: var(--skipped); }
+.s-action_required, .t-action_required, .p-action_required { --c: var(--action_required); }
+.s-unknown, .t-unknown, .p-unknown { --c: var(--unknown); }
+.seg { background: var(--c); }
+.loading { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="banner" role="alert" hidden></div>
+  <main id="content"><p class="loading">Loading...</p></main>
+</div>
+<script>
+(function () {
+  "use strict";
+  var POLL_MS = Number("__PAGE_POLL_SECONDS__") * 1000 || 5000;
+  var TIMEOUT_MS = 4000;
+  var content = document.getElementById("content");
+  var banner = document.getElementById("banner");
+  var lastEtag = null;
+  var unreachableSince = null;
+  var timer = null;
+  var polling = false;
+
+  function hhmmss(date) {
+    return date.toISOString().substring(11, 19) + " UTC";
+  }
+
+  function setLastRefreshed(generatedAt) {
+    var span = document.getElementById("last-refreshed");
+    if (span && generatedAt) {
+      var date = new Date(generatedAt);
+      if (!isNaN(date.getTime())) { span.textContent = hhmmss(date); }
+    }
+  }
+
+  function schedule(delay) {
+    clearTimeout(timer);
+    if (!document.hidden) { timer = setTimeout(poll, delay); }
+  }
+
+  function poll() {
+    if (polling || document.hidden) { return; }
+    polling = true;
+    var controller = new AbortController();
+    var abortTimer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+    var headers = {};
+    if (lastEtag) { headers["If-None-Match"] = lastEtag; }
+    fetch("/api/fragment", { headers: headers, signal: controller.signal, cache: "no-store" })
+      .then(function (response) {
+        if (response.status === 304) {
+          setLastRefreshed(response.headers.get("X-Generated-At"));
+          return null;
+        }
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        var etag = response.headers.get("ETag");
+        return response.text().then(function (text) {
+          content.innerHTML = text;  /* server escaped HTML */
+          lastEtag = etag;
+        });
+      })
+      .then(function () {
+        unreachableSince = null;
+        banner.hidden = true;
+      })
+      .catch(function () {
+        if (!unreachableSince) { unreachableSince = new Date(); }
+        banner.textContent = "Server unreachable since " + hhmmss(unreachableSince);
+        banner.hidden = false;
+      })
+      .then(function () {
+        clearTimeout(abortTimer);
+        polling = false;
+        schedule(POLL_MS);
+      });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { clearTimeout(timer); } else { poll(); }
+  });
+  poll();
+})();
+</script>
+</body>
+</html>

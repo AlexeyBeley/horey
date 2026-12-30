@@ -1,0 +1,104 @@
+{
+  "kind": "AlertRule",
+  "apiVersion": "rules.alerting.grafana.app/v1beta1",
+  "metadata": {
+    "name": "rule-horey-2",
+    "namespace": "default",
+    "uid": "uid-horey-2",
+    "resourceVersion": "1",
+    "generation": 1,
+    "labels": {
+      "grafana.app/folder": "folder-horey-alert-rules-test",
+      "grafana.com/group": "group-horey",
+      "grafana.com/group-index": "1"
+    },
+    "annotations": {
+      "grafana.app/folder": "folder-horey-alert-rules-test",
+      "grafana.app/updatedBy": "user:user-horey",
+      "grafana.app/updatedTimestamp": "2026-01-01T00:00:00Z",
+      "grafana.com/provenance": "",
+      "grafana.com/updateTimestamp": "2026-01-01T00:00:00Z",
+      "grafana.com/updatedBy": "user:user-horey"
+    }
+  },
+  "spec": {
+    "title": "Rule Horey 2",
+    "paused": true,
+    "trigger": {
+      "interval": "1m"
+    },
+    "labels": {
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "No results for target-horey"
+    },
+    "noDataState": "Ok",
+    "execErrState": "Error",
+    "expressions": {
+      "A": {
+        "relativeTimeRange": {
+          "from": "10m0s",
+          "to": "0s"
+        },
+        "datasourceUID": "ds-horey",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ds-horey"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT 1 AS value",
+          "refId": "A"
+        }
+      },
+      "B": {
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "settings": {
+            "mode": "replaceNN",
+            "replaceWithValue": 0
+          },
+          "type": "reduce"
+        }
+      },
+      "C": {
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1
+                ],
+                "type": "lt"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        },
+        "source": true
+      }
+    }
+  },
+  "status": {}
+}

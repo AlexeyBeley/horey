@@ -1,0 +1,22 @@
+{
+ "states": {
+  "rule-horey-cpu": {
+   "alerts": 0,
+   "folder": "Folder Horey",
+   "group": "group-horey",
+   "health": "ok",
+   "last_error": null,
+   "name": "rule-horey-cpu",
+   "state": "inactive"
+  },
+  "rule-horey-sql": {
+   "alerts": 0,
+   "folder": "Folder Horey",
+   "group": "group-horey",
+   "health": "error",
+   "last_error": "pq: column does not exist",
+   "name": "rule-horey-sql",
+   "state": "inactive"
+  }
+ }
+}

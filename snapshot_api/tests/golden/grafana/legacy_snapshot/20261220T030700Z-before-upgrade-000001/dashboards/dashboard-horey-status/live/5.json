@@ -1,0 +1,37 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "panel_id": 5,
+ "query_parameters": {
+  "interval": "1s",
+  "interval_ms": 1000
+ },
+ "results": {
+  "A": {
+   "frame_count": 1,
+   "has_data": true,
+   "row_count": 20,
+   "status": "ok"
+  },
+  "B": {
+   "frame_count": 1,
+   "has_data": true,
+   "row_count": 20,
+   "status": "ok"
+  },
+  "C": {
+   "frame_count": 1,
+   "has_data": true,
+   "row_count": 1,
+   "status": "ok"
+  }
+ },
+ "status": "ok",
+ "timing": {
+  "attempts": 1,
+  "duration_ms": 0
+ },
+ "window": {
+  "from": 1797735120000,
+  "to": 1797735900000
+ }
+}

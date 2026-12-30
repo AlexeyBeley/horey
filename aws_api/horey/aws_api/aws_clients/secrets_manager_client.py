@@ -201,3 +201,15 @@ class SecretsManagerClient(Boto3Client):
             return response
 
         return None
+
+    def describe_secret_raw(self, region, filters_req=None):
+        """
+        DescribeSecret response without ResponseMetadata: metadata only, never the value.
+        Errors raised at once as AWSAPIError.
+
+        :param region:
+        :param filters_req: the DescribeSecret request
+        :return:
+        """
+
+        return self.call_raw(self.get_session_client(region=region).describe_secret, filters_req=filters_req)

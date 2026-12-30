@@ -2,6 +2,7 @@
 test cicd
 
 """
+# pylint: disable= too-many-lines
 import shutil
 
 import sys
@@ -32,7 +33,7 @@ logger = get_logger()
 aws_api: AWSAPI = AWSAPI()
 
 
-class Configuration(ConfigurationPolicy):
+class Configuration(ConfigurationPolicy):  # pylint: disable= too-many-instance-attributes
     """
     Tests configuration
     """
@@ -261,7 +262,7 @@ def fixture_github_api():
     yield github_api
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_zabbix(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     target = cicd_api_integration.generate_deployment_target(Configuration.TEST_CONFIG.hostname,
@@ -272,7 +273,7 @@ def test_run_remote_provision_constructor_zabbix(cicd_api_integration, ec2_api_m
                                                                  hostname=Configuration.TEST_CONFIG.hostname)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_influx_provision_influxdb(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     target = cicd_api_integration.generate_deployment_target(Configuration.TEST_CONFIG.hostname,
@@ -283,7 +284,7 @@ def test_run_remote_provision_constructor_influx_provision_influxdb(cicd_api_int
                                                                  )
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_influx_enable_auth(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     target = cicd_api_integration.generate_deployment_target(Configuration.TEST_CONFIG.hostname,
@@ -295,7 +296,7 @@ def test_run_remote_provision_constructor_influx_enable_auth(cicd_api_integratio
                                                                  admin_password="horey_admin_password")
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_influx_create_databases(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     target = cicd_api_integration.generate_deployment_target(Configuration.TEST_CONFIG.hostname,
@@ -308,7 +309,7 @@ def test_run_remote_provision_constructor_influx_create_databases(cicd_api_integ
                                                                  )
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_influx_create_user(cicd_api_integration, ec2_api_mgmt_integration):
     """
 
@@ -331,7 +332,7 @@ def test_run_remote_provision_constructor_influx_create_user(cicd_api_integratio
                                                                  password="horey_kapacitor_password")
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_kapacitor_enable_auth(cicd_api_integration, ec2_api_mgmt_integration):
     """
 
@@ -350,7 +351,7 @@ def test_run_remote_provision_constructor_kapacitor_enable_auth(cicd_api_integra
                                                                  )
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_influx_provision_kapacitor(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     target = cicd_api_integration.generate_deployment_target(Configuration.TEST_CONFIG.hostname,
@@ -359,7 +360,7 @@ def test_run_remote_provision_constructor_influx_provision_kapacitor(cicd_api_in
                                                                  action="provision_kapacitor")
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_influx_configure_kapacitor(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     target = cicd_api_integration.generate_deployment_target(Configuration.TEST_CONFIG.hostname,
@@ -379,7 +380,7 @@ def test_run_remote_provision_constructor_influx_create_subscription(cicd_api_in
                                                                  databases="db_horey", dst="http://127.0.0.1:9092")
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_crowdstrike_install_(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     targets = cicd_api_integration.generate_deployment_targets(Configuration.TEST_CONFIG.hostname,
@@ -392,7 +393,7 @@ def test_run_remote_provision_constructor_crowdstrike_install_(cicd_api_integrat
                                                                      falcon_sensor_cid=Configuration.TEST_CONFIG.crowdstrike_falcon_sensor_cid)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_provision_constructor_mysql_client(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     targets = cicd_api_integration.generate_deployment_targets(Configuration.TEST_CONFIG.hostname,
@@ -404,7 +405,7 @@ def test_run_remote_provision_constructor_mysql_client(cicd_api_integration, ec2
                                                                                     "postgresql-client"])
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instance = ec2_api_mgmt_integration.get_instance(name=Configuration.TEST_CONFIG.bastion_name)
     targets = cicd_api_integration.generate_deployment_targets(Configuration.TEST_CONFIG.hostname,
@@ -422,7 +423,7 @@ def test_run_remote_deployer_deploy_targets(cicd_api_integration, ec2_api_mgmt_i
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_restart(cicd_api_integration):
     targets = cicd_api_integration.generate_deployment_targets(Configuration.TEST_CONFIG.bastion_name)
 
@@ -437,7 +438,7 @@ def test_run_remote_deployer_deploy_targets_restart(cicd_api_integration):
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_bastion_chain(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -456,7 +457,7 @@ def test_run_remote_deployer_deploy_targets_bastion_chain(cicd_api_integration, 
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_raw(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -473,8 +474,8 @@ def test_run_remote_deployer_deploy_targets_raw(cicd_api_integration, ec2_api_mg
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
-def test_run_remote_deployer_deploy_targets_raw(cicd_api_integration, ec2_api_mgmt_integration):
+@pytest.mark.aws_live
+def test_run_remote_deployer_deploy_targets_horey_package_generic(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
     targets = cicd_api_integration.generate_deployment_targets(Configuration.TEST_CONFIG.hostname,
@@ -491,7 +492,7 @@ def test_run_remote_deployer_deploy_targets_raw(cicd_api_integration, ec2_api_mg
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_logstash_install(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -511,7 +512,7 @@ def test_run_remote_deployer_deploy_targets_logstash_install(cicd_api_integratio
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_logstash_install_plugin(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -529,7 +530,7 @@ def test_run_remote_deployer_deploy_targets_logstash_install_plugin(cicd_api_int
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_dns_set_dns_resolvers(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -548,7 +549,7 @@ def test_run_remote_deployer_deploy_targets_dns_set_dns_resolvers(cicd_api_integ
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_set_ntp_server(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -566,7 +567,7 @@ def test_run_remote_deployer_deploy_targets_set_ntp_server(cicd_api_integration,
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_copy_generic_dir(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -586,7 +587,7 @@ def test_run_remote_deployer_deploy_targets_copy_generic_dir(cicd_api_integratio
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_logstash_restart(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -604,7 +605,7 @@ def test_run_remote_deployer_deploy_targets_logstash_restart(cicd_api_integratio
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_docker_install(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -621,7 +622,7 @@ def test_run_remote_deployer_deploy_targets_docker_install(cicd_api_integration,
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_swap(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -638,7 +639,7 @@ def test_run_remote_deployer_deploy_targets_swap(cicd_api_integration, ec2_api_m
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_horey_package_generic_venv(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -661,7 +662,7 @@ def test_run_remote_deployer_deploy_horey_package_generic_venv(cicd_api_integrat
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_zabbix_agent(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -672,14 +673,14 @@ def test_run_remote_deployer_deploy_zabbix_agent(cicd_api_integration, ec2_api_m
         zabbix_agent_version = "zabbix-release_7.0-2+ubuntu24.04_all.deb"
         url = f"https://repo.zabbix.com/zabbix/7.0/ubuntu/pool/main/z/zabbix-release/{zabbix_agent_version}"
 
-        response = requests.get(url)
+        response = requests.get(url, timeout=60)
 
         agent2_deb_path = target.local_deployment_dir_path / "zabbix_agent.deb"
         if response.status_code == 200:
             with open(agent2_deb_path, "wb") as f:
                 f.write(response.content)
         else:
-            raise Exception(f"Failed to download file. Status code: {response.status_code}")
+            raise RuntimeError(f"Failed to download file. Status code: {response.status_code}")
 
         cicd_api_integration.run_remote_provision_constructor(target, "zabbix",
                                                               role="agent",
@@ -692,7 +693,7 @@ def test_run_remote_deployer_deploy_zabbix_agent(cicd_api_integration, ec2_api_m
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_docker_prune_old_images(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -735,7 +736,7 @@ def test_run_remote_deployer_deploy_targets_docker_prune_old_images(cicd_api_int
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_docker_login(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -755,7 +756,7 @@ def test_run_remote_deployer_deploy_targets_docker_login(cicd_api_integration, e
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_hardening(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -773,7 +774,7 @@ def test_run_remote_deployer_deploy_hardening(cicd_api_integration, ec2_api_mgmt
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_windows_target_raw(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -793,37 +794,40 @@ def test_run_remote_deployer_deploy_windows_target_raw(cicd_api_integration, ec2
     assert cicd_api_integration.run_remote_deployer_deploy_targets(targets, asynchronous=False)
 
 
-@pytest.mark.unit
-def test_provision_jenkins_master_infrastructure(cicd_api_integration, ec2_api_mgmt_integration):
+@pytest.mark.aws_live
+@pytest.mark.usefixtures("ec2_api_mgmt_integration")
+def test_provision_jenkins_master_infrastructure(cicd_api_integration):
     assert cicd_api_integration.provision_jenkins_master_infrastructure(public_dns_prefix="jenkins-public",
                                                                         private_dns_prefix="jenkins")
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_update_jenkins_master(cicd_api_integration):
     cicd_api_integration.hagent_build_api.horey_git_api.configuration.git_directory_path = Path(__file__).parent.parent.parent.parent
     assert cicd_api_integration.update_jenkins_master(public_dns_prefix="jenkins-public",
                                                                         private_dns_prefix="jenkins")
 
 
-@pytest.mark.unit
-def test_provision_jenkins_hagent_infrastructure(cicd_api_integration, ec2_api_mgmt_integration):
+@pytest.mark.aws_live
+@pytest.mark.usefixtures("ec2_api_mgmt_integration")
+def test_provision_jenkins_hagent_infrastructure(cicd_api_integration):
     assert cicd_api_integration.provision_jenkins_hagent_infrastructure()
 
 
-@pytest.mark.unit
-def test_update_jenkins_hagent(cicd_api_integration, ec2_api_mgmt_integration):
+@pytest.mark.aws_live
+@pytest.mark.usefixtures("ec2_api_mgmt_integration")
+def test_update_jenkins_hagent(cicd_api_integration):
     #cicd_api_integration.ecs_api.get_next_build_number = lambda : 1
     assert cicd_api_integration.update_jenkins_hagent()
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_trigger_hagent_job(cicd_api_integration):
     cicd_api_integration.hagent_build_api.horey_git_api.configuration.git_directory_path = Path(__file__).parent.parent.parent.parent
     assert cicd_api_integration.trigger_hagent_job()
 
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_github_hagent(cicd_api_integration, ec2_api_mgmt_integration, github_api):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -832,7 +836,7 @@ def test_provision_github_hagent(cicd_api_integration, ec2_api_mgmt_integration,
                                                         repository_name=Configuration.TEST_CONFIG.github_hagent_repo_name
                                                         )
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_github_hagent_dockerized(cicd_api_integration, ec2_api_mgmt_integration, github_api):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -853,7 +857,7 @@ def test_provision_github_hagent_dockerized(cicd_api_integration, ec2_api_mgmt_i
 
                                                         )
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_vrrp_install(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -894,7 +898,7 @@ def test_run_remote_deployer_deploy_targets_vrrp_install(cicd_api_integration, e
 
 
 @pytest.mark.todo
-def test_run_remote_deployer_deploy_targets_vrrp_install(cicd_api_integration, ec2_api_mgmt_integration):
+def test_run_remote_deployer_deploy_targets_vrrp_install_two_addresses(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
 
@@ -924,7 +928,7 @@ def test_run_remote_deployer_deploy_targets_vrrp_install(cicd_api_integration, e
 
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_nat_install(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -944,7 +948,7 @@ def test_run_remote_deployer_deploy_targets_nat_install(cicd_api_integration, ec
     assert cicd_api_integration.run_remote_deployer_deploy_targets([target_master], asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_disk_install(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -995,7 +999,7 @@ def test_run_remote_deployer_deploy_targets_disk_install(cicd_api_integration, e
     assert cicd_api_integration.run_remote_deployer_deploy_targets([target], asynchronous=False)
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_run_remote_deployer_deploy_targets_disk_partition(cicd_api_integration, ec2_api_mgmt_integration):
     ec2_instances = [ec2_api_mgmt_integration.get_instance(name=ec2_name) for ec2_name in
                      Configuration.TEST_CONFIG.bastion_chain.split(",")]
@@ -1037,4 +1041,3 @@ def test_run_remote_deployer_deploy_targets_disk_partition(cicd_api_integration,
     # backup
 
     assert cicd_api_integration.run_remote_deployer_deploy_targets([target], asynchronous=False)
-

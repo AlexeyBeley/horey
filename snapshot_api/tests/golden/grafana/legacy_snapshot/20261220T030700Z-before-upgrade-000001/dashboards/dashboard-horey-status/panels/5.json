@@ -1,0 +1,45 @@
+{
+ "dashboard_uid": "dashboard-horey-status",
+ "definition_hash": "837105f333148b868bef208a3b6a0cae",
+ "has_queries": true,
+ "library_panel_uid": null,
+ "model": {
+  "datasource": {
+   "type": "datasource",
+   "uid": "-- Mixed --"
+  },
+  "id": 5,
+  "targets": [
+   {
+    "datasource": {
+     "type": "influxdb",
+     "uid": "ds-horey-influx"
+    },
+    "query": "SELECT mean(\"load\") FROM \"system\" WHERE $timeFilter",
+    "rawQuery": true,
+    "refId": "A"
+   },
+   {
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "ds-horey-pg"
+    },
+    "format": "time_series",
+    "rawSql": "SELECT time, value FROM load WHERE $__timeFilter(time)",
+    "refId": "B"
+   },
+   {
+    "datasource": {
+     "type": "__expr__",
+     "uid": "__expr__"
+    },
+    "expression": "$A * 2",
+    "refId": "C",
+    "type": "math"
+   }
+  ],
+  "title": "Mixed",
+  "type": "timeseries"
+ },
+ "panel_id": 5
+}

@@ -2,4 +2,9 @@
 Logging package. Log formatting and routing.
 """
 
-__version__ = "1.0.3"
+from importlib.metadata import PackageNotFoundError, version as _package_version
+
+try:
+    __version__ = _package_version("horey.replacement_engine")
+except PackageNotFoundError:  # running from source tree without installation
+    __version__ = "0.0.0"

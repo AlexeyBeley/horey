@@ -1,0 +1,158 @@
+{
+ "api_variant": "provisioning",
+ "normalized": {
+  "annotations": {
+   "summary": "CPU high"
+  },
+  "condition": "C",
+  "exec_err_state": "Error",
+  "folder_uid": "folder-horey",
+  "for_seconds": 300,
+  "group": "group-horey",
+  "interval_seconds": 60,
+  "keep_firing_for_seconds": 0,
+  "labels": {
+   "team": "horey"
+  },
+  "no_data_state": "NoData",
+  "notification_settings": {
+   "active_time_intervals": [],
+   "group_by": null,
+   "group_interval": null,
+   "group_wait": null,
+   "mute_time_intervals": [],
+   "receiver": "contact-point-horey",
+   "repeat_interval": null,
+   "routing_tree": null,
+   "type": "SimplifiedRouting"
+  },
+  "paused": false,
+  "queries": [
+   {
+    "datasource_uid": "ds-horey-influx",
+    "model": {
+     "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE $timeFilter",
+     "rawQuery": true
+    },
+    "query_type": "",
+    "ref_id": "A",
+    "relative_time_range": {
+     "from": 600,
+     "to": 0
+    }
+   },
+   {
+    "datasource_uid": "__expr__",
+    "model": {
+     "expression": "A",
+     "reducer": "last",
+     "type": "reduce"
+    },
+    "query_type": "",
+    "ref_id": "B",
+    "relative_time_range": {
+     "from": 0,
+     "to": 0
+    }
+   },
+   {
+    "datasource_uid": "__expr__",
+    "model": {
+     "conditions": [
+      {
+       "evaluator": {
+        "params": [
+         80
+        ],
+        "type": "gt"
+       }
+      }
+     ],
+     "expression": "B",
+     "type": "threshold"
+    },
+    "query_type": "",
+    "ref_id": "C",
+    "relative_time_range": {
+     "from": 0,
+     "to": 0
+    }
+   }
+  ],
+  "title": "CPU high",
+  "uid": "rule-horey-cpu"
+ },
+ "raw": {
+  "annotations": {
+   "summary": "CPU high"
+  },
+  "condition": "C",
+  "data": [
+   {
+    "datasourceUid": "ds-horey-influx",
+    "model": {
+     "intervalMs": 1000,
+     "maxDataPoints": 43200,
+     "query": "SELECT mean(\"usage\") FROM \"cpu\" WHERE $timeFilter",
+     "rawQuery": true,
+     "refId": "A"
+    },
+    "refId": "A",
+    "relativeTimeRange": {
+     "from": 600,
+     "to": 0
+    }
+   },
+   {
+    "datasourceUid": "__expr__",
+    "model": {
+     "datasource": {
+      "type": "__expr__",
+      "uid": "__expr__"
+     },
+     "expression": "A",
+     "reducer": "last",
+     "refId": "B",
+     "type": "reduce"
+    },
+    "refId": "B"
+   },
+   {
+    "datasourceUid": "__expr__",
+    "model": {
+     "conditions": [
+      {
+       "evaluator": {
+        "params": [
+         80
+        ],
+        "type": "gt"
+       }
+      }
+     ],
+     "expression": "B",
+     "refId": "C",
+     "type": "threshold"
+    },
+    "refId": "C"
+   }
+  ],
+  "execErrState": "Error",
+  "folderUID": "folder-horey",
+  "for": "5m",
+  "isPaused": false,
+  "labels": {
+   "team": "horey"
+  },
+  "noDataState": "NoData",
+  "notification_settings": {
+   "receiver": "contact-point-horey"
+  },
+  "ruleGroup": "group-horey",
+  "title": "CPU high",
+  "uid": "rule-horey-cpu",
+  "updated": "2026-06-01T00:00:00Z"
+ },
+ "uid": "rule-horey-cpu",
+ "updated": "2026-06-01T00:00:00Z"
+}

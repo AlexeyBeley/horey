@@ -37,7 +37,7 @@ def fixture_alerts_api():
     yield alerts_api
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_alert_system(alerts_api):
     alerts_api.aws_lambda_api.build_api.horey_git_api.configuration.branch_name = None
     alerts_api.aws_lambda_api.build_api.horey_git_api.configuration.git_directory_path = Path(__file__).parent.parent.parent.parent
@@ -45,7 +45,7 @@ def test_provision_alert_system(alerts_api):
     assert ret
 
 
-@pytest.mark.unit
+@pytest.mark.aws_live
 def test_provision_elasticache_serverless_monitoring(alerts_api):
     serverless_name, routing_tags = "svs-cache-dev-demo-us", []
     ret = alerts_api.provision_elasticache_serverless_monitoring(routing_tags, name=serverless_name)

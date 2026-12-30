@@ -10,7 +10,6 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.remote.webelement import WebElement
-from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.common.exceptions import StaleElementReferenceException, NoSuchElementException
@@ -100,7 +99,7 @@ class SeleniumAPI:
         chrome_options.add_argument("--remote-debugging-port=9222")
         chrome_options.add_argument("--disable-dev-tools")
         chrome_options.add_argument("--no-zygote")
-        chrome_options.add_argument("--single-process")
+        # No "--single-process": current Chrome drops the chromedriver session on the first window command.
         # chrome_options.add_argument(f"--user-data-dir={mkdtemp()}")
         # chrome_options.add_argument(f"--data-path={mkdtemp()}")
         # chrome_options.add_argument(f"--disk-cache-dir={mkdtemp()}")
@@ -110,10 +109,11 @@ class SeleniumAPI:
         chrome_options.binary_location = str(self.chrome_path)
 
         logger.info(f"Connecting from chromedriver file: {self.chromedriver_path}")
-        service = Service(
-            executable_path=str(self.chromedriver_path),
-            service_log_path="/tmp/chromedriver.log"
-        )
+        # No chromedriver_path: Selenium Manager resolves the driver matching chrome_path's version.
+        service_kwargs = {"service_log_path": "/tmp/chromedriver.log"}
+        if self.chromedriver_path:
+            service_kwargs["executable_path"] = str(self.chromedriver_path)
+        service = Service(**service_kwargs)
 
         driver = webdriver.Chrome(
             service=service,
